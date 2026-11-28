@@ -96,6 +96,23 @@ class DevelopmentLabTests(unittest.TestCase):
         self.assertEqual(result["coverage"]["differing_episodes"], 0)
         self.assertEqual(result["outcome"], "inconclusive")
 
+    def test_guard_ablation_replays_cash_abstention_against_original_signal(self):
+        from hourly_features import ALL_READY, feature_column
+        from strategy_worker import FEATURES, SEED
+
+        self.panel = self.panel.assign(history_ready=True, readiness_mask=ALL_READY)
+        for flag in FEATURES:
+            self.panel[feature_column(flag)] = False
+        self.panel["trend"] = np.arange(len(self.panel)) % 4 == 0
+        source = SEED.split(":")[0] + ":\n    return 1 if trend else 0"
+        self.request.update(experiment="guard_ablation")
+        self.request["protocol"].update(endpoint=endpoint("guard_ablation"),
+                                        parent_policy={"strategy_id": "old", "source": source, "guard": "volume"})
+        result = self.run_lab()
+        self.assertEqual(result["candidate"]["episodes"], 0)
+        self.assertGreater(result["control"]["net_usd"], 0)
+        self.assertEqual(result["direction"], "challenges")
+
     def test_sparse_regime_and_endpoint_change(self):
         self.routing = {}
         self.assertEqual(self.run_lab()["outcome"], "inconclusive")

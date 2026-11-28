@@ -171,7 +171,7 @@ def _transition(c, job_id, state, at, attempts, reason=None, result=None):
                  WHERE id=?""", (state, attempts, reason, result, seq, job_id))
 
 
-def _claim(c, batch, at):
+def _recover(c, at):
     c.execute("""UPDATE research_candidate_slots SET state='expired',reason='proposal_deadline'
                  WHERE state='reserved' AND deadline <= ?""", (at,))
     # The OS lock proves that a recorded running job lost its previous owner.
@@ -184,6 +184,19 @@ def _claim(c, batch, at):
             state = "retry" if row["attempts"] < MAX_ATTEMPTS else "failed"
             reason = "worker_interrupted"
         _transition(c, row["id"], state, at, row["attempts"], reason)
+
+
+def recover_jobs(path, *, clock=time.time):
+    """Expire abandoned work even when the next tick has no usable market inputs."""
+    try:
+        with heavy_worker(path), db(path, True) as c:
+            _recover(c, clock())
+    except WorkerBusy:
+        return
+
+
+def _claim(c, batch, at):
+    _recover(c, at)
     row = c.execute("""SELECT id,deadline,request,attempts FROM research_jobs
         WHERE state IN ('queued','retry') AND (? IS NULL OR batch=?)
         ORDER BY priority DESC, attempts, registered_at, id LIMIT 1""", (batch, batch)).fetchone()

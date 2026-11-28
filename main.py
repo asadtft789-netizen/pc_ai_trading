@@ -30,7 +30,7 @@ def research_tick(path, settings, ingest, mutator, admission=None, *, research_o
         put(c, 'ingestion_diagnostics', json.dumps(ingest.diagnostics))
     results = {}
     by_time = {}
-    if not train.empty and not test.empty:
+    if not train.empty or not test.empty:
         ingest_observations(path, train, test)
     # A sidecar recovery incident must not suppress other research consumers.
     try:

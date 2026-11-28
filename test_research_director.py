@@ -1,5 +1,6 @@
 """End-to-end WP5 tests. Prices, regime labels and provider fixtures are synthetic."""
 from dataclasses import replace
+from datetime import date
 import json
 from pathlib import Path
 import tempfile
@@ -10,10 +11,12 @@ import numpy as np
 import pandas as pd
 
 from config import Settings, UniverseConfig
+from experiment_store import append, needed
 from hourly_features import enrich
+from market_time import equity_sessions
 from paper_store import db, init
-from research_director import direct, install
-from research_memory import open_questions, remember, retrieve
+from research_director import _context, _next, direct, install
+from research_memory import open_questions, record_question, remember, retrieve
 from research_proposal import MockProposalProvider
 from research_spec import StrategySpec
 
@@ -60,8 +63,8 @@ class DirectorCycleTests(unittest.TestCase):
         provider = MockProposalProvider([self.winner.to_dict(), self.loser.to_dict(),
                                          {"error": "timeout"}, {"error": "unavailable"}])
         cycle = self.run_director(provider=provider)
-        self.assertEqual(cycle["jobs"], {"completed": 6}, cycle)
-        self.assertEqual(cycle["lessons"], 6)
+        self.assertEqual(cycle["jobs"], {"completed": 7}, cycle)
+        self.assertEqual(cycle["lessons"], 7)
         with db(self.path) as c:
             jobs = self.jobs(c, cycle["batch"])
             by_job = {ident: (req, result) for ident, req, result in jobs}
@@ -73,6 +76,8 @@ class DirectorCycleTests(unittest.TestCase):
             self.assertGreater(screens[self.winner.identity][1]["net_difference_usd"], 0)
             self.assertLess(screens[self.loser.identity][1]["net_difference_usd"], 0)
             for req, result in screens.values():
+                self.assertEqual(needed(c, "exploratory_registration", req["registration_id"]), req)
+                self.assertEqual(needed(c, "exploratory_result", req["registration_id"])["result"], result)
                 self.assertTrue(req["hypothesis"])
                 self.assertEqual(req["observation"], cycle["observation"])
                 self.assertIn(prior, [cid for lesson in req["context"]["lessons"] for cid in lesson["citations"]])
@@ -97,8 +102,8 @@ class DirectorCycleTests(unittest.TestCase):
         # A new call has no in-memory fixtures and must reproduce exactly the recorded batch.
         self.assertEqual(self.run_director(), cycle)
         with db(self.path) as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM research_job_events WHERE state='completed'").fetchone()[0], 6)
-            self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind='experiment'").fetchone()[0], 6)
+            self.assertEqual(c.execute("SELECT count(*) FROM research_job_events WHERE state='completed'").fetchone()[0], 7)
+            self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind='experiment'").fetchone()[0], 7)
 
     def test_measured_reversal_creates_a_contradiction_across_disjoint_inputs(self):
         first = self.run_director(provider=MockProposalProvider([self.winner.to_dict()] * 5))
@@ -133,10 +138,59 @@ class DirectorCycleTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*) FROM research_jobs WHERE state='completed'").fetchone()[0], 1)
             self.assertEqual(c.execute("SELECT count(*) FROM director_receipts").fetchone()[0], 0)
         cycle = self.run_director()
-        self.assertEqual(cycle["jobs"], {"completed": 6})
+        self.assertEqual(cycle["jobs"], {"completed": 7})
         with db(self.path) as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM director_receipts").fetchone()[0], 6)
-            self.assertEqual(c.execute("SELECT count(*) FROM research_job_events WHERE state='running'").fetchone()[0], 6)
+            self.assertEqual(c.execute("SELECT count(*) FROM director_receipts").fetchone()[0], 7)
+            self.assertEqual(c.execute("SELECT count(*) FROM research_job_events WHERE state='running'").fetchone()[0], 7)
+
+    def test_three_unsuccessful_comparisons_trigger_cooldown_and_do_not_reissue(self):
+        provider = MockProposalProvider([self.loser.to_dict()] * 5)
+        cycle = self.run_director(provider=provider)
+        with db(self.path) as c:
+            jobs = self.jobs(c, cycle["batch"])
+            self.assertEqual({r["experiment"] for _, r, _ in jobs}, {"screen", "ablation", "delay"})
+            self.assertTrue(all(outcome["direction"] != "supports" for _, _, outcome in jobs))
+            self.assertTrue(any(q["reason"] == "unchanged_evidence"
+                                for q in open_questions(c, "synthetic", "trend_up")))
+        self.assertEqual(self.run_director(), cycle)
+
+    def test_registry_excludes_reserved_dates_before_observation_and_features(self):
+        session, = equity_sessions(date(2025, 11, 28), date(2025, 11, 29))
+        times = pd.to_datetime(session.cuts, unit="s", utc=True)
+        starts = pd.to_datetime((session.opened, *session.cuts[:-1]), unit="s", utc=True)
+        index = pd.MultiIndex.from_product([["AAPL", "SPY"], times], names=["symbol", "timestamp"])
+        frame = pd.DataFrame(dict(open=100., close=100., high=101., low=99., volume=200.,
+                                  interval_kind="XNYS_1m", interval_end=list(times)*2,
+                                  interval_start=list(starts)*2, feed="fixture"), index=index)
+        with db(self.path, True) as c:
+            append(c, "partition", "equity/2025-11-28", {"role": "reserved"})
+        result = direct(self.path, self.settings, frame, {})
+        self.assertEqual(result["reason"], "no_unreserved_development_data")
+        with db(self.path) as c:
+            self.assertEqual(needed(c, "partition", "equity/2025-11-28"), {"role": "reserved"})
+            self.assertEqual(c.execute("SELECT count(*) FROM research_jobs").fetchone()[0], 0)
+
+    def test_paper_abstention_selects_a_frozen_policy_guard_counterfactual(self):
+        import time
+        from strategy_worker import SEED
+
+        with db(self.path, True) as c:
+            install(c)
+            c.execute("INSERT INTO strategies(id,source,rule_ids,status) VALUES(?,?,?,?)",
+                      ("old", SEED, '["volume","rule"]', "retired"))
+            remember(c, origin="paper", scope="trend_up", subject="decision/old",
+                     source_id="flat-decision", direction="unknown", kind="abstention",
+                     facts={"target": 0}, retest="Replay the old policy with the guard removed.")
+            question = record_question(c, "paper", "trend_up", "decision/old", "abstention_counterfactual",
+                                       "Replay the old policy with the guard removed.", lane=3)
+            self.assertIsNone(_next(c, "batch", "synthetic", "trend_up", time.time()+10, "input"))
+            slot = _next(c, "batch", "historical", "trend_up", time.time()+10, "input")
+            plan = c.execute("SELECT experiment,context FROM director_proposals WHERE slot=?", (slot,)).fetchone()
+            self.assertEqual(plan["experiment"], "guard_ablation")
+            context = json.loads(plan["context"])
+            self.assertEqual(context["parent_policy"]["strategy_id"], "old")
+            self.assertEqual(context["question"]["id"], question)
+            self.assertEqual(_context(c, "historical", "trend_up")[0][0]["origin"], "paper")
 
     def test_missing_observations_and_anchor_record_an_open_question(self):
         for frame, routes in ((self.frame.iloc[:0], {}), (self.frame, {})):

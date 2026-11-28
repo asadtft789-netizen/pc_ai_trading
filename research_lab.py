@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from backtester import Backtester
+from hourly_features import ALL_READY, feature_column, signals
 from market_time import equity_sessions
 from research import REGIMES
 from research_spec import StrategySpec
@@ -17,6 +18,8 @@ def endpoint(experiment):
         "screen": ("original", "cash"),
         "ablation": ("original", "drop_last_canonical_clause"),
         "delay": ("one_extra_completed_interval", "cash"),
+        "guard_ablation": ("original_paper_policy", "same_policy_without_guard"),
+        "policy_delay": ("paper_policy_one_extra_interval", "original_paper_policy"),
     }
     candidate, control = comparisons[experiment]
     return dict(version="paired-intraday-development-1", candidate=candidate, control=control,
@@ -167,9 +170,16 @@ def evaluate_experiment(request, frame, features, routing, settings):
                                                            local_days]).transform("max")
         eligible_event &= times != last
         values = features.loc[panel.index]
-        original = spec.signals(values)
-        control = (spec.ablation().signals(values) if experiment == "ablation"
-                   else pd.Series(False, index=panel.index))
+        if experiment in ("guard_ablation", "policy_delay"):
+            parent = protocol["parent_policy"]
+            ready = panel.history_ready & panel.readiness_mask.eq(ALL_READY)
+            raw = signals(parent["source"], panel).astype("boolean").where(ready)
+            original = raw & panel[feature_column(parent["guard"])].astype("boolean").where(ready)
+            control = raw if experiment == "guard_ablation" else original
+        else:
+            original = spec.signals(values)
+            control = (spec.ablation().signals(values) if experiment == "ablation"
+                       else pd.Series(False, index=panel.index))
         complete = original.notna() & control.notna()
         started = complete.groupby(level="symbol").cummax()
         coverage.update(eligible_events=int(eligible_event.sum()),
@@ -187,7 +197,7 @@ def evaluate_experiment(request, frame, features, routing, settings):
         decision = (eligible_event & complete & original.fillna(False)).astype(bool)
         control = (eligible_event & complete & control.fillna(False)).astype(bool)
         candidate = decision
-        if experiment == "delay":
+        if experiment in ("delay", "policy_delay"):
             candidate = decision.groupby([panel.index.get_level_values("symbol"), local_days]).shift(
                 fill_value=False) & eligible_event & complete
         disagreements = candidate.ne(control).groupby(level="timestamp").any()
@@ -208,9 +218,12 @@ def evaluate_experiment(request, frame, features, routing, settings):
         if experiment == "delay":
             undelayed, _, _ = _arm(panel, decision, local_days, settings)
             result["counterfactual"] = dict(variation="without_extra_delay", metrics=undelayed)
-        elif experiment == "ablation":
-            result["counterfactual"] = dict(variation="remove_clause", metrics=control_metrics)
-        if (candidate_metrics["episodes"] < declaration["minimum_episodes"]
+        elif experiment in ("ablation", "guard_ablation", "policy_delay"):
+            result["counterfactual"] = dict(variation=declaration["control"], metrics=control_metrics)
+        episodes = candidate_metrics["episodes"]
+        if experiment in ("guard_ablation", "policy_delay"):
+            episodes = max(episodes, control_metrics["episodes"])
+        if (episodes < declaration["minimum_episodes"]
                 or coverage["differing_episodes"] < declaration["minimum_differing_episodes"]
                 or coverage["differing_timestamps"] < declaration["minimum_differing_timestamps"]):
             raise ValueError("insufficient_differing_decisions_or_episodes")
