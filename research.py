@@ -161,7 +161,7 @@ def _persist_decisions(c, scope, data, newer, regime, champion, settings, sig):
                        float(row.rsi) if pd.notna(row.rsi) else None, sym, ts))
 
 
-def review(path, s, train, test, regime, mutator, *, observations_committed=False):
+def review(path, s, train, test, regime, mutator, *, observations_committed=False, legacy_tournament=True):
     if not observations_committed:
         ingest_observations(path, train, test)
     if train.empty or test.empty:
@@ -191,7 +191,7 @@ def review(path, s, train, test, regime, mutator, *, observations_committed=Fals
     if not newer:
         return 'no new completed bar'
     evidence = dict(regime=scope, parent=champion['source'] if champion else SEED,
-                    confirmed_paper_exits=exits, attributed_lessons=lessons,
+                    confirmed_paper_exits=exits, unverified_prior_hypotheses=lessons,
                     failure_analysis=[analyze_failure(e) for e in exits if e['gross'] < 0])
     protocol = dict(scope=scope, parent=champion['id'] if champion else None, features=FEATURE_VERSION,
                     implementation=_implementation_digest(), cost_and_risk=asdict(s.risk),
@@ -210,12 +210,21 @@ def review(path, s, train, test, regime, mutator, *, observations_committed=Fals
         return evaluate(source, guard, train, s, scope=scope, observed_by_time=regime.get('observed_by_time'))
 
     incumbent = (champion['source'], json.loads(champion['rule_ids'])[0]) if champion else None
-    if reserve_lanes(path, len(FOCUSES)):
-        winner, records = run_development(mutator, evidence, evaluate_train, passes, incumbent=incumbent)
-    else:
-        winner, records = None, [{"status": "waiting", "reason": "daily_variant_budget"}]
-    validation = evaluate(winner['source'], winner['guard'], test, s, scope=scope,
-                          observed_by_time=regime.get('observed_by_time')) if winner else None
+    winner, validation = None, None
+    records = [{"status": "managed_by_research_director"}]
+    if legacy_tournament:
+        from research_jobs import WorkerBusy, heavy_worker
+        try:
+            with heavy_worker(path):
+                if reserve_lanes(path, len(FOCUSES)):
+                    winner, records = run_development(mutator, evidence, evaluate_train, passes, incumbent=incumbent)
+                else:
+                    records = [{"status": "waiting", "reason": "daily_variant_budget"}]
+                if winner:
+                    validation = evaluate(winner['source'], winner['guard'], test, s, scope=scope,
+                                          observed_by_time=regime.get('observed_by_time'))
+        except WorkerBusy:
+            return 'development evaluator busy'
     # Evaluate strategy code outside operational write transactions.
     decision_signals = None
     if champion:

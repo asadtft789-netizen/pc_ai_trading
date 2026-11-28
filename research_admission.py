@@ -6,15 +6,20 @@ from paper_store import db, get, put
 
 
 def reserve_lanes(path, lanes):
-    if type(lanes) is not int or not 1 <= lanes <= 5:
-        raise ValueError("invalid research batch")
     day = datetime.now(timezone.utc).date().isoformat()
     with db(path, True) as c:
-        key = "development_reserved/" + day
-        used = int(get(c, key, 0))
-        if used < 0 or used + lanes > 100:
-            return False
-        put(c, key, used + lanes)
+        return reserve_variants(c, lanes, day)
+
+
+def reserve_variants(c, count, utc_day):
+    """Charge the shared legacy and numerical development budget in the caller's transaction."""
+    if type(count) is not int or not 1 <= count <= 5:
+        raise ValueError("invalid research batch")
+    budget_key = "development_reserved/" + utc_day
+    used = int(get(c, budget_key, 0))
+    if used < 0 or used + count > 100:
+        return False
+    put(c, budget_key, used + count)
     return True
 
 
