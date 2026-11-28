@@ -12,11 +12,15 @@ def import_rules(path, legacy):
             c.execute('insert or ignore into reflections(id,subject,message,at) values(?,?,?,?)', (key('unscored', rid), rid, 'Legacy rule retained; no reliable decision-to-fill attribution. Not eligible for activation.', now()))
     return len(rows)
 
-def drift(path):
+def drift(path, *, as_of=None):
     from research_experience import _install, _monitor_drift
+    at = as_of or datetime.now(timezone.utc)
+    if at.tzinfo is None:
+        raise ValueError('UTC offset required')
     with db(path, True) as c:
         _install(c)
-        return _monitor_drift(c, 'paper', datetime.now(timezone.utc))
+        return _monitor_drift(c, 'paper', at)
+
 
 
 def learn_from_closes(path, mutator):

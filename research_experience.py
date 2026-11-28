@@ -4,6 +4,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+from experiment_store import append, read
 from paper_store import db, key, now
 from research_memory import install_memory, record_question, remember
 
@@ -233,34 +234,42 @@ def _learn_rejection(c, origin, cutoff):
 
 def _monitor_drift(c, origin, as_of):
     """Compare gross means by closed episode, with the exit defining its window."""
-    end = as_of.astimezone(timezone.utc)
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    end = epoch + timedelta(days=((as_of - epoch).days // 28) * 28)
     mid = end - timedelta(days=14)
     start = end - timedelta(days=28)
     # Group all partial exits before assigning a closed lot to a period.
     rows = c.execute("""SELECT l.strategy,l.id AS lot,sum(o.gross) AS gross,max(o.at) AS closed
-              FROM lots l JOIN outcomes o ON o.lot=l.id AND o.symbol=l.symbol AND o.strategy=l.strategy
+              FROM lots l JOIN outcomes o ON o.lot=l.id AND o.symbol IS l.symbol AND o.strategy=l.strategy
               JOIN strategies s ON s.id=l.strategy WHERE CAST(l.qty AS REAL)=0 AND s.status IN ('champion','retired')
               GROUP BY l.strategy,l.id HAVING julianday(max(o.at))>=julianday(?)
-              AND julianday(max(o.at))<=julianday(?) ORDER BY l.strategy,l.id""", (start.isoformat(), end.isoformat()))
+              AND julianday(max(o.at))<julianday(?) ORDER BY l.strategy,l.id""", (start.isoformat(), end.isoformat()))
     cohorts = {}
     for r in rows:
         old, recent = cohorts.setdefault(r['strategy'], ([], []))
         (old if datetime.fromisoformat(r['closed']) < mid else recent).append((r['lot'], r['gross']))
     detected = 0
     for strategy, (old, recent) in cohorts.items():
-        if min(len(old), len(recent)) < 20:
+        earlier = sum(g for _, g in old) / len(old) if old else None
+        later = sum(g for _, g in recent) / len(recent) if recent else None
+        status = 'inconclusive'
+        if min(len(old), len(recent)) >= 20:
+            status = 'investigate' if earlier > 0 and later <= 0.8 * earlier else 'observed'
+        source = key('gross-drift-v1', strategy, end.isoformat())
+        if origin == 'paper':
+            if read(c, 'drift_review', source) is None:
+                append(c, 'drift_review', source, dict(origin='broker_paper_gross', strategy=strategy,
+                       start=start.isoformat(), end=end.isoformat(), counts=[len(old), len(recent)],
+                       gross_means=[earlier, later], status=status))
+            elif read(c, 'drift_review', source)['status'] != status:
+                continue
+        if status != 'investigate' or c.execute(
+                "SELECT 1 FROM experience_receipts WHERE origin=? AND kind='drift' AND source_key=?",
+                (origin, source)).fetchone():
             continue
-        earlier = sum(g for _, g in old) / len(old)
-        later = sum(g for _, g in recent) / len(recent)
-        if earlier <= 0 or later > 0.8 * earlier:
-            continue
-        row = c.execute('SELECT regime,rule_ids FROM strategies WHERE id=?', (strategy,)).fetchone()
+        row = c.execute('SELECT regime FROM strategies WHERE id=?', (strategy,)).fetchone()
         scope = row['regime'] or 'unknown'
         subject = 'gross_expectancy/' + strategy
-        source = key('drift', strategy, old, recent)
-        if c.execute("SELECT 1 FROM experience_receipts WHERE origin=? AND kind='drift' AND source_key=?",
-                     (origin, source)).fetchone():
-            continue
         retest = 'Compare independent complete windows with fees, regime mix and exposure held constant.'
         obs = remember(c, origin=origin, scope=scope, subject=subject, source_id=source, kind='degradation',
                        direction='challenges', retest=retest, uncertainty='Overlapping windows, shifting exposure and missing fees limit attribution.',
@@ -269,11 +278,9 @@ def _monitor_drift(c, origin, as_of):
                               'earlier_mean_gross_usd': earlier, 'recent_mean_gross_usd': later})
         record_question(c, origin, scope, subject, 'regime_shift', retest, 3)
         _receipt(c, origin, 'drift', source, obs)
-        rule_id = _rule_id(row['rule_ids'])
-        if origin == 'paper' and rule_id:
+        if origin == 'paper':
             c.execute("""INSERT OR IGNORE INTO reflections(id,subject,message,at) VALUES(?,?,?,?)""",
-                      (source, rule_id, 'Mean realized gross declined across two 14-day windows. See ' + obs, now()))
-            c.execute("UPDATE rules SET state='review' WHERE id=?", (rule_id,))
+                      (source, strategy, 'Mean realized gross declined across two fixed 14-day windows. See ' + obs, now()))
         detected += 1
     return detected
 

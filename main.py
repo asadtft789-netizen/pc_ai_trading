@@ -61,6 +61,8 @@ def research_tick(path, settings, ingest, mutator, admission=None, *, research_o
                     put(c, 'entry_gate_' + scope, 'closed')
     else:
         results['ingestion'] = 'insufficient_history'
+    from campaign_evidence import expire_campaigns
+    results["closed_campaigns"] = expire_campaigns(path)
     results['experience'] = sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)
     results['director'] = direct(path, settings, train, by_time, origin=research_origin,
                                  provider=proposal_provider, admission=admission)

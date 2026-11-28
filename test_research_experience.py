@@ -102,6 +102,8 @@ class ExperienceTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT status FROM strategies WHERE id='child'").fetchone()[0], 'rejected')
 
     def test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts(self):
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        self.end = epoch + timedelta(days=((self.end - epoch).days // 28) * 28)
         with db(self.path, True) as c:
             for i in range(39):
                 start = self.end - timedelta(days=16 if i < 20 else 4, minutes=2*i)
