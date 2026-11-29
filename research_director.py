@@ -355,6 +355,9 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             close_candidate(c, slot, 'invalid')
         return
     with db(path, True) as c:
+        slot_state = c.execute('SELECT state FROM research_candidate_slots WHERE id=?', (slot,)).fetchone()
+        if slot_state is None or slot_state['state'] != 'reserved':
+            return
         duplicate = c.execute("""SELECT slot FROM director_proposals
             WHERE batch=? AND experiment=? AND behavior=?""", (batch, plan['experiment'], behavior)).fetchone()
         c.execute('UPDATE director_proposals SET candidate=?,provenance=? WHERE slot=?',
@@ -396,12 +399,20 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
             return dict(state='waiting', reason=facts['reason'], question=qid, observation=observation)
     if admission and not admission.eligible():
         return dict(state='waiting', reason='available_memory', observation=observation)
-    # The fixed examination runs in a separate disposable database outside the operational transaction.
-    report = run_exam()
+    # The fixed examination runs once per batch, outside the operational transaction.
+    with db(path) as c:
+        existing = c.execute('SELECT 1 FROM director_batches WHERE id=?', (batch,)).fetchone()
+    report = None if existing else run_exam()
     with db(path, True) as c:
         existing = c.execute('SELECT deadline FROM director_batches WHERE id=?', (batch,)).fetchone()
-        deadline = existing[0] if existing else time.time() + BATCH_SECONDS
-        slots = [] if existing else _initial(c, batch, origin, scope, observation, report, deadline, input_id)
+        if existing:
+            deadline = existing[0]
+            slots = [row[0] for row in c.execute('''SELECT p.slot FROM director_proposals p
+                JOIN research_candidate_slots s ON s.id=p.slot
+                WHERE p.batch=? AND s.state='reserved' AND s.job IS NULL ORDER BY p.ordinal''', (batch,))]
+        else:
+            deadline = time.time() + BATCH_SECONDS
+            slots = _initial(c, batch, origin, scope, observation, report, deadline, input_id)
     for slot in slots:
         _materialize(path, slot, batch, origin, scope, observation, protocol, deadline, provider)
     features = None
