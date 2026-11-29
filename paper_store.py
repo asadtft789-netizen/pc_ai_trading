@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from sqlite_snapshot import copy_verified
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds')
@@ -52,15 +52,15 @@ def init(path):
         with c:
             tables = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
             version = c.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 2, SCHEMA_VERSION):
                 raise ValueError('unsupported operational schema version')
             if tables:
                 if 'meta' not in tables or c.execute("select v from meta where k='schema'").fetchone() != ('hourly-paper-1',):
                     raise ValueError('use a separate new operational database')
-                if version == 0:
+                if version < SCHEMA_VERSION:
                     # BEGIN IMMEDIATE fences competing migrations. A second read connection
                     # sees the committed state preceding any schema changes.
-                    copy_verified(path, path.parent / 'backups' / f'{path.name}.pre-v2-{uuid4().hex}.sqlite')
+                    copy_verified(path, path.parent / 'backups' / f'{path.name}.pre-v{SCHEMA_VERSION}-{uuid4().hex}.sqlite')
                 cols = {r[1] for r in c.execute("PRAGMA table_info(strategies)")}
                 if 'regime' not in cols:
                     c.execute("ALTER TABLE strategies ADD COLUMN regime TEXT")
@@ -99,6 +99,30 @@ def init(path):
                         put(c, 'integrity_entries_paused', 'YES')
                 from market_observations import install_observation_contract
                 install_observation_contract(c)
+            if version < 3:
+                c.execute("""CREATE TABLE execution_limits(
+                    intent TEXT PRIMARY KEY REFERENCES intents(id), account TEXT NOT NULL,
+                    asset_id TEXT NOT NULL, manifest TEXT NOT NULL, limit_price TEXT)""")
+                c.execute("""CREATE TABLE order_transitions(
+                    seq INTEGER PRIMARY KEY, intent TEXT NOT NULL, state TEXT NOT NULL,
+                    at TEXT NOT NULL)""")
+                # Imported state is a checkpoint. Earlier transitions cannot be reconstructed.
+                c.execute("""INSERT INTO order_transitions(intent,state,at)
+                    SELECT id,state,? FROM intents WHERE state IS NOT NULL""", (now(),))
+                for operation, condition in (("INSERT", "NEW.state IS NOT NULL"),
+                                             ("UPDATE OF state", "OLD.state IS NOT NEW.state")):
+                    name = operation.split()[0].lower()
+                    c.execute(f"""CREATE TRIGGER record_intent_{name} AFTER {operation} ON intents
+                        WHEN {condition} BEGIN
+                        INSERT INTO order_transitions(intent,state,at) VALUES
+                        (NEW.id,NEW.state,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END""")
+                c.execute("""CREATE TRIGGER immutable_reserved_terms BEFORE UPDATE OF
+                    id,lot,symbol,strategy,side,qty,stop_gap,created ON intents
+                    BEGIN SELECT RAISE(ABORT,'immutable order terms'); END""")
+                for table in ('execution_limits', 'order_transitions'):
+                    for operation in ('UPDATE', 'DELETE'):
+                        c.execute(f"""CREATE TRIGGER immutable_{table}_{operation} BEFORE {operation}
+                            ON {table} BEGIN SELECT RAISE(ABORT,'immutable order evidence'); END""")
                 c.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
         if c.execute('PRAGMA journal_mode=WAL').fetchone()[0] != 'wal':
             raise RuntimeError('operational store requires WAL')

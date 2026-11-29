@@ -1,4 +1,5 @@
 import json, os, sqlite3, tempfile, unittest
+from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal as D
 from pathlib import Path
@@ -6,10 +7,12 @@ from types import SimpleNamespace as N
 from unittest.mock import patch, Mock
 import numpy as np
 import pandas as pd
-from config import Settings
+from config import PAPER_ORIGIN, Settings
 from paper_store import init, db, put, now, stamp, key
 from executor import StrategyExecutor, AlpacaPaper, fresh
-from paper_order_policy import EntryEvidence, instant
+from paper_order_policy import EntryEvidence, OfflinePaperTransport, OrderCapabilities, instant
+from paper_protection import ProtectedLot, ProtectiveExit
+from portfolio_policy import protection_prices
 from backtester import Backtester
 from strategy_worker import SEED, compile_strategy
 from hourly_features import enrich, signals
@@ -24,7 +27,7 @@ def bars(n=400):
     idx = pd.MultiIndex.from_product([['TEST'], t], names=['symbol', 'timestamp'])
     return pd.DataFrame(dict(open=v, high=v + 2, low=v - 2, close=v + 0.3, volume=100), index=idx)
 
-class Fake:
+class Fake(OfflinePaperTransport):
     orders_enabled = True
 
     def __init__(self):
@@ -35,11 +38,14 @@ class Fake:
         self.fail = False
         self.bid = D('99.9')
         self.ask = D('100')
+        self.attachments = {}
+        self.brackets = {}
+        self.native_exits = []
 
     def snapshot(self):
         if self.fail:
             raise TimeoutError()
-        return ('acct', D(100), D(100), dict(self.hold), [k for k, o in self.orders.items() if o.status == 'new'], False)
+        return ('acct', D(100), D(100), dict(self.hold), [k for k, o in self.orders.items() if o.status not in {'filled', 'expired', 'canceled', 'rejected'}], False)
 
     def fills(self, since):
         return list(self.activity)
@@ -49,6 +55,23 @@ class Fake:
 
     def quote(self, symbol):
         return (self.bid, self.ask, now())
+
+    def allocated_risk_mark(self, path):
+        # Explicit synthetic portfolio evidence. Production supplies no mark reader.
+        from execution_risk_marks import AllocatedRiskMark
+        from paper_store import get
+        from time import time_ns
+        with db(path) as c:
+            return AllocatedRiskMark(get(c, 'execution_risk_ledger_id'), 'acct',
+                c.execute('select coalesce(max(rowid),0) from fills').fetchone()[0],
+                time_ns(), now(), D(10), D(10), D(10), D(0), D(0))
+
+    def order_capabilities(self, symbol):
+        return OrderCapabilities(
+            origin=PAPER_ORIGIN, account="acct", symbol=symbol, asset_id="asset-" + symbol,
+            asset_class="us_equity", asset_status="active", observed_at=now(),
+            tradable=True, fractionable=True, supports_day_fractional_limit_buy=True,
+            supports_fractional_reduction=True, qty_increment=D(".000000001"), price_increment=D(".01"))
 
     def entry_evidence(self, symbol, decision):
         end = instant(decision)
@@ -62,9 +85,69 @@ class Fake:
         self.orders[cid] = N(id='order' + str(len(self.submits)), client_order_id=cid, symbol=symbol, side=side, filled_qty='0', status='new', qty=qty)
         return self.orders[cid]
 
+    def submit_protected(self, cid, symbol, qty, lot, gap, limit_price):
+        if cid in self.orders or lot in self.brackets:
+            raise ValueError('duplicate protected entry')
+        self.attachments[cid] = (lot, gap, limit_price)
+        return self.submit(cid, symbol, 'buy', qty)
+
+    def reduce_protected(self, cid, symbol, qty, lot):
+        bracket = self.brackets[lot]
+        if (bracket.symbol != symbol or not 0 < qty <= bracket.quantity or cid in self.orders
+                or any(o.symbol == symbol and o.side == 'sell' and o.status not in
+                       ('rejected', 'expired', 'canceled', 'filled') for o in self.orders.values())):
+            raise ValueError('reduction would exceed confirmed lot')
+        return self.submit(cid, symbol, 'sell', qty)
+
+    def protection_snapshot(self):
+        return tuple(self.brackets.values())
+
+    def protective_exits(self):
+        return tuple(self.native_exits)
+
+    def trigger_native(self, lot, bid, at):
+        """One fake exchange event, independent of the application process."""
+        bracket = self.brackets.get(lot)
+        if not bracket or bracket.stop < bid < bracket.target:
+            return
+        kind = 'stop' if bid <= bracket.stop else 'target'
+        child = ProtectiveExit(bracket.account, bracket.parent, lot, bracket.symbol, bracket.asset_id, kind,
+                               bracket.quantity, 'child-' + bracket.parent, self.orders[bracket.parent].id)
+        # Atomically retire outstanding entry/exit remainders before consuming
+        # the confirmed exposure. No unprotected cancellation gap exists.
+        for order in self.orders.values():
+            if order.symbol == bracket.symbol and order.status not in ('rejected','expired','canceled','filled'):
+                order.status = 'canceled'
+        self.orders[child.client_id] = N(id=child.broker_id, parent_order_id=child.parent_broker_id,
+            client_order_id=child.client_id, symbol=bracket.symbol, asset_id=bracket.asset_id, side='sell',
+            filled_qty='0', status='new', qty=bracket.quantity)
+        self.fill(child.client_id, str(bracket.quantity), bid, at)
+        self.native_exits.append(child)
+
     def fill(self, cid, qty, price, at):
         o = self.orders[cid]
         q = D(qty)
+        if (o.status in ('canceled','expired','filled','rejected') or q <= 0
+                or q + D(o.filled_qty) > o.qty):
+            raise ValueError('invalid fake fill')
+        if o.side == 'buy':
+            lot, gap, limit = self.attachments[cid]
+            if D(price) > limit:
+                raise ValueError('limit price exceeded')
+            previous = self.brackets.get(lot)
+            basis = sum((D(f['price']) * D(f['qty']) for f in self.activity if f['order_id'] == o.id), D(0))
+            stop, target = protection_prices((basis + q * D(price)) / (q + D(o.filled_qty)), gap)
+            self.brackets[lot] = ProtectedLot('acct', cid, lot, o.symbol, 'asset-' + o.symbol, q + D(o.filled_qty),
+                max(stop, previous.stop) if previous else stop, target, True)
+        else:
+            bracket, = (b for b in self.brackets.values() if b.symbol == o.symbol)
+            remaining = bracket.quantity - q
+            if remaining < 0:
+                raise ValueError('unowned reduction')
+            if remaining:
+                self.brackets[bracket.lot] = replace(bracket, quantity=remaining)
+            else:
+                del self.brackets[bracket.lot]
         o.filled_qty = str(D(o.filled_qty) + q)
         o.status = 'filled' if D(o.filled_qty) == o.qty else 'partially_filled'
         self.activity.append(dict(id='fill' + str(len(self.activity)), order_id=o.id, symbol=o.symbol, side=o.side, price=str(price), qty=qty, transaction_time=at))
@@ -77,10 +160,16 @@ class Hourly(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         self.addCleanup(self.d.cleanup)
+        fence_directory = patch('supervisor_fence.fence_root', return_value=Path(self.d.name) / 'fences')
+        fence_directory.start()
+        self.addCleanup(fence_directory.stop)
         self.p = init(Path(self.d.name) / 'paper.sqlite')
-        self.s = Settings.load()
+        settings = Settings.load()
+        self.s = replace(settings, alpaca=replace(settings.alpaca, expected_account_id="acct",
+                                                  expected_asset_ids=(("AAPL", "asset-AAPL"),)))
         self.b = Fake()
-        self.e = StrategyExecutor(self.p, self.b, self.s)
+        self.e = StrategyExecutor.for_simulation(self.p, self.b, self.s)
+        self.addCleanup(self.e.close)
         self.mut = Mock()
         self.mut.propose.return_value = None
 
@@ -125,22 +214,38 @@ class Hourly(unittest.TestCase):
             return self.e._open_position('AAPL', '.01', 's', '2', bar)
 
     def test_confirmed_partial_across_midnight_and_restart(self):
+        class ReplayClock(datetime):
+            current = instant('2025-01-01T22:00:00Z')
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current.astimezone(tz)
+
+        for module in (__name__, 'paper_store', 'paper_order_policy'):
+            self.enterContext(patch(module + '.datetime', ReplayClock))
+        with db(self.p, True) as c:
+            put(c, 'since', now())
         o = self.start()
-        self.b.fill(o.client_order_id, '.01', 100, '2025-01-01T22:00:00Z')
+        self.b.fill(o.client_order_id, '.01', 100, now())
         lots, ok = self.e.reconcile_trades()
         self.assertTrue(ok)
         self.assertTrue(self.e._close_position(lots[0], 'risk'))
         cid = self.b.submits[-1]
-        self.b.fill(cid, '.005', 102, '2025-01-01T23:59:59Z')
+        ReplayClock.current = instant('2025-01-01T23:59:59Z')
+        self.b.fill(cid, '.005', 102, now())
         self.assertTrue(self.e.reconcile_trades()[1])
-        self.b.fill(cid, '.005', 98, '2025-01-02T00:00:00Z')
-        self.e = StrategyExecutor(self.p, self.b, self.s)
+        ReplayClock.current = instant('2025-01-02T00:00:00Z')
+        self.b.fill(cid, '.005', 98, now())
+        self.e.close()
+        self.e = StrategyExecutor.for_simulation(self.p, self.b, self.s)
+        self.addCleanup(self.e.close)
         self.assertEqual(self.e.reconcile_trades(), ([], True))
         self.assertEqual(self.e.reconcile_trades(), ([], True))
         curve = read_view('equity-curve', path=self.p)
         self.assertEqual([x['equity'] for x in curve], [0.01, 0])
         hour = read_view('hourly', path=self.p)
-        self.assertEqual([x['total_trades'] for x in hour if x['h'].startswith('2025-01-')], [1, 0])
+        self.assertEqual({x['h']: x['total_trades'] for x in hour},
+                         {'2025-01-02T00': 1, '2025-01-01T23': 0, '2025-01-01T21': 0})
         self.assertEqual(len(self.b.submits), 2)
 
     def test_outage_no_closes_or_orders(self):

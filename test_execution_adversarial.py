@@ -1,0 +1,116 @@
+"""Faults injected at the broker acknowledgement and research credential boundaries."""
+import os
+import tempfile
+import unittest
+from copy import copy
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+import test_hourly as fixtures
+from config import Settings
+from data_ingestor import DataIngestor, EquityFeedUnavailable, require_research_environment
+from executor import StrategyExecutor
+from paper_store import db
+
+
+class DispatchFaults(unittest.TestCase):
+    def setUp(self):
+        self.fixture = fixtures.Hourly()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.bar = self.fixture.seed_decision()
+        entries = patch.dict(os.environ, {'PAPER_ENTRIES_ENABLED': 'YES'})
+        entries.start()
+        self.addCleanup(entries.stop)
+
+    def enter(self):
+        return self.fixture.e._open_position('AAPL', '.01', 's', '2', self.bar)
+
+    def intent(self):
+        with db(self.fixture.p) as c:
+            row, = c.execute('select id,broker,state from intents')
+            return tuple(row)
+
+    def test_interruption_after_acceptance_preserves_original_id_through_restart(self):
+        f = self.fixture
+        send = f.b.submit_protected
+
+        def interrupt(*args):
+            send(*args)
+            raise SystemExit('simulated process termination')
+
+        with patch.object(f.b, 'submit_protected', side_effect=interrupt), self.assertRaises(SystemExit):
+            self.enter()
+        cid, = f.b.submits
+        self.assertEqual(self.intent(), (cid, None, 'dispatching'))
+
+        f.e.close()
+        f.e = StrategyExecutor.for_simulation(f.p, f.b, f.s)
+        self.addCleanup(f.e.close)
+        with patch.object(f.b, 'lookup', side_effect=TimeoutError):
+            self.assertFalse(f.e.reconcile_trades()[1])
+            self.assertIsNone(self.enter())
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(self.intent(), (cid, f.b.orders[cid].id, 'new'))
+        self.assertIsNone(self.enter())
+        self.assertEqual(f.b.submits, [cid])
+
+    def test_changed_quantity_in_ack_resolves_only_by_independent_lookup(self):
+        f = self.fixture
+        send = f.b.submit_protected
+
+        def malformed_ack(*args):
+            response = copy(send(*args))
+            response.qty += Decimal('.001')
+            return response
+
+        with patch.object(f.b, 'submit_protected', side_effect=malformed_ack):
+            self.assertIsNone(self.enter())
+        cid, = f.b.submits
+        self.assertEqual(self.intent(), (cid, None, 'submission_unknown'))
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(self.intent(), (cid, f.b.orders[cid].id, 'new'))
+        self.assertEqual(f.b.submits, [cid])
+
+
+class ResearchCredentials(unittest.TestCase):
+    def test_research_entry_point_uses_role_environment_and_skips_supervisor_file(self):
+        import main
+        loaded = []
+        load = Settings.load
+
+        def capture(path):
+            loaded.append(load(path))
+            return loaded[-1]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.env').write_text('ALPACA_API_SECRET=fixture-only\n')
+            (root / 'research.env').write_text('MAX_DAILY_LOSS_USD=0.3\n')
+            with patch.object(main, 'ROOT', root), patch('sys.argv', ['main.py', 'research', '--once']), \
+                    patch.dict(os.environ, {'PYTHON_DOTENV_DISABLED': '0'}), \
+                    patch.object(Settings, 'load', side_effect=capture), \
+                    patch.object(main, 'init', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                main.main()
+        self.assertEqual(loaded[0].risk.max_daily_loss_usd, 0.3)
+        self.assertEqual(loaded[0].alpaca.api_secret, '')
+
+    def test_research_rejects_ambient_or_injected_broker_credentials(self):
+        for variable in ('ALPACA_API_SECRET', 'APCA_API_KEY_ID', 'APCA_API_OAUTH_TOKEN'):
+            with self.subTest(variable=variable), patch.dict(os.environ, {variable: 'fixture-only'}):
+                with self.assertRaisesRegex(ValueError, 'without broker credentials'):
+                    require_research_environment()
+        settings = Settings.load()
+        unsafe = replace(settings, alpaca=replace(settings.alpaca, api_key='fixture-only'))
+        with self.assertRaisesRegex(ValueError, 'forbidden'):
+            DataIngestor(unsafe, None)
+
+    def test_research_has_no_authenticated_client_and_reports_equity_feed_gap(self):
+        from alpaca.data.timeframe import TimeFrame
+        with patch('alpaca.data.historical.CryptoHistoricalDataClient') as crypto:
+            ingest = DataIngestor(Settings.load(), None)
+            crypto.assert_called_once_with()
+        with self.assertRaises(EquityFeedUnavailable):
+            ingest.fetch_bars(['AAPL'], TimeFrame.Minute, None, None)

@@ -98,7 +98,14 @@ def main():
     p.add_argument('--once', action='store_true')
     p.add_argument('--legacy-db')
     args = p.parse_args()
-    s = Settings.load(str(ROOT / '.env'))
+    if args.role == 'research':
+        # Research runs with its own service environment, without supervisor secrets.
+        from data_ingestor import require_research_environment
+        require_research_environment()
+        s = Settings.load(str(ROOT / 'research.env'))
+        require_research_environment()
+    else:
+        s = Settings.load(str(ROOT / '.env'))
     if s.alpaca.base_url.rstrip('/') != PAPER:
         raise SystemExit('Not a paper endpoint. No trading client was created.')
     path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
