@@ -33,8 +33,21 @@ class InstalledSoakEvidenceTests(unittest.TestCase):
         settings = {"unit_sha256": {unit: sha(b"unit") for unit in UNITS},
                     "configuration_sha256": {name: sha(values[Path(name)]) if Path(name) in values else None
                                              for name in (*CONFIGURATION, compatibility)}}
-        with patch("installed_soak.systemctl", return_value=b"unit"), patch.object(Path, "read_bytes", read):
+        unit_properties = {"NeedDaemonReload": b"no\n", "ActiveState": b"active\n"}
+
+        def systemctl(*args):
+            return b"unit" if args[0] == "cat" else unit_properties[args[3]]
+
+        with patch("installed_soak.systemctl", side_effect=systemctl), patch.object(Path, "read_bytes", read):
             check_configuration(settings, revision)
+            unit_properties["NeedDaemonReload"] = b"yes\n"
+            with self.assertRaisesRegex(ValueError, "requires a daemon reload"):
+                check_configuration(settings, revision)
+            unit_properties["NeedDaemonReload"] = b"no\n"
+            unit_properties["ActiveState"] = b"inactive\n"
+            with self.assertRaisesRegex(ValueError, "timer is inactive"):
+                check_configuration(settings, revision)
+            unit_properties["ActiveState"] = b"active\n"
             values[secret] = b"changed fixture"
             with self.assertRaisesRegex(ValueError, "configuration file changed"):
                 check_configuration(settings, revision)

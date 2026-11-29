@@ -40,6 +40,12 @@ def check_configuration(settings, revision):
     units = settings["unit_sha256"]
     if set(units) != set(UNITS) or any(sha(systemctl("cat", unit)) != units[unit] for unit in UNITS):
         raise ValueError("installed unit configuration changed or approval is incomplete")
+    if any(systemctl("show", unit, "-p", "NeedDaemonReload", "--value").strip() != b"no"
+           for unit in UNITS):
+        raise ValueError("installed unit configuration requires a daemon reload")
+    if any(systemctl("show", unit, "-p", "ActiveState", "--value").strip() != b"active"
+           for unit in UNITS if unit.endswith(".timer")):
+        raise ValueError("installed backup or monitor timer is inactive")
     files = (*CONFIGURATION, f"/etc/phoenix/compatibility/{revision}.json")
     expected = settings["configuration_sha256"]
     if set(expected) != set(files):
