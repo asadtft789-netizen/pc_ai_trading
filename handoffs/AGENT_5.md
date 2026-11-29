@@ -70,3 +70,7 @@ The V2 draft begins at `f3de74df13a4bb22f9c2ace0c81e5f6543eda9fd`. It uses an in
 ## V2.1 parallel lab
 
 Use the [V2.1 operator runbook](../deploy/phoenix/V2_1_RUNTIME.md) for read-only inventory, pinned low-priority staging, health signals, copy-only legacy import, research archive verification, Android access and later authorized qualification. Start from integrated commit `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb`. Oracle and the operator's existing private backup were untouched during development. The [test record](../TEST_RESULTS.md#phoenix-v21-parallel-runtime) distinguishes constrained local measurements from installed acceptance. F16 and the existing execution and recovery contracts remain in effect.
+
+## Final runtime handover
+
+Closeout starts at the owner-integrated `2d827d8ece7b35aff657aa4329bef9d15f4091f6`. The [final runtime procedure](../deploy/phoenix/FINAL_RUNTIME_HANDOVER.md) is the operator entry point for staged Termux access, predeployment evidence, a parallel lab and future authorized maintenance. The [test record](../TEST_RESULTS.md#final-runtime-closeout) distinguishes the pinned fixture and replay measurements from installed acceptance. The current lab is synthetic. Retained quote replay is available through an approved offline pilot with its own evidence, and the managed equity intake and replay archive are still gated. Oracle, the legacy supervisor and the existing private files were untouched by development.
