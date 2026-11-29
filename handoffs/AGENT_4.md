@@ -93,3 +93,7 @@ Independent replay and recovery tests now cover the shared base at `20eead7` and
 ## Final engineering review
 
 The [pinned acceptance matrix](FINAL_STATISTICAL_REVIEW.md) records the final-candidate source and owner continuations, the read-only package verification boundary and the results of adversarial checks. The corrected producer passes first-admission and frozen replay checks. F16 remains active. Authenticated production provisioning, installed transfer intake and the documented recovery and visibility defects still block the corresponding release gates.
+
+## V2 exploratory discovery
+
+The [V2 discovery validation handoff](V2_DISCOVERY_VALIDATION.md) pins the new predictive benchmark, synthetic examination, independent feature, episode and learning regressions and integration prerequisites. The planted signal was recovered. Noise variants also beat the baselines by chance, and the reversal degraded confidence and economic sensitivity. The independent attribution checks rejected changes that Agent 3's direct first-admission API accepted. Independent market and statistical release evidence remain outstanding.
