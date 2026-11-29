@@ -10,7 +10,7 @@ from portfolio_events import VERSION, ExecutionPolicy, Quote, entry_quantity, ex
 from config import PAPER_ORIGIN as PAPER, PAPER_EQUITIES
 from paper_gateway import AlpacaPaper
 from paper_reconciliation import (MismatchReason, ReconciliationMismatch, orders_to_check, read_order,
-                                  record_fill, record_order_state, safe_failure_reason)
+                                  record_fill, record_order_state, safe_failure_reason, verify_order_identity)
 from paper_order_policy import EntryEvidence, OfflinePaperTransport, OrderCapabilities, WriterBusy, age, fresh, instant, writer_lock
 from portfolio_policy import STOP_ATR, protection_prices
 from paper_store import db, stamp, amt, key, get, put, rebuild
@@ -23,10 +23,6 @@ TERMINAL_SQL = "('filled','canceled','expired','rejected','rejected_locally')"
 
 def sym(s):
     return str(s).replace('/', '').upper()
-
-
-def status(x):
-    return str(getattr(x, 'value', x)).lower()
 
 
 class StrategyExecutor:
@@ -112,6 +108,11 @@ class StrategyExecutor:
         return (self.s.alpaca.expected_account_id == self._fence.account
                 and self._fence.current(c))
 
+    def _require_reconciliation_fence(self, c):
+        if ((self._simulation_broker is not None or self._transfer_supervisor)
+                and not self._fence_current(c)):
+            raise ReconciliationMismatch(MismatchReason.SUPERVISOR_FENCE_CHANGED)
+
     def receive_verified_features(self, observation, signature):
         from supervisor_transfers import record_observation
         return record_observation(self, observation, signature)
@@ -172,6 +173,7 @@ class StrategyExecutor:
                 raise ReconciliationMismatch(MismatchReason.INVALID_ACCOUNT_INVENTORY)
             positions = {symbol: amt(qty, True) for symbol, qty in positions.items()}
             with db(self.path, True) as c:
+                self._require_reconciliation_fence(c)
                 put(c, 'broker_observation', json.dumps({
                     'observed_at': self._now(), 'equity': str(equity), 'available_buying_power': str(bp),
                     'account_blocked': blocked, 'open_order_count': len(orders),
@@ -184,12 +186,15 @@ class StrategyExecutor:
             activities = self.b.fills(since)
             with db(self.path) as c:
                 to_check = orders_to_check(c, pending, activities)
-            observed = {cid: read_order(self.b, intent) for cid, intent in to_check.items()}
+                terms = {cid: c.execute('select asset_id,limit_price from execution_limits where intent=?',
+                                        (cid,)).fetchone() for cid in to_check}
+            observed = {cid: read_order(self.b, intent, terms[cid]) for cid, intent in to_check.items()}
             simulated_dispatch = self._simulated_writer
             if simulated_dispatch:
                 from paper_protection import collect_protective_exits, record_protective_exits, verify_protection
                 exits = collect_protective_exits(self.path, self.b, account)
             with db(self.path, True) as c:
+                self._require_reconciliation_fence(c)
                 if get(c, 'account', account) != account:
                     raise ValueError('account mismatch')
                 put(c, 'account', account)
@@ -241,10 +246,11 @@ class StrategyExecutor:
                 reconcile_account(c, self.risk, at, bids)
 
             if simulated_dispatch:
-                verified = verify_protection(self.path, self.b, account, rows)
+                verified = verify_protection(self.path, self.b, account, rows, self._require_reconciliation_fence)
                 for row in rows:
                     row['protected_stop'], row['protected_target'] = verified[row['id']]
             with db(self.path, True) as c:
+                self._require_reconciliation_fence(c)
                 if get(c, 'execution_limit_breach'):
                     raise ReconciliationMismatch(MismatchReason.EXECUTION_LIMIT_BREACH)
                 if not 0 <= age(snapshot_started, self.clock()) <= 30:
@@ -501,16 +507,21 @@ class StrategyExecutor:
                 order = self.b.submit_protected(cid, symbol, qty, lot, gap, D(terms[3]))
             else:
                 order = self.b.reduce_protected(cid, symbol, qty, lot)
-            if (order is None or not order.id or str(order.client_order_id) != cid
-                    or order.symbol != symbol or status(order.side) != side or amt(order.qty, True) != qty):
-                raise ValueError("acknowledgement identity mismatch")
+            verify_order_identity(order, dict(id=cid, symbol=symbol, side=side, qty=qty, broker=None),
+                                  dict(asset_id=terms[1], limit_price=terms[3]))
+            with db(self.path, True) as c:
+                if not self._fence_current(c):
+                    return None
+                saved = c.execute("update intents set broker=?,state='acknowledged' "
+                                  "where id=? and state='dispatching'", (order.id, cid))
+                if saved.rowcount != 1:
+                    return None
         except Exception:
             with db(self.path, True) as c:
-                c.execute("update intents set state='submission_unknown' where id=? and state='dispatching'", (cid,))
+                if self._fence_current(c):
+                    c.execute("update intents set state='submission_unknown' "
+                              "where id=? and state='dispatching'", (cid,))
             return None
-        with db(self.path, True) as c:
-            c.execute("update intents set broker=?,state='acknowledged' where id=? and state='dispatching'",
-                      (str(order.id), cid))
         return order
 
     def _open_position(self, symbol, qty, strategy, gap, bar):

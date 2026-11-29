@@ -88,7 +88,7 @@ def record_protective_exits(c, events):
             raise ProtectionMismatch('conflicting native execution')
 
 
-def verify_protection(path, broker, account, rows):
+def verify_protection(path, broker, account, rows, require_fence):
     """After ledger replay, compare every confirmed open lot with independent coverage."""
     try:
         evidence = tuple(broker.protection_snapshot())
@@ -133,6 +133,7 @@ def verify_protection(path, broker, account, rows):
             put(c, 'protection_incident_at', now())
         raise ProtectionMismatch('protection observation failed') from exc
     with db(path, True) as c:
+        require_fence(c)
         put(c, 'protection_status', 'verified')
         put(c, 'protection_at', now())
     return {item.lot: (item.stop, item.target) for item in evidence}

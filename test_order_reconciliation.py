@@ -64,6 +64,23 @@ class Reconciliation(unittest.TestCase):
                 self.assertFalse(self.e.reconcile_trades()[1])
                 self.assertEqual(self.meta('snapshot_reason'), 'order_state_quantity_mismatch')
 
+    def test_wrong_instrument_or_changed_limit_does_not_confirm_fill(self):
+        self.b.fill(self.cid, '.004', '100', now())
+        for asset_id, limit in (('foreign-instrument', '100'), (None, '100'), ('asset-AAPL', '101')):
+            with self.subTest(asset=asset_id, limit=limit):
+                self.order.asset_id = asset_id
+                self.order.limit_price = limit
+                self.assertFalse(self.e.reconcile_trades()[1])
+                self.assertEqual(self.meta('snapshot_reason'), 'order_identity_mismatch')
+                with db(self.path) as c:
+                    self.assertEqual(c.execute('select count(*) from fills').fetchone()[0], 0)
+        self.order.asset_id, self.order.limit_price = 'asset-AAPL', '100'
+        for _ in range(2):
+            lots, ok = self.e.reconcile_trades()
+            self.assertTrue(ok)
+            self.assertEqual(Decimal(lots[0]['qty']), Decimal('.004'))
+        self.assertEqual(self.b.submits, [self.cid])
+
     def test_preorder_fill_quarantined(self):
         time = (instant(now()) - timedelta(minutes=1)).isoformat()
         self.b.fill(self.cid, '.01', '100', time)
