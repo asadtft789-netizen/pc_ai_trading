@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phoenix research</title>
+<style>
+:root{color-scheme:dark;background:#10171c;color:#e7ebeb;font:15px/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}body{max-width:1050px;margin:0 auto;padding:2rem 1rem 4rem}
+header{padding-bottom:1.4rem;border-bottom:1px solid #34464f;margin-bottom:1.25rem}
+h1{font-size:clamp(2rem,5vw,3rem);letter-spacing:-.055em;margin:.15rem 0}
+h2{font-size:1.15rem;margin:0 0 .9rem}p{margin:.45em 0}.label,dt{color:#aabec7}
+.context{color:#84ddba}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+section{background:#172229;border:1px solid #34464f;border-radius:12px;padding:1.15rem;overflow-wrap:anywhere}
+.wide{grid-column:1/-1}dl{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+dt{font-size:.85rem}dd{margin:0;font-variant-numeric:tabular-nums}ol,ul{padding-left:1.3rem;margin:0}
+li+li{margin-top:.7rem}small{display:block;color:#aabec7}.error{color:#ffae91}
+@media(max-width:640px){main{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style>
+<header>
+<p class="context">Synthetic data · Exploratory research · F16 hold</p>
+<h1>Phoenix research</h1>
+<p id="status" aria-live="polite">Waiting for the research projection…</p>
+</header>
+<main>
+<section><h2>Experiment outcomes</h2><dl id="outcomes"></dl></section>
+<section><h2>Resource usage</h2><dl id="resources"></dl></section>
+<section><h2>Features under investigation</h2><ul id="features"></ul></section>
+<section><h2>Open hypotheses</h2><ul id="hypotheses"></ul></section>
+<section class="wide"><h2>Recent experiments</h2><ol id="experiments"></ol></section>
+</main>
+<script src="/dashboard.js" defer></script>
+</html>
