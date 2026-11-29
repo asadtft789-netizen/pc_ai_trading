@@ -1,7 +1,7 @@
 """Offline V2 replay entry point and immutable evidence delivery."""
 from contextlib import contextmanager
 from dataclasses import asdict
-from decimal import Context, ROUND_HALF_EVEN, localcontext
+from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from hashlib import sha256
 from importlib.metadata import version
 from itertools import combinations
@@ -13,10 +13,10 @@ from learning_loop import digest, encode, require
 from portfolio_events import ExecutionPolicy, VERSION as POLICY_VERSION
 
 from experience_execution import Arm, ReplayAssumptions, SimulatedArm, StrategyAdapter, feature_key
-from experience_tape import FeatureSample, ReplayTape, ReplayTick, TapeCursor, canonical, label, session_ticks
+from experience_tape import FeatureSample, ReplayTape, ReplayTick, TapeCursor, canonical, label, restore_tape, session_ticks
 
 __all__ = ["Arm", "ReplayAssumptions", "FeatureSample", "ReplayTape", "ReplayTick",
-           "session_ticks", "feature_key", "run_replay", "read_evidence", "read_manifest", "ENDPOINT"]
+           "session_ticks", "feature_key", "run_replay", "resume_replay", "read_evidence", "read_manifest", "ENDPOINT"]
 
 ENDPOINT = "phoenix-experience-replay/v2"
 APPLICATION_ID = 0x50485232
@@ -146,6 +146,21 @@ def _commit(db, experiment, tick, previous, seal, result, records, offset):
                    [(experiment, tick, *packet) for packet in packets])
 
 
+def comparable_net(episode):
+    """Resolve the known hypothetical cash outcome for a comparable episode."""
+    if (episode.get("complete") is True and episode.get("outcome") in ("closed", "no_trade")
+            and episode.get("decision_reason") not in ("missing_features", "unready_features", "missing_atr")):
+        return episode.get("net_usd")
+    return None
+
+
+def comparison_delta(left, right):
+    if left is None or right is None:
+        return None
+    with localcontext(DECIMAL_CONTEXT):
+        return Decimal(left) - Decimal(right)
+
+
 def _paired(experiment, pending, episode, arm_count):
     key = episode["opportunity_id"]
     cohort = pending.setdefault(key, {})
@@ -155,10 +170,7 @@ def _paired(experiment, pending, episode, arm_count):
     del pending[key]
     pairs = []
     for left, right in combinations((cohort[name] for name in sorted(cohort)), 2):
-        value = None
-        if all(e["complete"] and e["decision_reason"] not in
-               ("missing_features", "unready_features", "missing_atr") for e in (left, right)):
-            value = left["net_usd"] - right["net_usd"]
+        value = comparison_delta(comparable_net(left), comparable_net(right))
         pairs.append({"kind": "paired/v2", "id": digest([experiment, key, "paired", left["arm"], right["arm"]]),
                       "opportunity_id": key, "left_arm": left["arm"], "right_arm": right["arm"],
                       "left_episode": left["id"], "right_episode": right["id"],
@@ -171,6 +183,10 @@ def _paired(experiment, pending, episode, arm_count):
 
 def run_replay(path, tape, arms, assumptions, *, through=None):
     """Replay an immutable experiment through an inclusive poll index and return its checkpoint."""
+    return _run(path, tape, arms, assumptions, through)
+
+
+def _run(path, tape, arms, assumptions, through, expected_id=None):
     with localcontext(DECIMAL_CONTEXT):
         # Validate the full declared grid before establishing a run identity. Execution
         # below uses a separate cursor that never accesses the future validation state.
@@ -181,6 +197,7 @@ def run_replay(path, tape, arms, assumptions, *, through=None):
         end = last if through is None else through
         require(type(end) is int and 0 <= end <= last, "invalid replay checkpoint index")
         identity, manifest, tape_text, models = _model(tape, arms, assumptions)
+        require(expected_id is None or identity == expected_id, "resume requires the pinned replay source and inputs")
         _register(path, identity, manifest, tape_text)
         cursor = TapeCursor(tape)
         pairs = {}
@@ -203,6 +220,20 @@ def run_replay(path, tape, arms, assumptions, *, through=None):
             offset += len(packets)
         return {"endpoint": ENDPOINT, "id": identity, "checkpoint": end, "seal": seal,
                 "complete": end == last, "claim": CAUTION, **body}
+
+
+def resume_replay(path, experiment_id, *, through=None):
+    """Resume using only the retained run declaration and tape in the private store."""
+    manifest = read_manifest(path, experiment_id)
+    with _connection(path) as db:
+        tape_text, = db.execute("SELECT tape FROM replay_experiments WHERE id = ?", (experiment_id,)).fetchone()
+    payload = json.loads(tape_text)
+    require(digest(payload) == manifest["tape"], "changed retained replay tape")
+    arms = tuple(Arm(item["name"], item["strategy"]) for item in manifest["arms"])
+    rules = ReplayAssumptions(**{
+        key: Decimal(value) if isinstance(value, str) else value for key, value in manifest["assumptions"].items()
+    })
+    return _run(path, restore_tape(payload), arms, rules, through, expected_id=experiment_id)
 
 
 def read_manifest(path, experiment_id):

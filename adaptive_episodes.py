@@ -5,7 +5,7 @@ from pathlib import Path
 from adaptive_research import _link
 from experiment_store import ExperimentIntegrityError, append, needed, read
 from learning_loop import digest
-from paper_store import db
+from paper_store import db, get
 from research_memory import install_memory, record_question, remember
 
 STREAM = 'adaptive_episode_stream'
@@ -57,7 +57,7 @@ def _classify(body):
     return 'observation', 'unknown', 'entry_attribution'
 
 
-def _effect(c, experiment, origin, scope, identity, body):
+def _effect(c, experiment, origin, scope, identity, body, dependence_group):
     kind, direction, question = _classify(body)
     strategy = body.get('strategy') or body.get('arm') or 'paired'
     _need(isinstance(strategy, str) and 0 < len(strategy) <= 256, 'invalid replay strategy')
@@ -70,7 +70,7 @@ def _effect(c, experiment, origin, scope, identity, body):
                        kind=kind, direction=direction,
                        facts={'experiment_id': experiment, 'source_episode_id': identity,
                               'classification': question, 'episode': body},
-                       retest=retest, evidence_set=opportunity,
+                       retest=retest, evidence_set=dependence_group,
                        uncertainty='Experimental fills, costs and path model are simulated. Matched arms and overlapping '
                                    'opportunities are dependent. Any unmeasured outcome remains unknown.')
     _link(c, 'attributed_to', ('evidence', receipt), ('experiment', experiment), origin, scope)
@@ -93,7 +93,32 @@ def _is_sha(value):
     return isinstance(value, str) and len(value) == 64 and all(ch in '0123456789abcdef' for ch in value)
 
 
-def receive_rows(path, experiment, origin, scope, rows):
+def _check_pair(c, experiment, identity, body):
+    from experience_replay import comparison_delta
+
+    opportunity = body.get('opportunity_id')
+    compared = [read(c, IDENTITY, digest([experiment, body.get(side + '_episode')]))
+                for side in ('left', 'right')]
+    for side, related in zip(('left', 'right'), compared, strict=True):
+        _need(related and related['kind'] == 'episode/v2' and related['opportunity'] == opportunity
+              and isinstance(related.get('arm'), str) and related['arm'] == body.get(side + '_arm')
+              and related.get('decision') == body.get(side + '_decision'),
+              'paired evidence does not match retained episodes')
+    left, right = compared
+    _need(left['arm'] < right['arm']
+          and identity == digest([experiment, opportunity, 'paired', left['arm'], right['arm']]),
+          'changed paired identity or duplicate arm')
+    delta = comparison_delta(left.get('comparable_net'), right.get('comparable_net'))
+    submitted = body.get('left_minus_right_usd')
+    if delta is None:
+        _need(submitted is None and body.get('completeness') == 'inconclusive',
+              'paired outcome has unresolved inputs')
+    else:
+        _need(body.get('completeness') == 'observed_simulated_outcomes' and _money(submitted) == delta,
+              'paired outcome differs from retained episodes')
+
+
+def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None):
     """Commit a bounded replay page atomically, with content and sequence checks."""
     if not _is_sha(experiment) or origin not in ('synthetic', 'retained_development'):
         raise ValueError('invalid experimental replay binding')
@@ -102,8 +127,14 @@ def receive_rows(path, experiment, origin, scope, rows):
     if not isinstance(scope, str) or not 0 < len(scope) <= 128:
         raise ValueError('invalid experimental research scope')
     domain = 'synthetic' if origin == 'synthetic' else 'historical'
+    from experience_replay import comparable_net
+
+    dependence_group = experiment if dependence_group is None else dependence_group
+    _need(_is_sha(dependence_group), 'invalid experimental dependence group')
     with db(path, True) as c:
-        append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope))
+        _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
+        append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
+                                          dependence_group=dependence_group))
         install_memory(c)
         cursor = checkpoint(c, experiment)
         applied = 0
@@ -123,15 +154,17 @@ def receive_rows(path, experiment, origin, scope, rows):
             _need(seq == cursor + 1, 'experimental evidence sequence gap')
             unique = digest([experiment, ident])
             _need(read(c, IDENTITY, unique) is None, 'experimental evidence identity reused')
+            details = {}
             if body['kind'] == 'paired/v2':
-                for peer in ('left_episode', 'right_episode'):
-                    related = read(c, IDENTITY, digest([experiment, body.get(peer)]))
-                    _need(related and related['kind'] == 'episode/v2'
-                          and related['opportunity'] == body.get('opportunity_id'),
-                          'paired evidence does not match retained episodes')
-            evidence = _effect(c, experiment, domain, scope, ident, body)
+                _check_pair(c, experiment, ident, body)
+            else:
+                net = comparable_net(body)
+                if net is not None:
+                    _money(net)
+                details = dict(arm=body.get('arm'), decision=body.get('decision'), comparable_net=net)
+            evidence = _effect(c, experiment, domain, scope, ident, body, dependence_group)
             append(c, IDENTITY, unique, dict(sequence=seq, body_digest=content, kind=body['kind'],
-                                             opportunity=body['opportunity_id']))
+                                            opportunity=body['opportunity_id'], **details))
             append(c, RECEIPT, position, dict(source_id=ident, body_digest=content, evidence_id=evidence))
             cursor = seq
             applied += 1
@@ -153,7 +186,8 @@ def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100):
     with db(path) as c:
         after = checkpoint(c, experiment)
     return receive_rows(path, experiment, origin, scope,
-                        list(read_evidence(replay_store, experiment, after=after, limit=limit)))
+                        list(read_evidence(replay_store, experiment, after=after, limit=limit)),
+                        dependence_group=digest(['replay-archive/v2', manifest['archive']]))
 
 
 

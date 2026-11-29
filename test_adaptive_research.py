@@ -191,6 +191,37 @@ class AdaptiveResearchTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind='win'").fetchone()[0], 1)
             self.assertTrue(c.execute("""SELECT 1 FROM research_questions WHERE reason='missed_opportunity'""").fetchone())
 
+    def test_replay_learning_rejects_altered_pair_and_groups_shared_archives(self):
+        from dataclasses import replace
+
+        import test_experience_replay as fixture
+        from experience_replay import read_evidence, run_replay
+
+        replay = self.path.with_name('evidence.sqlite')
+        data, assumptions = fixture.ReplayExperience().scenario()
+        arms = fixture.CANDIDATE, fixture.CASH
+        run = run_replay(replay, data, arms, assumptions)
+        page = read_evidence(replay, run['id'])
+        pair = page[-1]
+        invalid = (
+            dict(pair['body'], left_minus_right_usd='1'),
+            dict(pair['body'], left_episode=pair['body']['right_episode']),
+            dict(pair['body'], left_decision='abstain'),
+        )
+        for altered in invalid:
+            with self.subTest(pair=altered), self.assertRaisesRegex(ExperimentIntegrityError, 'paired'):
+                receive_rows(self.path, run['id'], 'synthetic', 'trend_up',
+                             [*page[:-1], dict(pair, body=altered, body_hash=digest(altered))])
+        with db(self.path) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='adaptive_episode_receipt'")
+                                       .fetchone()[0], 0)
+        self.assertEqual(pull_replay(self.path, replay, run['id'], 'synthetic', 'trend_up')['applied'], 3)
+        next_run = run_replay(replay, data, arms, replace(assumptions, fee_bps=assumptions.fee_bps + 1))
+        self.assertEqual(pull_replay(self.path, replay, next_run['id'], 'synthetic', 'trend_up')['applied'], 3)
+        with db(self.path) as c:
+            self.assertEqual(c.execute(
+                "SELECT count(DISTINCT evidence_set) FROM research_evidence WHERE kind='loss'").fetchone()[0], 1)
+
     def test_adaptive_discovery_cannot_use_a_second_daily_budget(self):
         from paper_store import put
 

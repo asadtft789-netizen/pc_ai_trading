@@ -224,7 +224,7 @@ class ReplayExperience(unittest.TestCase):
         with patch("experience_replay._commit", side_effect=interrupt), self.assertRaises(RuntimeError):
             self.run_arms(data, rules)
         self.assertEqual(self.records(checkpoint), [])
-        resumed = self.run_arms(data, rules)
+        resumed = replay.resume_replay(self.store, checkpoint["id"])
         packets = self.records(resumed)
         self.assertEqual(resumed, self.run_arms(data, rules))
         self.assertEqual(packets, self.records(resumed))
@@ -347,6 +347,7 @@ class ReplayExperience(unittest.TestCase):
                          (cut + T * 8).isoformat())
         self.assertEqual(run["arms"]["candidate"]["fills"], 1)
         self.assertIsNone(e["net_usd"])
+        self.assertEqual(replay.resume_replay(self.store, run["id"]), run)
 
     def test_lineage_adapter_preserves_retained_availability_and_origin(self):
         first, second, third = tick(1, decision=True), tick(2), tick(3)

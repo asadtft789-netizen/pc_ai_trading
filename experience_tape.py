@@ -87,6 +87,37 @@ class ReplayTape:
     ticks: tuple
 
 
+def restore_tape(body):
+    """Rebuild typed replay inputs from the canonical store representation."""
+    timestamp = datetime.fromisoformat
+
+    def source(row):
+        return SourceStamp(row["source"], row["sequence"], timestamp(row["observed_at"]),
+                           timestamp(row["available_at"]), row["quality"])
+
+    def quote(row):
+        return Quote(row["symbol"], timestamp(row["at"]), Decimal(row["bid"]),
+                     Decimal(row["ask"]), row["entry_ok"])
+
+    def sample(row):
+        return FeatureSample(row["symbol"], timestamp(row["start"]), timestamp(row["end"]),
+                             Decimal(row["atr"]) if row["atr"] is not None else None,
+                             tuple((name, Decimal(value) if isinstance(value, str) else value)
+                                   for name, value in row["values"]), source(row["stamp"]))
+
+    ticks = tuple(
+        ReplayTick(timestamp(row["at"]), timestamp(row["session_open"]), timestamp(row["session_close"]),
+                   tuple((quote(observation), source(stamp)) for observation, stamp in row["quotes"]),
+                   tuple(sample(item) for item in row["features"]),
+                   timestamp(row["cut"]) if row["cut"] is not None else None,
+                   tuple(DiscoveredValue(item["symbol"], item["key"], item["panel"],
+                                         source(item["stamp"]), Decimal(item["value"]))
+                         for item in row["discovered"]))
+        for row in body["ticks"]
+    )
+    return ReplayTape(body["origin"], body["archive"], body["feature_schema"], tuple(body["symbols"]), ticks)
+
+
 def session_ticks(observations, session_open, session_close, decision_polls):
     """Adapt retained lineage observations without applying later corrections.
 
