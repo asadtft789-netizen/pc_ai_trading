@@ -106,6 +106,7 @@ async function loadHealth() {
   const fields = [
     ["Supervisor heartbeat", h.supervisor_liveness],
     ["Broker reconciliation", h.reconciliation_freshness + " / " + h.snapshot],
+    ["Paper dispatch", h.paper_pilot?.dispatch ?? "Unknown"],
     ["Broker observation", h.broker_observation_freshness + " / " + (broker.observed_at ?? "Unknown")],
     ["Paper account equity", broker.equity ?? "Unknown"],
     ["Available buying power", broker.available_buying_power ?? "Unknown"],

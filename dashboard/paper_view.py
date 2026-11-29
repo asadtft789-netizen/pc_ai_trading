@@ -3,6 +3,7 @@ import os, sqlite3, json
 from contextlib import closing
 from pathlib import Path
 from operational_account import account_metrics
+from paper_pilot import dispatch_status
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -48,6 +49,7 @@ def read_view(route, arg=None, path=None):
                         learning_sequence=int(meta.get('learning_consumed_seq',0)),
                         learning_progress=json.loads(meta.get('learning_progress','{}')),
                         entries='unreleased', **strategies,
+                        paper_pilot=dispatch_status(),
                         **account_metrics(c, meta),
                         allocation_limit_usd=meta.get('allocation_limit_usd'),
                         broker_observation=broker, broker_observation_freshness=broker_freshness,

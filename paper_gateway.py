@@ -2,9 +2,9 @@
 import json
 from types import SimpleNamespace
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from config import PAPER_ORIGIN
+from config import PAPER_EQUITIES, PAPER_ORIGIN
 from paper_store import amt, stamp
 
 
@@ -19,7 +19,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 READ_ROUTES = {
     PAPER_ORIGIN: frozenset(("/v2/account", "/v2/positions", "/v2/orders",
-                            "/v2/account/activities/FILL", "/v2/orders:by_client_order_id", "/v2/clock")),
+                            "/v2/account/activities/FILL", "/v2/orders:by_client_order_id", "/v2/clock"))
+    | frozenset(f"/v2/assets/{symbol}" for symbol in PAPER_EQUITIES),
     "https://data.alpaca.markets": frozenset(("/v2/stocks/quotes/latest",)),
 }
 
@@ -45,21 +46,24 @@ class AlpacaPaper:
             "APCA-API-KEY-ID": self.s.alpaca.api_key,
             "APCA-API-SECRET-KEY": self.s.alpaca.api_secret,
         })
-        with build_opener(NoRedirect()).open(req, timeout=10) as response:
+        # Ignore inherited proxy configuration. Never forward brokerage headers
+        # to a redirected location.
+        with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=10) as response:
             return json.load(response)
 
     def snapshot(self):
         a = self._get(PAPER_ORIGIN, "/v2/account")
-        positions = self._get(PAPER_ORIGIN, "/v2/positions")
-        orders = self.get_active_orders()
-        if (not isinstance(a.get("id"), str) or not a["id"].strip()
+        if (not isinstance(a, dict) or not isinstance(a.get("id"), str) or not a["id"].strip()
                 or not isinstance(a.get("trading_blocked"), bool)
                 or not isinstance(a.get("account_blocked"), bool)
                 or not isinstance(a.get("status"), str) or not isinstance(a.get("currency"), str)):
             raise ValueError("incomplete account snapshot")
         if self.s.alpaca.expected_account_id and a["id"] != self.s.alpaca.expected_account_id:
             raise ValueError("unexpected paper account")
-        if not isinstance(positions, list) or any(p.get("side") != "long" for p in positions):
+        positions = self._get(PAPER_ORIGIN, "/v2/positions")
+        orders = self.get_active_orders()
+        if (not isinstance(positions, list) or any(not isinstance(p, dict) or p.get("side") != "long"
+                                                   for p in positions)):
             raise ValueError("unsupported or incomplete position")
         holdings = {p["symbol"]: amt(p["qty"], True) for p in positions}
         if len(holdings) != len(positions):
@@ -111,6 +115,11 @@ class AlpacaPaper:
     def lookup(self, cid):
         order = self._get(PAPER_ORIGIN, "/v2/orders:by_client_order_id", {"client_order_id": cid})
         return SimpleNamespace(**order)
+
+    def asset(self, symbol):
+        if symbol not in PAPER_EQUITIES:
+            raise ValueError("unrecognized paper instrument")
+        return self._get(PAPER_ORIGIN, f"/v2/assets/{symbol}")
 
     def quote(self, symbol):
         if not (symbol.isascii() and symbol.isalpha() and symbol.isupper()):
