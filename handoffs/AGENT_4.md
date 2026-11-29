@@ -89,3 +89,7 @@ See [statistical integration readiness](STATISTICAL_INTEGRATION.md) for the prod
 ## Shared integration continuation, 29 November 2026
 
 Independent replay and recovery tests now cover the shared base at `20eead7` and published producer and fenced supervisor continuations. The bound producer seals old segments, with first-admission source identity and old protocol fingerprint compatibility still open. The actual offline supervisor rejects F16 at the routing write. A fixture restore within the same owner generation reproduced lost consumption and replay when the test-only release override was active. Keep recovery writes closed until an independently authenticated terminal head accounts for all protected records. The evidence intake, authorization generation and restore cutover described in the [statistical integration continuation](STATISTICAL_INTEGRATION.md#independent-continuation-review-29-november-2026) remain integration dependencies.
+
+## Final engineering review
+
+The [pinned acceptance matrix](FINAL_STATISTICAL_REVIEW.md) records the final-candidate source and owner continuations, the read-only package verification boundary and the results of adversarial checks. The corrected producer passes first-admission and frozen replay checks. F16 remains active. Authenticated production provisioning, installed transfer intake and the documented recovery and visibility defects still block the corresponding release gates.
