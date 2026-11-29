@@ -94,6 +94,24 @@ class PortableResearchTests(unittest.TestCase):
         self.assertIn("store checksum mismatch", report.stderr)
         self.assertFalse(failed.exists())
 
+    def test_portable_archive_rejects_protected_or_historical_experiment_records(self):
+        from experiment_store import append
+
+        self.cli("run")
+        archive = self.work / "original"
+        pin = self.cli("export", "--archive", archive).stdout.strip()
+        for kind, identity, body in (
+                ("adaptive_hypothesis", "foreign", {"origin": "historical"}),
+                ("partition", "equity/2025-01-02", {"role": "reserved", "origin": "synthetic"})):
+            with self.subTest(kind=kind):
+                fork = self.work / f"state-{kind}"
+                self.cli("restore", "--archive", archive, "--pin", pin, root=fork)
+                with sqlite3.connect(fork / "store" / "research.sqlite") as conn:
+                    append(conn, kind, identity, body)
+                found = self.cli("export", "--archive", self.work / f"out-{kind}", root=fork, check=False)
+                self.assertNotEqual(found.returncode, 0)
+                self.assertIn("non-fixture or protected", found.stderr)
+
     def test_isolation_and_read_only_projection_server(self):
         with self.assertRaises(ValueError):
             location(Path("/var/lib/phoenix/research/example"))

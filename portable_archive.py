@@ -8,6 +8,8 @@ import shutil
 import sqlite3
 import tempfile
 
+from adaptive_research import CLAIM, EXAM, LINK, PLAN, RECEIPT
+from experiment_store import needed
 from paper_store import get
 from portable_session import (LEARNING, LIMIT_BYTES, RESEARCH, SESSION, checked_json, load_session,
                               private_dir, private_file, publish, sha, storage, sync_dir)
@@ -16,6 +18,7 @@ from sqlite_snapshot import copy_verified, verify
 FORMAT = "phoenix-portable-research-archive/v1"
 MANIFEST = "manifest.json"
 FILES = (RESEARCH, LEARNING)
+FIXTURE_RECORDS = {"exploratory_registration", "exploratory_result", CLAIM, EXAM, LINK, PLAN, RECEIPT}
 
 
 def schema(c):
@@ -33,10 +36,11 @@ def inventory(directory, session):
         check_binding(c, session)
         if (any(c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
                 for table in ("intents", "fills", "strategies"))
-                or c.execute("SELECT 1 FROM research_evidence WHERE origin != 'synthetic' LIMIT 1").fetchone()
-                or c.execute("""SELECT 1 FROM experiment_records
-                    WHERE kind NOT IN ('exploratory_registration','exploratory_result') LIMIT 1""").fetchone()):
+                or c.execute("SELECT 1 FROM research_evidence WHERE origin != 'synthetic' LIMIT 1").fetchone()):
             raise ValueError("portable archive contains non-fixture or protected records")
+        for kind, identity in c.execute("SELECT kind,id FROM experiment_records"):
+            if kind not in FIXTURE_RECORDS or needed(c, kind, identity).get("origin") != "synthetic":
+                raise ValueError("portable archive contains non-fixture or protected records")
         checkpoint = int(get(c, "portable_next_step", 0))
         if not 1 <= checkpoint <= session["steps"]:
             raise ValueError("complete at least one fixture tick before export")

@@ -88,3 +88,9 @@ The initial paired export regression found that `sqlite3.Row` values were passed
 The first full run found a dashboard startup race. The readiness announcement preceded the listen socket, and the client could connect too early. The server now announces the OS-assigned loopback port only after binding. The focused suites are `python offline_suite.py test_portable_research test_research_director test_research_resilience`. The complete regression command is `python offline_suite.py`.
 
 Installed synthetic callback runtime is blocked. The available development host was Debian 13 with PID 1 `tail`. No authorized systemd-capable Ubuntu VM was available. The isolated transient-unit procedure is supplied for an approved disposable Ubuntu host. These synthetic ticks earn no elapsed 48-hour installed qualification.
+
+## Phoenix V2 combined candidate
+
+The combined portable restore fixture first rejected the adaptive planner's valid synthetic records. The integration now admits the five exact adaptive record kinds only when their immutable bodies carry synthetic origin. Protected records, unknown kinds and historical records still reject export. The interrupted-worker regression exports and restores the actual adaptive records and resumes the original session. A separate regression interrupts adaptive reservation materialization and verifies that the same slot identities return on restart.
+
+The named V2 replay and learning fixtures include the independent first-admission probes, a resumed canonical tape, separately timed discovery feature receipts, and identical legacy next-open replay results for all five endpoint variants tested. The test commands and simulated measurements are in the [V2 protocol](coordination/V2_EXPERIENCE_CONTRACT.md). The exact combined test and CI runs are linked from [draft PR #17](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17).
