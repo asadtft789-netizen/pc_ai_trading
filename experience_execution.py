@@ -1,9 +1,12 @@
 """Deterministic experimental transport around Phoenix's canonical portfolio."""
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal as D, InvalidOperation, ROUND_DOWN, ROUND_UP
 
 import pandas as pd
+
+from config import PAPER_EQUITIES
+from feature_expression import Expression
 
 from learning_loop import digest, encode, require
 from portfolio_account import Account
@@ -11,10 +14,11 @@ from portfolio_events import Decision, decision_ok, entry_quantity, exit_reason,
 from portfolio_policy import STOP_ATR
 from research_spec import FEATURE_REGISTRY, StrategySpec
 
-from experience_tape import amount, canonical, label
+from experience_tape import amount, aware, canonical, content_id, label
 
 ZERO = D(0)
 FEATURE_RULE = "replay-feature-rule/v2"
+DISCOVERY_RULE = "replay-discovery-rule/v2"
 
 
 @dataclass(frozen=True)
@@ -91,8 +95,8 @@ def _threshold(value):
 class StrategyAdapter:
     """Consume Agent 3's declarative strategy or a bound threshold on retained features."""
 
-    def __init__(self, strategy, schema):
-        self.spec = self.rule = None
+    def __init__(self, strategy, schema, at):
+        self.spec = self.rule = self.discovery = None
         if isinstance(strategy, dict) and strategy.get("version") == FEATURE_RULE:
             require(set(strategy) == {"version", "schema", "binding", "op", "threshold"}
                     and strategy["schema"] == schema and strategy["op"] in ("gt", "lt"),
@@ -102,17 +106,52 @@ class StrategyAdapter:
             require(strategy["threshold"] in strategy["binding"]["thresholds"],
                     "threshold outside retained experiment grid")
             self.rule = key, strategy["op"], threshold
+        elif isinstance(strategy, dict) and strategy.get("version") == DISCOVERY_RULE:
+            require(set(strategy) == {"version", "schema", "binding", "op", "hex_threshold", "frozen_at", "target"}
+                    and strategy["schema"] == schema and strategy["op"] in ("ge", "le")
+                    and strategy["target"] in PAPER_EQUITIES
+                    and label(strategy["frozen_at"]) and label(strategy["hex_threshold"]),
+                    "invalid Agent 1 replay rule")
+            frozen = datetime.fromisoformat(strategy["frozen_at"])
+            require(aware(frozen) and frozen <= at, "feature discovery was frozen after replay start")
+            try:
+                threshold = float.fromhex(strategy["hex_threshold"])
+            except (ValueError, OverflowError) as exc:
+                raise ValueError("invalid discovery threshold") from exc
+            require(threshold.hex() == strategy["hex_threshold"] and threshold not in (float("inf"), float("-inf"))
+                    and threshold == threshold, "invalid discovery threshold")
+            binding = strategy["binding"]
+            ids = {"evaluation", "training_panel", "export"}
+            require(type(binding) is dict and set(binding) == ids | {"definition", "units", "job"}
+                    and all(content_id(binding[name]) for name in ids) and label(binding["job"]),
+                    "invalid discovery provenance")
+            expression = Expression.from_dict(binding["definition"])
+            require(expression.to_dict() == binding["definition"] and expression.metadata()["units"] == binding["units"],
+                    "changed discovery definition or units")
+            key = self.discovery_key(strategy)
+            self.discovery = key, strategy["op"], threshold, strategy["target"]
         elif strategy is not None:
             self.spec = StrategySpec.from_dict(strategy)
             require(self.spec.to_dict() == strategy, "noncanonical replay strategy")
-        self.identity = self.spec.identity if self.spec else digest(strategy if self.rule else {"cash": True})
+        self.identity = self.spec.identity if self.spec else digest(strategy if self.rule or self.discovery else {"cash": True})
 
-    def target(self, sample):
-        if self.spec is None and self.rule is None:
+    @staticmethod
+    def discovery_key(strategy):
+        return "feature/" + digest(strategy["binding"])
+
+    def target(self, symbol, sample, discovered):
+        if self.spec is None and self.rule is None and self.discovery is None:
             return 0, "cash_control"
         if sample is None:
             return None, "missing_features"
-        if self.rule:
+        if self.discovery:
+            key, op, threshold, target = self.discovery
+            row = discovered.get(key) if symbol == target else None
+            if row is None:
+                return None, "unready_features"
+            value = float(row.value)
+            signal = int(value >= threshold if op == "ge" else value <= threshold)
+        elif self.rule:
             key, op, threshold = self.rule
             value = dict(sample.values).get(key)
             signal = (int(value > threshold if op == "gt" else value < threshold)
@@ -165,8 +204,8 @@ class SimulatedArm:
         self.completed = 0
 
     def _decide(self, tick, index, market, samples):
-        for symbol, sample in samples.items():
-            target, reason = self.adapter.target(sample)
+        for symbol, (sample, discovered) in samples.items():
+            target, reason = self.adapter.target(symbol, sample, discovered)
             opportunity = digest(canonical([self.tape_identity, tick.session_open, tick.cut, symbol]))
             identity = digest([self.experiment, self.name, opportunity])
             episode = {"kind": "episode/v2", "id": identity, "opportunity_id": opportunity,
@@ -175,14 +214,18 @@ class SimulatedArm:
                        "decision": "enter" if target == 1 else "abstain", "decision_reason": reason,
                        "alternatives": ["abstain"] if target == 1 else ["enter_if_eligible"],
                        "evidence": {"quote": market[symbol], "feature": asdict(sample) if sample else None,
+                                    "discovered_features": [asdict(row) for row in discovered.values()],
                                     "account_before_decision": self.summary()},
                        "path": [], "execution": [], "entry_disposition": reason, "index": index,
                        "max_observed_account_drawdown": None, "unknown_drawdown_samples": 0}
             self.episodes[identity] = episode
             decision = None
             if target is not None and sample is not None:
+                published = sample.stamp.available_at
+                if self.adapter.discovery:
+                    published = max(published, discovered[self.adapter.discovery[0]].stamp.available_at)
                 decision = Decision(symbol, self.adapter.identity, sample.start, sample.end,
-                                    sample.stamp.available_at, tick.at, target, sample.atr or ZERO)
+                                    published, tick.at, target, sample.atr or ZERO)
             self.signals[symbol] = decision, episode
 
     def _event(self, at, order, state, **fields):

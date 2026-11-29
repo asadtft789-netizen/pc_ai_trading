@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from config import PAPER_EQUITIES
-from learning_loop import require
+from learning_loop import digest, require
 from portfolio_events import MarketFrame, Quote, quote_ok
 from portfolio_lineage import SessionObservations, SourceStamp
 from strategy_worker import FEATURES
@@ -38,6 +38,10 @@ def label(value):
     return isinstance(value, str) and 0 < len(value) <= 128 and value.strip() == value
 
 
+def content_id(value):
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
 def amount(value, *, positive=False):
     return (isinstance(value, Decimal) and value.is_finite()
             and value >= 0 and (not positive or value > 0)
@@ -55,6 +59,15 @@ class FeatureSample:
 
 
 @dataclass(frozen=True)
+class DiscoveredValue:
+    symbol: str
+    key: str
+    panel: str
+    stamp: SourceStamp
+    value: Decimal
+
+
+@dataclass(frozen=True)
 class ReplayTick:
     at: datetime
     session_open: datetime
@@ -62,6 +75,7 @@ class ReplayTick:
     quotes: tuple = ()
     features: tuple = ()
     cut: datetime | None = None
+    discovered: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -127,6 +141,7 @@ class TapeCursor:
         self.last_cut = None
         self.sources = {}
         self.features = {}
+        self.discovered = {}
         self.latest_quote = {}
 
     def _identity(self, kind, stamp, value):
@@ -141,7 +156,8 @@ class TapeCursor:
                 and all(aware(t) for t in (tick.at, tick.session_open, tick.session_close))
                 and tick.session_open <= tick.at <= tick.session_close
                 and isinstance(tick.quotes, tuple) and len(tick.quotes) <= len(self.tape.symbols)
-                and isinstance(tick.features, tuple) and len(tick.features) <= 128,
+                and isinstance(tick.features, tuple) and len(tick.features) <= 128
+                and isinstance(tick.discovered, tuple) and len(tick.discovered) <= 128,
                 "invalid replay poll")
         if self.previous:
             require(self.previous.at < tick.at, "replay polls must be strictly chronological")
@@ -149,6 +165,7 @@ class TapeCursor:
                 require(self.previous.session_close < tick.session_open, "overlapping replay sessions")
                 self.sources.clear()
                 self.features.clear()
+                self.discovered.clear()
                 self.latest_quote.clear()
                 self.last_cut = None
         self.previous = tick
@@ -205,6 +222,25 @@ class TapeCursor:
                 previous = self.features.get(key)
                 require(previous is None or previous == sample, "conflicting feature inputs for completed cut")
                 self.features[key] = sample
-        samples = {symbol: self.features.get((symbol, tick.cut)) for symbol in self.tape.symbols}
+        for row in tick.discovered:
+            require(isinstance(row, DiscoveredValue) and row.symbol in self.tape.symbols
+                    and isinstance(row.key, str) and row.key.startswith("feature/") and content_id(row.key[8:])
+                    and content_id(row.panel)
+                    and isinstance(row.value, Decimal) and amount(row.value.copy_abs())
+                    and isinstance(row.stamp, SourceStamp) and aware(row.stamp.observed_at)
+                    and row.stamp.source == digest([row.panel, row.key])
+                    and tick.session_open < row.stamp.observed_at <= tick.session_close
+                    and (row.stamp.observed_at - tick.session_open).total_seconds() % 3600 == 0,
+                    "invalid discovered feature observation")
+            observed = row.stamp.observed_at
+            verified = _source(row.stamp, observed, tick.at, self.tape.origin)
+            self._identity("discovered", row.stamp, row)
+            if verified:
+                key = row.symbol, observed
+                values = self.discovered.setdefault(key, {})
+                require(row.key not in values or values[row.key] == row, "conflicting discovered feature observation")
+                values[row.key] = row
+        samples = {symbol: (self.features.get((symbol, tick.cut)),
+                            self.discovered.get((symbol, tick.cut), {})) for symbol in self.tape.symbols}
         frame = MarketFrame(tick.at, tick.session_open, tick.session_close, quotes=quotes.values())
         return frame, market, samples

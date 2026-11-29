@@ -27,6 +27,7 @@ SOURCE_FILES = (
     "experience_replay.py", "experience_tape.py", "experience_execution.py",
     "portfolio_account.py", "portfolio_events.py", "portfolio_policy.py", "portfolio_lineage.py",
     "config.py", "research_spec.py", "hourly_features.py", "learning_loop.py", "requirements-verified.txt",
+    "experience_discovery.py", "feature_discovery.py", "feature_discovery_panel.py", "feature_expression.py",
 )
 CAUTION = ("Descriptive policy comparison under shared simulation assumptions. "
            "Overlapping opportunities are dependent and causal effects in markets are unestablished.")
@@ -94,7 +95,7 @@ def _model(tape, arms, assumptions):
             and all(isinstance(arm, Arm) and label(arm.name) for arm in arms)
             and len({arm.name for arm in arms}) == len(arms), "invalid or duplicate replay arms")
     named = sorted((Arm(arm.name, json.loads(encode(arm.strategy))) for arm in arms), key=lambda arm: arm.name)
-    adapters = {arm.name: StrategyAdapter(arm.strategy, tape.feature_schema) for arm in named}
+    adapters = {arm.name: StrategyAdapter(arm.strategy, tape.feature_schema, tape.ticks[0].at) for arm in named}
     policy = ExecutionPolicy(fee_per_order=assumptions.fee_per_order, scenario_bps=assumptions.fee_bps)
     tape_payload = canonical(asdict(tape))
     tape_text = encode(tape_payload)

@@ -1,6 +1,6 @@
 """Offline V2 contract, accounting, point-in-time and durable delivery regressions."""
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 import sqlite3
@@ -9,12 +9,18 @@ import unittest
 from unittest.mock import patch
 
 import experience_replay as replay
+from experience_discovery import discovery_arm, discovery_ticks
 from experience_replay import Arm, FeatureSample, ReplayAssumptions, ReplayTape, ReplayTick
+from feature_discovery import advance_search
+from feature_discovery_panel import freeze_panel
 from learning_loop import digest
+from market_time import equity_sessions
+from paper_store import db, init
 from portfolio_events import Quote
 from portfolio_lineage import CompletedFeatures, QuotePoll, SessionObservations, SourceStamp
 from research_spec import StrategySpec
 from strategy_worker import FEATURES
+import test_feature_discovery as discovery_fixture
 
 OPEN = datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc)
 CLOSE = OPEN + timedelta(hours=6.5)
@@ -287,6 +293,60 @@ class ReplayExperience(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "threshold outside"):
             replay.run_replay(self.store, data, (Arm("candidate", {**rule, "threshold": "0.15"}),),
                               ReplayAssumptions())
+
+    def test_actual_discovery_export_joins_only_its_later_observation_receipts(self):
+        research = init(self.store.with_name("discovery.sqlite"))
+        fixture = discovery_fixture
+        fixture.fixture(research)
+        training = freeze_panel(research, "AAPL", fixture.PEERS, fixture.FIRST, fixture.LAST, fixture.AS_OF,
+                                clock=lambda: fixture.NOW)
+        result = advance_search(research, training, limit=5, clock=lambda: fixture.NOW)
+        job = result["trials"][4]["job"]
+        arm = discovery_arm(research, job, "candidate", "fixture-feature-schema/v1")
+        first, last = date(2025, 4, 7), date(2025, 5, 2)
+        sessions = equity_sessions(first, last + timedelta(days=1))
+        with db(research, True) as conn:
+            for end, _ in fixture.equity_grid(first, last):
+                fixture.bar(conn, "AAPL", end, 100., 1000.)
+                fixture.bar(conn, "SPY", end, 500., 1000.)
+            anchor = min(s.opened for s in sessions) - 12 * 3600
+            base = anchor - anchor % 3600
+            for i, end in enumerate(range(base, sessions[-1].cuts[-1] + 3600, 3600)):
+                fixture.bar(conn, "BTC/USD", end, 100 * 1.01 ** i, 1000.)
+        now = datetime(2025, 5, 3, tzinfo=timezone.utc)
+        later = freeze_panel(research, "AAPL", fixture.PEERS, first, last, now, clock=now.timestamp)
+        opened, cut, closed = [datetime.fromtimestamp(t, timezone.utc)
+                               for t in (sessions[2].opened, sessions[2].cuts[1], sessions[2].cuts[-1])]
+
+        def poll(second, scheduled=False):
+            at = cut + T * second
+            sample = FeatureSample("AAPL", cut - timedelta(hours=1), cut, D(2), (),
+                                   stamp("base-atr", 1, cut, cut + T))
+            return ReplayTick(at, opened, closed,
+                              ((Quote("AAPL", at, D("99.95"), D("100")), stamp("quote", second, at)),),
+                              (sample,) if second == 4 else (), cut if scheduled else None)
+
+        early_grid = (poll(4, True), poll(9), poll(10))
+        with self.assertRaisesRegex(ValueError, "training panel"):
+            discovery_ticks(research, training, arm, early_grid, quality="synthetic")
+        with self.assertRaisesRegex(ValueError, "frozen after replay start"):
+            replay.run_replay(self.store, tape(tick(1), tick(2)), (
+                replace(arm, strategy={**arm.strategy, "frozen_at": "2026-12-31T00:00:00+00:00"}),),
+                ReplayAssumptions())
+        early = discovery_ticks(research, later, arm, iter(early_grid), quality="synthetic")
+        self.assertFalse(any(row.stamp.observed_at == cut for row in early[0].discovered))
+        self.assertEqual(len(early[1].discovered), 1)
+        early_result = replay.run_replay(self.store, tape(*early), (arm, CASH), ReplayAssumptions())
+        self.assertEqual(self.candidate(early_result)["decision_reason"], "unready_features")
+        eligible = discovery_ticks(research, later, arm, (poll(4), poll(9, True), poll(10), poll(11)),
+                                   quality="synthetic")
+        run = replay.run_replay(self.store, tape(*eligible), (arm, CASH), ReplayAssumptions())
+        e = self.candidate(run)
+        self.assertEqual(e["decision"], "enter")
+        self.assertEqual(e["evidence"]["discovered_features"][0]["stamp"]["available_at"],
+                         (cut + T * 8).isoformat())
+        self.assertEqual(run["arms"]["candidate"]["fills"], 1)
+        self.assertIsNone(e["net_usd"])
 
     def test_lineage_adapter_preserves_retained_availability_and_origin(self):
         first, second, third = tick(1, decision=True), tick(2), tick(3)
