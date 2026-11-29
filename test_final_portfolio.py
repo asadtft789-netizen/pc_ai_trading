@@ -49,6 +49,14 @@ class BoundNumericalAndRetention(unittest.TestCase):
         self.assertTrue(any(not panel["scenarios"][candidate][key]["episodes"]
                             for key in scenarios if key.startswith("neighbor/spec/")))
         self.assertEqual(read_sealed_inputs(fixture.path, campaign, day)["receipt"]["panel"], panel)
+        # No signal from any numerical scenario on the following session.
+        idle = fixture.market[fixture.d2]
+        idle = replace(idle, features=tuple(replace(feature, numeric=(("rsi14", D(55)),))
+                                           for feature in idle.features))
+        extended = fixture.record(fixture.d2, identity=campaign, market={day: ready, fixture.d2: idle})
+        second = extended["portfolios"][candidate]
+        self.assertEqual(second["episodes"], [])
+        self.assertTrue(all(value == primary["marks"][-1][1] for _, value in second["marks"]))
 
     def test_unknown_strategy_and_unresolved_policy_spend_no_budget(self):
         fixture = self.bound

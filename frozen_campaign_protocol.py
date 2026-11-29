@@ -1,4 +1,4 @@
-"""Compatibility for the two reviewed v1 campaign measurement implementations."""
+"""Compatibility for reviewed v1 campaign measurement implementations."""
 from hashlib import sha256
 from inspect import getsource
 from pathlib import Path
@@ -11,6 +11,7 @@ import campaign_statistics
 HISTORICAL_IMPLEMENTATIONS = frozenset((
     "35ac3604b737a14308cbaef9461205b29d1a41d9df556962a1fd9cc887900981",  # 20eead7
     "a69e02133b3c7bc81a258ea0b8d1849d7f5d4f747765b041b9e484722d65a6cd",  # 11c5f85
+    "49ccd0dc6af685315894d15c384384200cd01f2d8c981ce0fcf3b08f1b5f76d0",  # d80563b
 ))
 ORIGINAL_RULES = {
     "version": 1, "capital": 10.0, "alpha": 0.05 / 12, "resamples": 100_000,

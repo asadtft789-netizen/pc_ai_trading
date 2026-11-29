@@ -149,14 +149,14 @@ class ProducerLineageTests(unittest.TestCase):
         first, second = a.polls[2:4]
         quote, stamp = first.observations[0]
         replayed = replace(second, observations=((quote, stamp),))
+        gated = replace(first, observations=((replace(quote, entry_ok=False), stamp),))
         recent = replace(stamp, available_at=second.at)
         feature = a.features[1]
         reused = replace(feature, stamp=replace(feature.stamp, sequence=a.features[0].stamp.sequence))
 
         for changed, message in (
             (replace(a, features=(a.features[0], reused, *a.features[2:])), "changed feature"),
-            (replace(a, polls=(*a.polls[:3], replace(replayed, observations=(
-                (replace(quote, entry_ok=not quote.entry_ok), stamp),)), *a.polls[4:])), "changed quote"),
+            (replace(a, polls=(*a.polls[:2], gated, replayed, *a.polls[4:])), "changed quote"),
             (replace(a, polls=(*a.polls[:3], replace(replayed, observations=(
                 (quote, recent),)), *a.polls[4:])), "changed quote"),
             (replace(a, polls=(*a.polls[:3], replace(replayed, observations=(

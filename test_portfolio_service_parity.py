@@ -1,12 +1,15 @@
 """Exercise the accounting read boundary after canceled and late broker receipts."""
 from dataclasses import replace
 from decimal import Decimal
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from dashboard.paper_view import read_view
+from dashboard.posted_view import publish, read
+from operational import write_status
 from executor import StrategyExecutor
 from portfolio_events import MarketFrame
 import test_portfolio_parity as parity
@@ -28,20 +31,17 @@ class PortfolioServiceParity(unittest.TestCase):
         path = Path(work) / "paper.sqlite"
         parity.prepare_store(path)
         parity.publish_decisions(path, [entry])
-        simulation = getattr(StrategyExecutor, "for_simulation", StrategyExecutor)
-        if simulation is not StrategyExecutor:
-            self.enterContext(patch("supervisor_fence.fence_root", return_value=Path(work) / "fence"))
+        self.enterContext(patch("supervisor_fence.fence_root", return_value=Path(work) / "fence"))
 
         def reconcile(frame):
             broker.advance(frame)
-            supervisor = simulation(path, broker, fixture.settings, clock=lambda: frame.at)
+            supervisor = StrategyExecutor.for_simulation(path, broker, fixture.settings, clock=lambda: frame.at)
             try:
                 if not broker.submits:
                     self.assertEqual(supervisor.sync_positions(), "entry submitted")
                 self.assertTrue(supervisor.reconcile_trades()[1])
             finally:
-                if hasattr(supervisor, "close"):
-                    supervisor.close()
+                supervisor.close()
             return read_view("metrics", path=path)
 
         first = reconcile(initial)
@@ -65,3 +65,15 @@ class PortfolioServiceParity(unittest.TestCase):
         self.assertEqual(D(current["marked_allocated_equity"]), D("9.9974"))
         self.assertEqual(D(current["unrealized_gross"]), D(".0004"))
         self.assertEqual(len(broker.submits), 1)
+
+        root = Path(work)
+        packet, routing = root / "view.json", root / "routing.json"
+        revision, attempt = "b" * 40, "fixture"
+        write_status(root / "status.json", {"state": "ready", "attempt": attempt})
+        publish(path, packet, routing, revision, attempt)
+        with patch("recovery_admission.CONTROL", root), patch.dict(os.environ, {"PHOENIX_REVISION": revision}):
+            path.unlink()  # The read-only consumer can rely only on the posted payload.
+            projection = read(packet, "metrics")
+            for field in ("marked_allocated_equity", "reserved_cash", "confirmed_fees",
+                          "estimated_fees", "unrealized_gross", "drawdown_halt", "daily_halt"):
+                self.assertEqual(projection[field], current[field])
