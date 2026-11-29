@@ -123,11 +123,12 @@ def _check_pair(c, experiment, identity, body):
 
 
 def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None):
-    """Admit contract fixtures. Scheduled streams require the producer reader."""
+    """Admit synthetic contract fixtures. Scheduled streams require the producer reader."""
+    _need(origin == 'synthetic', 'retained replay requires approved source verification')
     return _receive_rows(path, experiment, origin, scope, rows, dependence_group=dependence_group)
 
 
-def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, scheduled_archive=None):
+def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, scheduled_archive=None, approval=None):
     if not _is_sha(experiment) or origin not in ('synthetic', 'retained_development'):
         raise ValueError('invalid experimental replay binding')
     if not isinstance(rows, (list, tuple)) or len(rows) > 100:
@@ -139,6 +140,13 @@ def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, sc
 
     with db(path, True) as c:
         _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
+        if origin == 'retained_development':
+            from discovery_validation import _guard
+
+            _need(approval is not None, 'retained replay requires approved source verification')
+            _guard(c, approval.dependencies)
+            append(c, 'adaptive_replay_admission_v21', experiment, dict(approval=approval.identity))
+            scheduled_archive = approval.archive
         existing = read(c, STREAM, experiment)
         scheduled = read(c, SCHEDULED, experiment)
         if scheduled_archive is None:
@@ -192,8 +200,18 @@ def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, sc
     return dict(checkpoint=cursor, applied=applied)
 
 
-def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, expected_archive=None):
-    """Read verified producer evidence. New schedules supply their retained archive pin."""
+def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, expected_archive=None, approval=None):
+    """Read verified producer evidence. Retained inputs require independent replay approval."""
+    if origin == 'retained_development':
+        _need(approval is not None, 'replay origin or endpoint requires independently approved retained scope')
+        from replay_admission import ReplayApproval, pull_verified_replay
+        from research_jobs import heavy_worker
+
+        _need(type(approval) is ReplayApproval, 'retained replay requires an exact approved experiment and scope')
+        _need(expected_archive is None or expected_archive == approval.archive, 'scheduled replay archive mismatch')
+        with heavy_worker(path):
+            return pull_verified_replay(path, replay_store, experiment, scope, approval=approval, limit=limit)
+    _need(origin == 'synthetic' and approval is None, 'invalid replay origin or endpoint')
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError('invalid replay receipt limit')
     if Path(path).samefile(replay_store):
@@ -223,9 +241,15 @@ def main():
     parser.add_argument('--origin', required=True, choices=('synthetic', 'retained_development'))
     parser.add_argument('--scope', required=True)
     parser.add_argument('--expected-archive', help='archive identity from the replay schedule')
+    parser.add_argument('--approval', type=Path, help='independent V2.1 approval for retained market replay')
     args = parser.parse_args()
+    approval = None
+    if args.approval is not None:
+        from replay_admission import ReplayApproval
+
+        approval = ReplayApproval.from_dict(json.loads(args.approval.read_text(encoding='utf-8')))
     print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope,
-                                expected_archive=args.expected_archive)))
+                                expected_archive=args.expected_archive, approval=approval)))
 
 
 if __name__ == '__main__':

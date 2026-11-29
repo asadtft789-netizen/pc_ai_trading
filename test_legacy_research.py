@@ -21,6 +21,8 @@ from experiment_store import ExperimentIntegrityError, append, needed, read
 from experience_replay import ReplayAssumptions, read_evidence, run_replay
 from learning_loop import digest
 from paper_store import SCHEMA, db, init
+from replay_admission import ReplayApproval
+from research_jobs import WorkerBusy, heavy_worker
 import research_diagnostics as diagnostics
 from research_director import direct
 from research_proposal import MockProposalProvider
@@ -225,6 +227,8 @@ class LegacyResearchTests(unittest.TestCase):
         receive_rows(unpinned, identity, 'synthetic', SCOPE, read_evidence(replay, identity, limit=1))
         with self.assertRaisesRegex(ExperimentIntegrityError, 'previously unpinned'):
             pull_replay(unpinned, replay, identity, 'synthetic', SCOPE, expected_archive=archive)
+        with self.assertRaisesRegex(ExperimentIntegrityError, 'independently approved'):
+            pull_replay(research, replay, identity, 'retained_development', SCOPE, expected_archive=archive)
         self.assertEqual(pull_replay(research, replay, identity, 'synthetic', SCOPE,
                                      expected_archive=archive, limit=1), {'checkpoint': 1, 'applied': 1})
         rows = read_evidence(replay, identity, after=1)
@@ -239,6 +243,17 @@ class LegacyResearchTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind IN ('win','loss')").fetchone()[0], 0)
             self.assertTrue(c.execute("SELECT 1 FROM research_questions WHERE reason='entry_attribution'").fetchone())
             self.assertEqual(c.execute("SELECT count(*) FROM fills").fetchone()[0], 0)
+
+    def test_retained_replay_regeneration_uses_existing_worker_fence(self):
+        research = init(self.root / 'research.sqlite', role='research')
+        identity = digest('fixture experiment')
+        approval = ReplayApproval(identity, digest('fixture archive'), digest('fixture tape'), SCOPE,
+                                  (('equity', '2025-03-11'),))
+        with heavy_worker(research), self.assertRaises(WorkerBusy):
+            pull_replay(research, self.root / 'replay.sqlite', identity, 'retained_development', SCOPE,
+                        approval=approval)
+        with db(research) as c:
+            self.assertIsNone(read(c, SCHEDULED, identity))
 
     def test_scheduled_first_admission_rejects_tampered_producer_money_atomically(self):
         research = init(self.root / 'research.sqlite', role='research')
