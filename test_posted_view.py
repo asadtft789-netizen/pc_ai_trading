@@ -92,13 +92,13 @@ class PostedViewTests(unittest.TestCase):
                 self.assertEqual(read(packet, "health")["research_liveness"], "unknown")
                 self.assertIsNone(read(packet, "hourly")[0]["lessons"])
                 research.write_bytes(current)
-                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete", "learning_data_damaged",
                                  "research_consumer_unhealthy"} <= set(status(packet, backup)["alerts"]))
                 with db(learner, True) as connection:
                     put(connection, "learning_progress", '{"state":"completed"}')
                     put(connection, "research_consumer/director", '{"state":"completed","failures":0}')
                 publish_research(learner, research, revision, "confirmed")
-                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete", "learning_data_damaged",
                                  "research_consumer_unhealthy"}.isdisjoint(status(packet, backup)["alerts"]))
                 publish_research(learner, research, revision, "confirmed",
                                  live={"director": {"state": "store_unavailable", "status_persisted": False},

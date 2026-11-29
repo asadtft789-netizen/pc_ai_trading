@@ -9,6 +9,8 @@ import sys
 import time
 from uuid import uuid4
 
+from small_host import AdmissionPaused, LabAdmission, available_mib, cgroup_spare_mib
+
 from portable_session import (LEARNING, LIMIT_BYTES, RESEARCH, ROOT, SESSION, lease,
                               load_session, location, publish, source_digest, storage, sync_dir)
 
@@ -29,36 +31,10 @@ def denied_network(event, args):
             raise PermissionError("portable research allows only the isolated strategy worker")
 
 
-def cgroup_available():
-    from research_admission import available_mib
-
-    free = available_mib()
-    if free is None:
-        return None
-    try:
-        group = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
-                     if line.startswith("0::"))
-    except (OSError, StopIteration):
-        return free
-    mount = Path("/sys/fs/cgroup")
-    current = mount / group.lstrip("/")
-    for directory in (current, *current.parents):
-        if directory != mount and mount not in directory.parents:
-            continue
-        try:
-            ceiling = (directory / "memory.max").read_text().strip()
-            if ceiling != "max":
-                spare = int(ceiling) - int((directory / "memory.current").read_text())
-                free = min(free, max(0, spare) / 1024**2)
-        except (OSError, ValueError):
-            continue
-    return free
-
-
-def configure_process(address_mib):
+def configure_process(address_mib, *, small=False):
     if not sys.platform.startswith("linux") or os.geteuid() == 0:
         raise ValueError("portable research requires Linux and an unprivileged worker")
-    affinity = sorted(os.sched_getaffinity(0))[:2]
+    affinity = sorted(os.sched_getaffinity(0))[:1 if small else 2]
     os.sched_setaffinity(0, affinity)
     ceiling = address_mib * 1024**2
     _, hard = resource.getrlimit(resource.RLIMIT_AS)
@@ -104,42 +80,45 @@ def cpu_seconds():
         for key in ("utime", "stime"))
 
 
-def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
+def run(root, steps, limits, *, full_ingest=False, wait_memory=False, small=False):
     from contextlib import contextmanager
-    from dataclasses import replace
     from datetime import datetime, timezone
-    from config import Settings, UniverseConfig
-    from hourly_features import ALL_READY
-    from llm_mutator import LLMMutator
-    from main import research_tick
-    from paper_store import db, get, put
-    from portable_market import FIXTURE, STEPS, SYMBOLS, FixtureFeed, SyntheticMarket
+    from paper_store import db, get, now, put
     from portable_report import counts, write_view
-    from research_admission import MemoryAdmission
     from research_status import report
-    import shutil
 
-    class Admission(MemoryAdmission):
-        def eligible(self):
-            return self.sample(cgroup_available(), time.monotonic()) and self.disk_ok()
-
-        def disk_ok(self):
-            return storage(root)["store_bytes"] < LIMIT_BYTES and shutil.disk_usage(root).free >= 1 << 30
-
-    settings = replace(Settings.load(), universe=UniverseConfig(list(SYMBOLS)))
     path = root / "store" / RESEARCH
     manifest = load_session(root)
-    if (manifest["source"], manifest["fixture"], manifest["steps"]) != (source_digest(), FIXTURE, STEPS):
+    if manifest["source"] != source_digest():
         raise ValueError("resume with the original source and fixture")
+    expected_steps = manifest["steps"]
     with db(path) as c:
         check_binding(c, manifest)
         step = int(get(c, "portable_next_step", 0))
-        if not 0 <= step <= STEPS:
+        if not 0 <= step <= expected_steps:
             raise ValueError("portable progress is invalid")
         if step and not (path.parent / LEARNING).is_file():
             raise ValueError("bound learning sidecar is missing")
-    if not 0 <= steps <= STEPS:
-        raise ValueError("choose at most 13 fixture ticks at once")
+    if not 0 <= steps <= expected_steps:
+        raise ValueError("choose at most the fixture's remaining number of ticks")
+
+    admission = LabAdmission(path, root, lambda: storage(root)["store_bytes"] < LIMIT_BYTES, small=small)
+    admission_path = root / "admission.json"
+
+    def set_admission(state, reason=None):
+        publish(admission_path, {"format": 1, "session": manifest["session"], "state": state,
+                                 "reason": reason, "at": now()})
+
+    def admit_tick():
+        deadline = time.monotonic() + 310
+        while not interrupted:
+            if admission.eligible():
+                return True
+            set_admission("paused", admission.reason)
+            if (not wait_memory or admission.reason != "host_memory_reserve" or time.monotonic() >= deadline):
+                raise AdmissionPaused(admission.reason)
+            time.sleep(5)
+        return False
 
     interrupted = False
 
@@ -149,18 +128,28 @@ def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
 
     previous = signal.signal(signal.SIGTERM, stop)
     try:
-        market = SyntheticMarket()
-        admission = Admission(path)
         view = write_view(root, manifest)
+        if not steps or step == expected_steps:
+            set_admission("fixture_complete" if step == expected_steps else "idle")
+            return view
+        # Check capacity before importing numerical libraries or building the feature panel.
+        if not admit_tick():
+            return view
+        from dataclasses import replace
+        from config import Settings, UniverseConfig
+        from hourly_features import ALL_READY
+        from llm_mutator import LLMMutator
+        from main import research_tick
+        from portable_market import FIXTURE, STEPS, SYMBOLS, FixtureFeed, SyntheticMarket
+
+        if (manifest["fixture"], expected_steps) != (FIXTURE, STEPS):
+            raise ValueError("portable fixture identity differs from its implementation")
+        settings = replace(Settings.load(), universe=UniverseConfig(list(SYMBOLS)))
+        market = SyntheticMarket()
         for index in range(step, min(STEPS, step + steps)):
-            deadline = time.monotonic() + 310
-            while (wait_memory and not interrupted and admission.disk_ok()
-                   and not admission.eligible() and time.monotonic() < deadline):
-                time.sleep(5)
-            if interrupted:
+            if not admit_tick():
                 break
-            if not admission.eligible():
-                raise ValueError("research admission paused for memory or storage; resume after capacity recovers")
+            set_admission("running")
             start, cpu = time.monotonic(), cpu_seconds()
             with db(path) as c:
                 before = counts(c)
@@ -181,6 +170,9 @@ def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
             live = research_tick(path, settings, feed, LLMMutator(settings), admission, research_origin="synthetic",
                                  learning_clock=lambda: market.clock[index], observation_batch=batches,
                                  measure_phase=measure)
+            if not admission.eligible():
+                set_admission("paused", admission.reason)
+                raise AdmissionPaused(admission.reason)
             with db(path) as c:
                 health = report(c, live)
                 after = counts(c)
@@ -193,7 +185,8 @@ def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
             elapsed = time.monotonic() - start
             completed = after["terminal_jobs"] - before["terminal_jobs"]
             resources = {
-                **limits, **storage(root), "headroom_mib": cgroup_available(),
+                **limits, **storage(root), "headroom_mib": available_mib(),
+                "cgroup_spare_mib": cgroup_spare_mib(),
                 "wall_seconds": round(elapsed, 4), "cpu_seconds": round(cpu_seconds() - cpu, 4),
                 "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 "peak_child_rss_kib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
@@ -217,6 +210,7 @@ def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
                 put(c, "portable_next_step", index + 1)
             view = write_view(root, manifest, live)
             print(json.dumps(measurement, allow_nan=False), flush=True)
+        set_admission("fixture_complete" if view["checkpoint"] == STEPS else "idle")
         return view
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -224,14 +218,16 @@ def run(root, steps, limits, *, full_ingest=False, wait_memory=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "run", "export", "restore", "dashboard"))
+    parser.add_argument("action", choices=("init", "run", "export", "verify", "restore", "import-legacy", "dashboard"))
     parser.add_argument("session", type=Path)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--legacy-db", type=Path)
     parser.add_argument("--pin")
     parser.add_argument("--disposable", action="store_true", required=True)
     parser.add_argument("--steps", type=int, default=1)
     parser.add_argument("--max-address-mib", type=int, choices=range(384, 901), metavar="384..900", default=900)
     parser.add_argument("--port", type=int, default=8789)
+    parser.add_argument("--small-host", action="store_true", help="favor a co-resident service with one CPU and load admission")
     parser.add_argument("--full-ingest", action="store_true", help="benchmark repeated writes of the full input")
     parser.add_argument("--wait-memory", action="store_true", help="observe the memory recovery window before retry")
     args = parser.parse_args(argv)
@@ -244,10 +240,21 @@ def main(argv=None):
         command = [sys.executable, "-s", str(ROOT / "portable_research.py"), *(sys.argv[1:] if argv is None else argv)]
         os.execve(sys.executable, command, WORKER_ENV)
     os.umask(0o077)
-    limits = configure_process(args.max_address_mib)
+    limits = configure_process(args.max_address_mib, small=args.small_host)
     sys.addaudithook(denied_network)
     if args.action == "init":
+        if args.small_host and (available_mib() or 0) < 384:
+            print(json.dumps({"event": "admission_paused", "reason": "host_memory_reserve"}))
+            return 75
         print(json.dumps(initialize(root), sort_keys=True))
+    elif args.action == "verify":
+        from portable_archive import inspect
+        if args.pin is None:
+            parser.error("verify requires the independent --pin and archive directory as its positional path")
+        manifest = inspect(root, args.pin)
+        print(json.dumps({"archive": manifest["format"], "authority": manifest["authority"],
+                          "checkpoint": manifest["state"]["checkpoint"],
+                          "learning_receipts": manifest["state"]["learning_receipts"]}))
     elif args.action == "restore":
         from portable_archive import restore
         if args.archive is None or args.pin is None:
@@ -256,12 +263,22 @@ def main(argv=None):
     else:
         with lease(root):
             if args.action == "run":
-                run(root, args.steps, limits, full_ingest=args.full_ingest, wait_memory=args.wait_memory)
+                try:
+                    run(root, args.steps, limits, full_ingest=args.full_ingest, wait_memory=args.wait_memory,
+                        small=args.small_host)
+                except AdmissionPaused as exc:
+                    print(json.dumps({"event": "admission_paused", "reason": str(exc)}))
+                    return 75
             elif args.action == "export":
                 from portable_archive import export
                 if args.archive is None:
                     parser.error("export requires --archive")
                 print(export(root, location(args.archive)))
+            elif args.action == "import-legacy":
+                from portable_migration import import_legacy
+                if args.legacy_db is None or args.pin is None:
+                    parser.error("import-legacy requires the detached --legacy-db and independent --pin")
+                print(json.dumps(import_legacy(root, location(args.legacy_db), args.pin)))
 
 
 if __name__ == "__main__":
