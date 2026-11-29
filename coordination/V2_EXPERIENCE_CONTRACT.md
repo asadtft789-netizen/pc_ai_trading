@@ -55,5 +55,8 @@ The seven-poll partial-cancel fixture produced one buy and two protective sell f
 | Agent 1 | PR #18 at `74be8cc56a8654b882d213edf6573174fbe98504` | Exact ancestry, point-in-time expression on a separate panel, exact threshold and receipt timing. |
 | Agent 3 | PR #20 at `d281b5a7ea0a5d29d09dbddab2e33121ac2d43c1` | Exact ancestry with Agent 1 and early Agent 2 dependencies retained, actual replay intake and idempotent durable receipts. |
 | Agent 4 | PR #19 at `b13c2c850140bb373caf2e43c198be85b5a4657e` | Exact ancestry and independent feature, execution and learning checks. First-admission probes for altered episode net, paired delta and causal claim now reject atomically. |
+| Agent 5 | PR #21 at `c53161ff029ddce488e0d28ae918fc792581fce9` | Exact ancestry, separate portable research session and archive. The merged callback retains adaptive planning and reuses reserved proposals after interruption. |
 
 Alpaca stays GET-only. F16 remains active and `RELEASED_PROTOCOLS` remains empty. Independent market replay, calibrated execution assumptions and statistical release remain held.
+
+The [portable research runbook](../deploy/phoenix/PORTABLE_RESEARCH.md) starts a confined synthetic research callback, archives its stores and serves a local read-only projection. It is a separate lab workflow from the retained quote replay endpoint. It earns no installed qualification or 48-hour soak evidence.

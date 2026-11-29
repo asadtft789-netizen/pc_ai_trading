@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from adaptive_episodes import pull_replay, receive_rows
 from adaptive_exam import periodic
@@ -58,6 +59,22 @@ class AdaptiveResearchTests(unittest.TestCase):
             report = snapshot(c, 'synthetic', 'trend_up')
             self.assertEqual(c.execute("SELECT count(*) FROM intents").fetchone()[0], 0)
             self.assertIn('feature_competing', render(report))
+
+    def test_adaptive_batch_resumes_its_reserved_slots_after_interruption(self):
+        with patch('research_director._materialize', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.cycle()
+        with db(self.path) as c:
+            prior = dict(c.execute("SELECT slot,ordinal FROM director_proposals"))
+            self.assertEqual(len(prior), 5)
+        resumed = self.cycle()
+        self.assertEqual(resumed, self.cycle())
+        with db(self.path) as c:
+            self.assertEqual(dict(c.execute("SELECT slot,ordinal FROM director_proposals WHERE ordinal<5")), prior)
+            self.assertEqual(len(records(c, EXAM)), 1)
+            self.assertTrue(c.execute(
+                "SELECT 1 FROM research_jobs WHERE json_extract(request,'$.planner')='phoenix-adaptive-planner/v2'"
+            ).fetchone())
 
     def test_accumulated_results_change_initial_plans_on_a_disjoint_panel(self):
         first = self.cycle(provider=MockProposalProvider([self.winner.to_dict(), self.loser.to_dict()]))
