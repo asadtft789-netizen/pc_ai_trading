@@ -20,6 +20,7 @@ from paper_store import now
 from operational import write_status
 from sqlite_snapshot import copy_connection, copy_verified, verify
 from statistical_recovery import experiment_state_digest
+import transfer_archive
 from learning_loop import digest as record_digest
 
 FILES = ("supervisor.sqlite", "research.sqlite", "learning_loop.sqlite", "accounts.sqlite")
@@ -161,6 +162,10 @@ def copy_quiescent(source, target):
         copy_verified(local, target)
 
 
+def live_transfer(stores):
+    return stores[FILES[0]].parent.parent / "transfer"
+
+
 def snapshot(stores, destination, revision):
     """Seal a store set with all writers stopped. Never replace existing files."""
     require(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, "exact source revision required")
@@ -172,12 +177,15 @@ def snapshot(stores, destination, revision):
     for name, path in stores.items():
         copy_quiescent(path, outputs[name])
     artifacts = capture_artifacts(stores[FILES[0]].parent, destination)
-    return seal_bundle(stores, destination, revision, artifacts)
+    packets = transfer_archive.capture(live_transfer(stores), destination / "transfer")
+    return seal_bundle(stores, destination, revision, artifacts, packets)
 
 
-def seal_bundle(stores, destination, revision, artifacts):
+def seal_bundle(stores, destination, revision, artifacts, packets):
     outputs = stores_in(destination)
+    transfer_archive.validate_receipts(packets, outputs)
     manifest = {"format": 2, "revision": revision, "artifacts": artifacts,
+                "transfers": transfer_archive.hashes(packets),
                 "state": inspect(outputs, stores[FILES[0]].resolve(), sealed=True),
                 "files": {name: digest(path) for name, path in outputs.items()}}
     write_status(destination / "manifest.json", manifest)
@@ -211,6 +219,10 @@ def load_bundle(directory, pin=None):
         require(not any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")),
                 "sealed bundle has live SQLite sidecars")
     require(artifact_digests(directory) == manifest["artifacts"], "approved evidence checksum mismatch")
+    packets = transfer_archive.inventory(directory / "transfer")
+    require(transfer_archive.hashes(packets) == manifest.get("transfers", {}),
+            "transfer publication checksum mismatch")
+    transfer_archive.validate_receipts(packets, stores)
     state = inspect(stores, manifest["state"]["supervisor_path"], sealed=True)
     require(state == manifest["state"], "manifest identity or schema mismatch")
     return manifest
@@ -319,6 +331,9 @@ def restore_isolated(source, destination, pin=None):
         same_rows(source / name, destination / name, name=name)
     artifacts = capture_artifacts(source, destination)
     require(artifacts == manifest["artifacts"], "approval artifacts changed during restore")
+    packets = transfer_archive.capture(source / "transfer", destination / "transfer")
+    require(transfer_archive.hashes(packets) == manifest.get("transfers", {}),
+            "transfer publications changed during restore")
     write_status(destination / "manifest.json", {
         **manifest, "files": {name: digest(destination / name) for name in FILES},
     })
@@ -379,8 +394,12 @@ def install(control, live, expected):
         supervisor_path = live[FILES[0]]
         supervisor_owner = owners[FILES[0]]
         capture_artifacts(staging, supervisor_path.parent, owner=supervisor_owner)
-        require(artifact_digests(supervisor_path.parent) == load_bundle(staging)["artifacts"],
+        manifest = load_bundle(staging)
+        require(artifact_digests(supervisor_path.parent) == manifest["artifacts"],
                 "installed approval artifacts differ")
+        packets = transfer_archive.capture(staging / "transfer", live_transfer(live), installed=True)
+        require(transfer_archive.hashes(packets) == manifest.get("transfers", {}),
+                "installed transfer publications differ")
         require(inspect(live, supervisor_path.resolve()) == covered, "installed set changes verified identity")
         fence = {key: covered[key] for key in ("account", "ledger", "generation", "supervisor_path")}
         record(control, {**gate, "state": "installed", "fence": fence})
@@ -428,6 +447,10 @@ def finish(control, live, expected):
         old = manifest["state"]
         require(artifact_digests(live[FILES[0]].parent) == manifest["artifacts"],
                 "live approved evidence differs from verified coverage")
+        packets = transfer_archive.inventory(live_transfer(live))
+        require(transfer_archive.hashes(packets) == manifest.get("transfers", {}),
+                "live transfer publications differ from verified coverage")
+        transfer_archive.validate_receipts(packets, live)
         current = inspect(live, live[FILES[0]].resolve())
         compatible(current, expected)
         require(current == {**old, "generation": old["generation"] + 1},
@@ -464,6 +487,7 @@ def online_snapshot(control, live, destination, revision):
         staging = Path(folder) / "snapshot"
         staging.mkdir(mode=0o700)
         artifacts = capture_artifacts(live[FILES[0]].parent, staging)
+        packets = transfer_archive.capture(live_transfer(live), staging / "transfer")
         outputs = stores_in(staging)
         with ExitStack() as stack:
             observers = {name: stack.enter_context(closing(sqlite3.connect(uri(path), uri=True, timeout=0)))
@@ -496,7 +520,9 @@ def online_snapshot(control, live, destination, revision):
         require(artifact_digests(live[FILES[0]].parent) == artifacts,
                 "approved evidence changed during online capture")
         require(file_identities(live) == identities, "live store file replaced during backup")
-        pin = seal_bundle(live, staging, revision, artifacts)
+        require(transfer_archive.inventory(live_transfer(live)) == packets,
+                "transfer publications changed during online capture")
+        pin = seal_bundle(live, staging, revision, artifacts, packets)
         load_bundle(staging, pin)
         staging.rename(destination)
         fsync_dir(destination.parent)

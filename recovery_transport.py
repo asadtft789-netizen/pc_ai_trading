@@ -12,6 +12,8 @@ def verify_layout(source, manifest, *, received=False):
     allowed = {*FILES, "manifest.json"}
     if manifest["artifacts"]:
         allowed.add("approved-evidence")
+    if manifest.get("transfers"):
+        allowed.add("transfer")
     if received:
         allowed.add("verified.json")
     require({path.name for path in source.iterdir()} == allowed, "unexpected transport contents")

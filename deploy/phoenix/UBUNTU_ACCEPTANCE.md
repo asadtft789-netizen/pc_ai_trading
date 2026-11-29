@@ -128,3 +128,9 @@ sudo sqlite3 "$recovery/readable/learning_loop.sqlite" 'PRAGMA integrity_check;'
 ```
 
 Compare all schema hashes, store IDs, account and learning bindings, learning receipts, experiment ledger digests, budgets, and certificate consumption fences with the pre-fault inventory. Perform the positive recovery generation drill using the [offline cutover procedure](RESTORE_CUTOVER.md). Record actual runtime, resource limits, restart, forward/rollback and recovery evidence separately from the elapsed-time soak.
+
+## Alerts and private Android route
+
+Inspect the monitor's local health and backup JSON before any external action. Use `journalctl --namespace=phoenix -u phoenix-monitor.service`, `systemctl list-timers --all 'phoenix-*'`, and a loopback GET to `http://127.0.0.1:8787/api/health`. Provoke a synthetic research recovery hold and missing-input or consumer fault in the approved fixture, then verify the alert clears only after the research health recovers. If an approved dead-man destination is provisioned, use a test-only receiver and independently confirm one delivery and recovery notification. Leave the external destination unset during local fixture runs. Record receiver and send times without exposing its URL or token.
+
+Use an approved private VPN path or strict-host-key SSH port forwarding from the Android client to the disposable host's loopback port 8787. Verify the paper-only badge, a research-owned lesson, the supervisor Decimal allocation and the F16/unknown-route indicators from the phone. Confirm that the public path is inaccessible. Browser viewport emulation and HTTP loopback checks are separate software evidence. No private phone route is certified until this step is performed.

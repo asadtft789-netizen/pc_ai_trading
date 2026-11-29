@@ -17,3 +17,9 @@ install -d -o phoenix-research -g phoenix-state -m 2750 "$prefix/var/lib/phoenix
 install -d -o root -g phoenix-state -m 2750 "$prefix/var/lib/phoenix/telemetry/backup"
 install -d -o phoenix-monitor -g phoenix-state -m 2750 "$prefix/var/lib/phoenix/telemetry/monitor"
 install -d -o root -g root -m 0700 "$prefix/var/backups/phoenix" "$prefix/etc/phoenix"
+install -d -o root -g phoenix-transfer -m 2750 "$prefix/var/lib/phoenix/transfer"
+install -d -o phoenix-research -g phoenix-transfer -m 2750 \
+    "$prefix/var/lib/phoenix/transfer/decisions" "$prefix/var/lib/phoenix/transfer/execution-acks"
+install -d -o phoenix-supervisor -g phoenix-transfer -m 2750 \
+    "$prefix/var/lib/phoenix/transfer/execution-facts" "$prefix/var/lib/phoenix/transfer/decision-acks"
+install -d -o root -g root -m 0700 "$prefix/etc/phoenix/transfer"
