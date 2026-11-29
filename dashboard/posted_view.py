@@ -47,13 +47,13 @@ def checked(path, age):
     return packet
 
 
-def publish_research(database, output, revision, attempt):
+def publish_research(database, output, revision, attempt, *, live=None):
+    from research_status import report
+
     with db(database) as connection:
-        report = {"research_at": get(connection, "research_at"),
-                  "learning_sequence": int(get(connection, "learning_consumed_seq", "0")),
-                  "learning_progress": json.loads(get(connection, "learning_progress", "{}"))}
+        view = report(connection, live)
     write_status(output, {"format": 1, "revision": revision, "attempt": attempt, "as_of": now(),
-                          "report": report})
+                          "report": view})
 
 
 def read(path, route, arg=None):
@@ -66,7 +66,11 @@ def read(path, route, arg=None):
     if route == "health":
         telemetry = read_status(Path(os.environ["PHOENIX_STATUS_FILE"])) if "PHOENIX_STATUS_FILE" in os.environ else {}
         research_file = os.getenv("PHOENIX_RESEARCH_PROJECTION")
-        research = {"research_liveness": "unknown", "learning_sequence": None}
+        # Research fields must all come from the same admitted research projection.
+        research = {"research_liveness": "unknown", "research_health": "unknown",
+                    "research_at": None, "learning_sequence": None, "learning_progress": {},
+                    "research_scopes": {}, "consumer_status": {}, "outcome_receipts": None,
+                    "tick_status": {"state": "unknown"}}
         if research_file:
             try:
                 study = checked(research_file, 3900)

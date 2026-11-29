@@ -143,3 +143,30 @@ class ProducerLineageTests(unittest.TestCase):
         identity, _, _ = self.registry.start()
         with self.assertRaisesRegex(ValueError, "unregistered portfolio_input_segment"):
             self.record(self.d2, identity=identity)
+
+    def test_first_admission_source_identity_and_legitimate_reuse(self):
+        a = self.market[self.d1]
+        first, second = a.polls[2:4]
+        quote, stamp = first.observations[0]
+        replayed = replace(second, observations=((quote, stamp),))
+        gated = replace(first, observations=((replace(quote, entry_ok=False), stamp),))
+        recent = replace(stamp, available_at=second.at)
+        feature = a.features[1]
+        reused = replace(feature, stamp=replace(feature.stamp, sequence=a.features[0].stamp.sequence))
+
+        for changed, message in (
+            (replace(a, features=(a.features[0], reused, *a.features[2:])), "changed feature"),
+            (replace(a, polls=(*a.polls[:2], gated, replayed, *a.polls[4:])), "changed quote"),
+            (replace(a, polls=(*a.polls[:3], replace(replayed, observations=(
+                (quote, recent),)), *a.polls[4:])), "changed quote"),
+            (replace(a, polls=(*a.polls[:3], replace(replayed, observations=(
+                (quote, replace(stamp, quality="quarantined")),)), *a.polls[4:])), "unavailable source"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.record(self.d1, market={self.d1: changed})
+        clean = replace(a, polls=(*a.polls[:3], replayed, *a.polls[4:]),
+                        features=(a.features[0], a.features[0], *a.features[1:]))
+        first_panel = self.record(self.d1, market={self.d1: clean})
+        self.assertEqual(first_panel, self.record(self.d1, market={self.d1: clean}))
+        # Both source streams reset at the next official session, while prior values replay exactly.
+        self.record(self.d2, market={self.d1: clean, self.d2: self.market[self.d2]})

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from dashboard.posted_view import publish, publish_research, read
 from operational import write_status
-from paper_store import init
+from paper_store import db, init, put
 
 
 class PostedViewTests(unittest.TestCase):
@@ -21,6 +21,9 @@ class PostedViewTests(unittest.TestCase):
                 "PHOENIX_REVISION": revision, "PHOENIX_ROUTING_STATUS_FILE": str(routing),
                 "PHOENIX_RESEARCH_PROJECTION": str(research),
             }):
+                with db(source, True) as c:
+                    put(c, 'learning_progress', '{"missing_batch":3}')
+                    put(c, 'learning_consumed_seq', 12)
                 with patch("dashboard.paper_view.account_metrics", return_value={
                     "marked_allocated_equity": "10.00000000000000001",
                 }):
@@ -31,6 +34,13 @@ class PostedViewTests(unittest.TestCase):
                 self.assertEqual(report["marked_allocated_equity"], "10.00000000000000001")
                 self.assertEqual(report["research_liveness"], "current")
                 self.assertEqual(report["routing"]["state"], "unknown")
+                self.assertEqual(report["learning_sequence"], 12)
+                self.assertEqual(report["research_health"], "inputs_unavailable")
+                write_status(research, {"format": 1, "revision": revision, "attempt": "old"})
+                unknown = read(packet, "health")
+                self.assertIsNone(unknown["learning_sequence"])
+                self.assertEqual(unknown["learning_progress"], {})
+                self.assertEqual(unknown["research_health"], "unknown")
                 self.assertTrue(report["evidence"].startswith("F16_"))
                 write_status(root / "status.json", {"state": "blocked", "attempt": "another"})
                 with self.assertRaisesRegex(ValueError, "current display projection"):
