@@ -11,11 +11,9 @@ HTML = Path(__file__).with_name("portable_dashboard.html")
 
 def serve(root, port):
     private_dir(root)
-    names = {"localhost", "127.0.0.1", f"localhost:{port}", f"127.0.0.1:{port}"}
+    names = {"localhost", "127.0.0.1"}
     codespace = os.getenv("CODESPACE_NAME", "")
     domain = os.getenv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
-    if re.fullmatch(r"[a-z0-9-]+", codespace) and re.fullmatch(r"[a-z0-9.-]+", domain):
-        names.add(f"{codespace}-{port}.{domain}")
 
     class View(BaseHTTPRequestHandler):
         def setup(self):
@@ -55,6 +53,10 @@ def serve(root, port):
             else:
                 self.send_error(404)
 
-    print(f"Portable research dashboard: http://127.0.0.1:{port}", flush=True)
     with HTTPServer(("127.0.0.1", port), View) as server:
+        port = server.server_port
+        names.update((f"localhost:{port}", f"127.0.0.1:{port}"))
+        if re.fullmatch(r"[a-z0-9-]+", codespace) and re.fullmatch(r"[a-z0-9.-]+", domain):
+            names.add(f"{codespace}-{port}.{domain}")
+        print(f"Portable research dashboard: http://127.0.0.1:{port}", flush=True)
         server.serve_forever()

@@ -3,12 +3,10 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
-import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -108,22 +106,13 @@ class PortableResearchTests(unittest.TestCase):
             denied_network("subprocess.Popen", ("/bin/sh", ["/bin/sh"], None, {}))
 
         self.cli("run")
-        with socket.socket() as unused:
-            unused.bind(("127.0.0.1", 0))
-            port = unused.getsockname()[1]
-        with subprocess.Popen(self.command("dashboard", "--port", port), stdout=subprocess.PIPE) as server:
+        with subprocess.Popen(self.command("dashboard", "--port", 0), stdout=subprocess.PIPE) as server:
             try:
-                self.assertIn(b"dashboard", server.stdout.readline())
-                url = f"http://127.0.0.1:{port}"
-                for attempt in range(20):
-                    try:
-                        with urlopen(url + "/status.json", timeout=3) as response:
-                            self.assertEqual(json.load(response)["origin"], "synthetic")
-                        break
-                    except ConnectionError:
-                        if attempt == 19:
-                            raise
-                        time.sleep(.02)
+                announcement = server.stdout.readline().decode().strip()
+                self.assertIn("dashboard", announcement)
+                url = announcement.split()[-1]
+                with urlopen(url + "/status.json", timeout=3) as response:
+                    self.assertEqual(json.load(response)["origin"], "synthetic")
                 with self.assertRaises(HTTPError) as write:
                     urlopen(Request(url + "/status.json", method="POST"), timeout=3)
                 self.assertIn(write.exception.code, (405, 501))
