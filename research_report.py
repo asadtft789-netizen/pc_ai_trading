@@ -3,18 +3,62 @@ import argparse
 import json
 
 from adaptive_research import CLAIM, EXAM, PLAN, RECEIPT, meta, records
-from experiment_store import needed
+from experiment_store import needed, read
 from paper_store import db
+from replay_scheduler import BATCH, DELIVERED, INVESTIGATE
 from research_diagnostics import questions as diagnostic_questions
 from research_memory import ORIGINS, open_questions
 
 
+REASONS = {
+    'development_endpoint': 'The candidate trailed its frozen comparator on this exploratory panel.',
+    'insufficient_differing_decisions_or_episodes': 'Too few differing decisions or completed episodes to judge the comparison.',
+    'indistinguishable_net_result': 'The net difference was within the registered tolerance.',
+    'duplicate_decisions': 'The same decisions were measured on this input already.',
+    'missing_features_after_warmup': 'Required features were unavailable after warm-up.',
+}
+
+
+def _replays(c, origin, scope):
+    source = {'synthetic': 'synthetic', 'retained_replay': 'retained_development'}.get(origin)
+    if source is None:
+        return []
+    rows = c.execute("""SELECT id,state,reason,request FROM research_jobs WHERE batch=?
+        AND json_extract(request,'$.origin')=? AND json_extract(request,'$.scope')=?
+        ORDER BY rowid DESC LIMIT 12""", (BATCH, source, scope)).fetchall()
+    replays = []
+    for row in rows:
+        request = json.loads(row['request'])
+        delivered = read(c, DELIVERED, row['id'])
+        investigation = read(c, INVESTIGATE, row['id'])
+        state = row['state']
+        if state == 'completed':
+            state = 'verified and delivered' if delivered else 'awaiting verified delivery'
+        replays.append(dict(job=row['id'], parent=request['parent'], state=state, reason=row['reason'],
+                            archive=request['archive'], scenario=request['scenario'],
+                            delay=request['assumptions']['order_delay_ticks'], receipt=delivered,
+                            question=investigation['question'] if investigation else None))
+    return replays
+
+
+def _classification(row):
+    if row['state'] == 'failed':
+        return 'Execution failed'
+    if row['state'] == 'expired':
+        return 'Evaluation expired'
+    if row['direction'] == 'challenges':
+        return 'Measured rejection'
+    return 'Inconclusive'
+
+
 def snapshot(c, origin, scope):
-    receipts = records(c, RECEIPT, origin=origin, scope=scope, limit=24)
+    tables = {row[0] for row in c.execute("""SELECT name FROM sqlite_schema
+        WHERE type='table' AND name IN ('experiment_records','research_jobs','research_evidence','research_questions')""")}
+    receipts = records(c, RECEIPT, origin=origin, scope=scope, limit=24) if 'experiment_records' in tables else []
     claims = {}
     for _, receipt in receipts:
         ident = receipt['hypothesis_id']
-        if ident in claims or len(claims) == 6:
+        if ident in claims:
             continue
         related = c.execute("""SELECT direction,evidence FROM (
             SELECT json_extract(body,'$.direction') AS direction,
@@ -31,35 +75,59 @@ def snapshot(c, origin, scope):
         state = ('contested' if citations['supports'] and citations['challenges']
                  else 'tentative' if citations['supports'] or citations['challenges'] else 'unresolved')
         claims[ident] = dict(needed(c, CLAIM, ident), identity=ident, state=state, evidence=citations)
-    plans = records(c, PLAN, origin=origin, scope=scope, limit=16)
+    displayed_claims = sorted(claims.values(), key=lambda claim: claim['state'] != 'contested')[:6]
+    plans = records(c, PLAN, origin=origin, scope=scope, limit=16) if 'experiment_records' in tables else []
     pending = []
     for ident, plan in plans:
         row = c.execute("SELECT state FROM research_jobs WHERE id=?", (ident,)).fetchone()
         if row and row['state'] in ('queued', 'running', 'retry'):
             pending.append(dict(plan, state=row['state']))
-    questions = open_questions(c, origin, scope, 6)
-    episodes = [dict(row) for row in c.execute("""SELECT id,kind,source_id,uncertainty,
-        json_extract(facts,'$.classification') AS classification,
-        json_extract(facts,'$.source_episode_id') AS episode,
-        json_extract(facts,'$.experiment_id') AS experiment
-        FROM research_evidence WHERE origin=? AND scope=? AND subject GLOB 'experimental_episode/*'
-        ORDER BY rowid DESC LIMIT 6""", (origin, scope))]
-    exam = records(c, EXAM, limit=1)
+    questions = open_questions(c, origin, scope, 6) if 'research_questions' in tables else []
+    diagnostics = diagnostic_questions(c, origin, scope) if 'experiment_records' in tables else []
+    episodes = []
+    observations = 0
+    if 'research_evidence' in tables:
+        observations = c.execute("""SELECT count(*) FROM research_evidence
+            WHERE origin=? AND scope=? AND kind='observation' AND subject='market conditions'""",
+                                 (origin, scope)).fetchone()[0]
+        episodes = [dict(row) for row in c.execute("""SELECT id,kind,source_id,uncertainty,
+            json_extract(facts,'$.classification') AS classification,
+            json_extract(facts,'$.source_episode_id') AS episode,
+            json_extract(facts,'$.experiment_id') AS experiment,
+            json_extract(facts,'$.verification_id') AS verification,
+            json_extract(facts,'$.episode.net_usd') AS net,
+            json_extract(facts,'$.episode.left_minus_right_usd') AS paired_delta,
+            json_extract(facts,'$.episode.outcome') AS outcome,
+            json_extract(facts,'$.episode.completeness') AS completeness,
+            json_extract(facts,'$.episode.decision_reason') AS decision_reason
+            FROM research_evidence WHERE origin=? AND scope=? AND subject GLOB 'experimental_episode/*'
+            ORDER BY rowid DESC LIMIT 6""", (origin, scope))]
+    exam = records(c, EXAM, limit=1) if 'experiment_records' in tables else []
+    failures = [dict(row, classification=_classification(row)) for _, row in receipts
+                if row['state'] != 'completed' or row['direction'] != 'supports']
     return dict(format='phoenix-research-report/v2', origin=origin, scope=scope,
-                claims=list(claims.values()), failures=[row for _, row in receipts if row['state'] != 'completed'
-                    or row['direction'] != 'supports'][:6],
+                observations=observations, claims=displayed_claims, failures=failures[:6],
                 pending=pending, attributed_episodes=episodes, recent_plan=[plan for _, plan in plans[:3]],
-                questions=questions, diagnostics=diagnostic_questions(c, origin, scope),
-                study_yield=meta(c, origin, scope),
+                questions=questions, diagnostics=diagnostics,
+                replay_experiments=_replays(c, origin, scope) if 'research_jobs' in tables else [],
+                study_yield=meta(c, origin, scope) if 'experiment_records' in tables else {},
                 latest_exam=exam[0][1] if exam else None)
 
 
 def render(report):
     lines = [f"# Phoenix research report ({report['origin']}, {report['scope']})",
              "", "Evidence is exploratory. Overlapping windows are dependent.", ""]
-    lines.append("## What Phoenix learned or doubts")
+    replays = report['replay_experiments']
+    delivered = [job for job in replays if job['receipt']]
+    n_archives = len({job['archive'] for job in delivered})
+    lines.extend(["## What Phoenix has observed",
+                  f"- {report['observations']} measured research observations in this scope.",
+                  f"- Recent replay history shows {len(delivered)} verified experiments across "
+                  f"{n_archives} approved {'archive' if n_archives == 1 else 'archives'}.",
+                  "", "## What Phoenix learned or doubts"])
     for claim in report['claims']:
         lines.extend([f"- {claim['state'].capitalize()} — {claim['claim']}",
+                      f"  Uncertainty — {claim['uncertainty']}",
                       f"  Falsification — {claim['falsification']}",
                       "  Evidence — " + ", ".join(
                           f"{polarity} {', '.join(ids)}" for polarity, ids in claim['evidence'].items() if ids)])
@@ -68,21 +136,41 @@ def render(report):
     if report['attributed_episodes']:
         lines.extend(["", "## Attributed simulated decisions"])
         for evidence in report['attributed_episodes']:
-            lines.append(f"- {evidence['kind']} — {evidence['classification']}. "
+            detail = evidence['outcome'] or evidence['completeness'] or evidence['decision_reason'] or 'unavailable'
+            amount = (f", net {evidence['net']} USD" if evidence['net'] is not None else
+                      f", matched difference {evidence['paired_delta']} USD" if evidence['paired_delta'] is not None else "")
+            lines.append(f"- {evidence['kind']} — {evidence['classification']} ({detail}{amount}). "
                          f"Episode {evidence['episode']}, replay {evidence['experiment']}.")
-    lines.extend(["", "## What failed"])
-    lines.extend(f"- {r['action']} yielded {r['direction']} ({r['reason'] or r['state']}). "
-                 f"Evidence {r['evidence_id']}." for r in report['failures'])
-    if not report['failures']:
-        lines.append("- No unsuccessful results in the displayed window.")
+            if evidence['verification']:
+                lines.append(f"  Verified receipt {evidence['verification']}.")
+        lines.append(f"- Uncertainty — {report['attributed_episodes'][0]['uncertainty']}")
+    lines.extend(["", "## What failed or needs fresh evidence"])
+    for row in report['failures']:
+        reason = row['reason']
+        why = f" {REASONS[reason]}" if reason in REASONS else ""
+        lines.append(f"- {row['classification']} ({reason or row['state']}) in {row['action']}."
+                     f"{why} Evidence {row['evidence_id']}.")
+    failed_replays = [row for row in replays if row['state'] in ('failed', 'expired')]
+    lines.extend(f"- Replay {row['state']} ({row['reason']}). Registration {row['job']}." for row in failed_replays)
+    if not (report['failures'] or failed_replays):
+        lines.append("- No unsuccessful experiments in the displayed window.")
     lines.extend(["", "## What to test next"])
     lines.extend(f"- {row['action']} ({row['state']}). Registration {row['job']}."
                  for row in report['pending'])
-    if not report['pending']:
-        if report['questions']:
-            lines.append(f"- Open question — {report['questions'][0]['retest']}")
-        else:
-            lines.append("- Await the next complete observation or independently retained panel.")
+    children = {row['parent']: row for row in replays if row['parent']}
+    waiting = [row for row in replays if row['state'] not in ('verified and delivered', 'failed', 'expired')]
+    for row in waiting:
+        lines.append(f"- {row['scenario'].replace('_', ' ')} ({row['state']}). Registration {row['job']}. "
+                     f"Entry delay {row['delay']} polls.")
+    for row in replays:
+        if row['question']:
+            follow = children.get(row['job'])
+            status = f"Follow-up {follow['state']}." if follow else "Awaiting follow-up registration."
+            lines.append(f"- Replay investigation — {row['question']} {status} Baseline {row['job']}.")
+    if report['questions']:
+        lines.append(f"- Open question — {report['questions'][0]['retest']}")
+    elif not (report['pending'] or waiting or any(row['question'] for row in replays) or report['diagnostics']):
+        lines.append("- Await the next complete observation or independently retained panel.")
     if report['recent_plan']:
         last = report['recent_plan'][0]
         factors = last['selection'].get('factors', {})
@@ -96,7 +184,7 @@ def render(report):
     for action, row in report['study_yield'].items():
         if row['attempts']:
             lines.append(f"- {action} — {row['attempts']} attempts, {row['useful']} new informative windows, "
-                         f"{row['dependent']} dependent results, {row['inconclusive']} inconclusive.")
+                         f"{row['dependent']} dependent results, {row['inconclusive']} without a measured direction.")
     exam = report['latest_exam']
     if exam:
         lines.append(f"- Frozen fixture examination on {exam['day']} scored {exam['score']}/{exam['possible']}.")
@@ -110,9 +198,6 @@ def main():
     parser.add_argument('--origin', choices=ORIGINS, default='historical')
     args = parser.parse_args()
     with db(args.ledger) as c:
-        # A new research ledger has no memory tables until its first tick.
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='research_evidence'").fetchone():
-            parser.error('research memory is unavailable until its first committed tick')
         report = snapshot(c, args.origin, args.scope)
     print(render(report))
 

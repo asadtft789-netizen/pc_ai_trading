@@ -136,3 +136,7 @@ The historical-shaped synthetic fixture reproduced 78 retired candidates with 12
 The [integrated scheduler](../coordination/V2_1_REPLAY.md) binds both retained and synthetic runs to the independent catalog. It rebuilds the journal before receipt admission under the shared worker fence. Use `pull_replay(..., catalog=approved_catalog, expected_archive=archive_id)` to resume a known scheduled stream by hand. The approved archive pin, verified effects and cursor commit together. Older unpinned streams remain available for audit. This interface has one learning path and the independent offline auditor is read-only.
 
 F16 remains held. The release list stays empty and the actual Alpaca gateway remains GET-only.
+
+## Final autonomous learning closeout
+
+The [final learning handoff](FINAL_LEARNING_CLOSEOUT.md) records the integrated discovery-to-verified-replay exercise, the report defects reproduced on `2d827d8`, the measured competing latency follow-up and the operator procedure for pinning, importing and reconciling the detached Oracle archive.

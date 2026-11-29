@@ -96,6 +96,54 @@ def overwrite(store, rows):
                       (encode(row["body"]), row["body_hash"], row["experiment_id"], row["sequence"]))
 
 
+def discovery_fixture(path, source=None):
+    """Bind a frozen training panel to a distinct, later quote-replay fixture."""
+    fixture.fixture(path)
+    training = freeze_panel(path, "AAPL", fixture.PEERS, fixture.FIRST, fixture.LAST, fixture.AS_OF,
+                            clock=lambda: fixture.NOW)
+    first, last = date(2025, 4, 7), date(2025, 5, 2)
+    sessions = equity_sessions(first, last + timedelta(days=1))
+    with db(path, True) as connection:
+        for end, _ in fixture.equity_grid(first, last):
+            fixture.bar(connection, "AAPL", end, 100., 1000.)
+            fixture.bar(connection, "SPY", end, 500., 1000.)
+        anchor = sessions[0].opened // 3600 * 3600
+        for n, end in enumerate(range(anchor, sessions[-1].cuts[-1] + 3600, 3600)):
+            fixture.bar(connection, "BTC/USD", end, 100 * 1.01 ** n, 1000.)
+    panel_clock = datetime(2025, 5, 3, tzinfo=timezone.utc)
+    later = freeze_panel(path, "AAPL", fixture.PEERS, first, last, panel_clock, clock=panel_clock.timestamp)
+    dependencies = set()
+    with db(path) as c:
+        for identity in (training, later):
+            panel = needed(c, PANEL, identity)
+            for symbol, end, *_ in panel["observations"]:
+                market = market_scope(symbol)
+                dependencies.add((market, dict(panel["grids"][market])[end]))
+                if market == "crypto" and end % 86400 == 0:
+                    dependencies.add((market, (datetime.fromtimestamp(end, timezone.utc)
+                                              - timedelta(days=1)).date().isoformat()))
+
+    seed, rules = source or scenario()
+    day = sessions[2]
+    opened = datetime.fromtimestamp(day.opened, timezone.utc)
+    closed = datetime.fromtimestamp(day.cuts[-1], timezone.utc)
+    cut = datetime.fromtimestamp(day.cuts[1], timezone.utc)
+    shift = cut - CUT + timedelta(seconds=9)
+
+    def shifted(stamp, delta):
+        return replace(stamp, observed_at=stamp.observed_at + delta, available_at=stamp.available_at + delta)
+
+    grid = []
+    for row in seed.ticks:
+        quotes = tuple((replace(q, at=q.at + shift), shifted(s, shift)) for q, s in row.quotes)
+        features = tuple(replace(sample, start=cut - timedelta(hours=1), end=cut,
+                                 stamp=replace(sample.stamp, observed_at=cut,
+                                               available_at=sample.stamp.available_at + shift)) for sample in row.features)
+        grid.append(ReplayTick(row.at + shift, opened, closed, quotes, features, cut if row.cut else None))
+    catalog, _ = approved(path.parent, tape(*grid), rules, dependencies=dependencies, panels=(training, later))
+    return catalog, training, later
+
+
 class ReplaySchedulerTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -252,49 +300,7 @@ class ReplaySchedulerTests(unittest.TestCase):
     def test_actual_callback_runs_discovery_to_verified_experience_and_learning(self):
         from main import research_tick
 
-        fixture.fixture(self.path)
-        training = freeze_panel(self.path, "AAPL", fixture.PEERS, fixture.FIRST, fixture.LAST, fixture.AS_OF,
-                                clock=lambda: fixture.NOW)
-        first, last = date(2025, 4, 7), date(2025, 5, 2)
-        sessions = equity_sessions(first, last + timedelta(days=1))
-        with db(self.path, True) as connection:
-            for end, _ in fixture.equity_grid(first, last):
-                fixture.bar(connection, "AAPL", end, 100., 1000.)
-                fixture.bar(connection, "SPY", end, 500., 1000.)
-            anchor = sessions[0].opened // 3600 * 3600
-            for n, end in enumerate(range(anchor, sessions[-1].cuts[-1] + 3600, 3600)):
-                fixture.bar(connection, "BTC/USD", end, 100 * 1.01 ** n, 1000.)
-        panel_clock = datetime(2025, 5, 3, tzinfo=timezone.utc)
-        later = freeze_panel(self.path, "AAPL", fixture.PEERS, first, last, panel_clock, clock=panel_clock.timestamp)
-        dependencies = set()
-        with db(self.path) as c:
-            for identity in (training, later):
-                panel = needed(c, PANEL, identity)
-                for symbol, end, *_ in panel["observations"]:
-                    market = market_scope(symbol)
-                    dependencies.add((market, dict(panel["grids"][market])[end]))
-                    if market == "crypto" and end % 86400 == 0:
-                        dependencies.add((market, (datetime.fromtimestamp(end, timezone.utc)
-                                                  - timedelta(days=1)).date().isoformat()))
-
-        seed, rules = scenario()
-        day = sessions[2]
-        opened = datetime.fromtimestamp(day.opened, timezone.utc)
-        closed = datetime.fromtimestamp(day.cuts[-1], timezone.utc)
-        cut = datetime.fromtimestamp(day.cuts[1], timezone.utc)
-        shift = cut - CUT + timedelta(seconds=9)
-
-        def shifted(stamp, delta):
-            return replace(stamp, observed_at=stamp.observed_at + delta, available_at=stamp.available_at + delta)
-
-        grid = []
-        for row in seed.ticks:
-            quotes = tuple((replace(q, at=q.at + shift), shifted(s, shift)) for q, s in row.quotes)
-            features = tuple(replace(sample, start=cut - timedelta(hours=1), end=cut,
-                                     stamp=replace(sample.stamp, observed_at=cut,
-                                                   available_at=sample.stamp.available_at + shift)) for sample in row.features)
-            grid.append(ReplayTick(row.at + shift, opened, closed, quotes, features, cut if row.cut else None))
-        catalog, _ = approved(self.root, tape(*grid), rules, dependencies=dependencies, panels=(training, later))
+        catalog, _, _ = discovery_fixture(self.path)
         ingest = SimpleNamespace(diagnostics={}, get_train_test_split=lambda: (pd.DataFrame(), pd.DataFrame()))
         phases = []
         for _ in range(12):
