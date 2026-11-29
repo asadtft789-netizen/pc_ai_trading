@@ -42,6 +42,10 @@ Stop here if any command fails. Confirm the terminal pin came from the frozen ca
 
 ```bash
 sudo install -m 0700 -d "$session/originals"
+archive_device=$(sudo stat -c %d "$session/originals")
+for directory in /var/lib/phoenix/authorization /var/lib/phoenix/research /var/lib/phoenix-paper-supervisor; do
+    test "$(sudo stat -c %d "$directory")" = "$archive_device"
+done
 sudo mv -T /var/lib/phoenix/authorization "$session/originals/authorization"
 sudo mv -T /var/lib/phoenix/research "$session/originals/research"
 sudo mv -T /var/lib/phoenix-paper-supervisor "$session/originals/host-fence"
