@@ -81,14 +81,15 @@ The tested successor-reissue head is `fa3b3c322dbd041f906fbf5ea6a9bbfcaba1dbd6` 
 
 ## Final closeout
 
-The exact PR #16 head `296c9103d8e40a242a494ad0ca2ec432851bcd5b` is integrated by fast-forward from `d625c9e040035cbae5b91c040b510f7aa4d69c61`. This retains the five owner histories, dependency pins and the unchanged statistical recovery helper. The final application revision `107c146c37bc7f49e2285a331fe6fc21de13d176` adds a regression for unloaded configuration and inactive timers in the installed soak. The full head of draft PR #12 is the final engineering pin. Subsequent closeout commits contain documentation.
+The exact PR #16 head `296c9103d8e40a242a494ad0ca2ec432851bcd5b` is integrated by fast-forward from `d625c9e040035cbae5b91c040b510f7aa4d69c61`. This retains the five owner histories, dependency pins and the unchanged statistical recovery helper. The final application revision `107c146c37bc7f49e2285a331fe6fc21de13d176` adds a regression for unloaded configuration and inactive timers in the installed soak. The full head of draft PR #12 is the final engineering pin. Closeout also adds the Ubuntu rclone fixture dependency to CI so the hosted suite executes the encrypted archive test.
 
 | Status | Gate | Evidence or blocker |
 |---|---|---|
 | PASS | Integration and exact ancestry | All named owner commits and PR #16 are ancestors. The original common source tree matched the reviewed Git tree. |
-| PASS | Application and security checks | 343 local tests with no skips on the final application revision. GitHub PR #16 verified application, named-user permissions, static unit validation, dependency audit and secret scan. See the [run](https://github.com/asadtft789-netizen/pc_ai_trading/actions/runs/46235253655) and [test record](../TEST_RESULTS.md). |
+| PASS | Application and security checks | 343 local tests with no skips on the final application revision. GitHub PR #16 verified the application, named-user permissions, static unit validation, dependency audit and secret scan. That runner lacked rclone and skipped the encrypted fixture, which passed locally. See the [run](https://github.com/asadtft789-netizen/pc_ai_trading/actions/runs/46235253655) and [test record](../TEST_RESULTS.md). |
 | PASS | Recovery and transfer fixtures | Verified four-store online/stopped capture, receipt-bound publication, immutable learning history, stale rejection, successor reissue and encrypted local transport. |
 | FAIL, repaired | Soak evidence could approve unloaded unit files or stopped timers | Regression verifies the collector rejects either condition with unchanged approved file bytes. |
+| FAIL, repaired | Hosted encrypted-transport coverage | CI now installs and reports the Ubuntu rclone fixture dependency before the application suite. |
 | BLOCKED | Installed lifecycle | Authorized disposable Ubuntu, healthy offline stimulus, compatible inventories, live systemd/cgroups, successor credentials/mailbox ACLs and actual rollback. |
 | BLOCKED | Off-host and elapsed gates | Authorized remote storage and authenticated terminal evidence, measured recovery, actual external alerts and Android access, persistent runner and genuine 48-hour qualification. |
 | BLOCKED | Statistical and paper approval | F16 active with empty allowlist. Independent source/replay and calibration, dedicated account and broker-native protection/fees, then separately authorized controlled sessions and evaluations. |
