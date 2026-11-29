@@ -10,6 +10,56 @@ Stage the exact revision and install units using `phoenix-control`. Installation
 2. For a truly new disposable acceptance fixture, initialize a supervisor store and research store under an isolated temporary directory using `paper_store.init(path, role=...)`. Use the application's tested research learning initializer to create the bound sidecar. Retain these inputs and independently obtain the target release's compatible schema inventory. Install the fixture SQLite bytes only into vacant role locations with each owner's permissions. The initial fake account binding must be established via Agent 2's `SupervisorFence` for the final canonical path during maintenance. Do not use a scratch-path host registry at the final path. The stopped [cutover procedure](RESTORE_CUTOVER.md) then seals this known terminal fixture, copies, verifies and advances the native fence. The default missing status leaves all writer services blocked during setup.
 3. For a legacy shared layout, stop all old writers, keep the original directory and SQLite sidecars together and use `python -m backup_sets backup DATABASE ARCHIVES STATUS_FILE` from the reviewed legacy revision. Verify the isolated restore through that revision with all consumed records present. Migrate copies only. Use Agent 2's release migration for schema validation and separately review the split of research history and supervisor authority. Preserve established IDs and record which private store owns every protected fact. Research must receive no supervisor credentials, live account authority or consumed activation fences. There is no automatic legacy split. With no independently accepted split inventory and terminal coverage, leave the legacy files retained and the new gate closed. Only archive the old canonical paths after approval and complete the private-store cutover using the runbook.
 
+### New synthetic fixture commands
+
+Use only after staging, installing units, verifying they are stopped and confirming the VM has never owned a Phoenix account. Service configuration and broker egress must remain disabled or isolated. Repeat this setup only on a fresh disposable VM.
+
+```bash
+set -euo pipefail
+cd /opt/phoenix/current
+python=/opt/phoenix/current/venv/bin/python
+for path in /var/lib/phoenix/state /var/lib/phoenix/authorization/operational.sqlite \
+    /var/lib/phoenix/research/research.sqlite /var/lib/phoenix/research/learning_loop.sqlite \
+    /var/lib/phoenix-paper-supervisor/accounts.sqlite /var/lib/phoenix/recovery/status.json; do
+    sudo test ! -e "$path"
+done
+scratch=$(sudo mktemp -d /var/tmp/phoenix-new.XXXXXXXX)
+sudo env -i PATH=/usr/bin:/bin PYTHON_DOTENV_DISABLED=1 "$python" - "$scratch" <<'PYTHON'
+from pathlib import Path
+import sys
+from config import Settings
+from learning_runtime import observe_new_bars
+from paper_store import init
+
+root = Path(sys.argv[1])
+init(root / "operational.sqlite", role="supervisor")
+research = init(root / "research.sqlite", role="research")
+observe_new_bars(research, Settings.load(), clock=lambda: 1764334800)
+PYTHON
+sudo install -m 0600 -o phoenix-supervisor -g phoenix-supervisor "$scratch/operational.sqlite" \
+    /var/lib/phoenix/authorization/operational.sqlite
+for database in research.sqlite learning_loop.sqlite; do
+    sudo install -m 0600 -o phoenix-research -g phoenix-research "$scratch/$database" \
+        "/var/lib/phoenix/research/$database"
+done
+sudo -u phoenix-supervisor "$python" - <<'PYTHON'
+from pathlib import Path
+from recovery_admission import advancing_fence
+from supervisor_fence import SupervisorFence, fence_root
+
+assert not (fence_root() / "accounts.sqlite").exists()
+path = Path("/var/lib/phoenix/authorization/operational.sqlite")
+fence = SupervisorFence(path, "disposable-acceptance-account")
+try:
+    with advancing_fence(path), fence.operation():
+        assert fence.generation == 1
+finally:
+    fence.close()
+PYTHON
+```
+
+The installed writer gate remains closed after these commands. Begin and seal the new disposable fixture through the [cutover procedure](RESTORE_CUTOVER.md). For this first-install drill alone, use the newly sealed complete fixture as the earlier archive too. Use the same synthetic account ID when advancing the fence. Independently approve schema inventories before selecting either release. Keep the scratch input for review.
+
 ## Transfer provisioning
 
 The four canonical mailboxes live under `/var/lib/phoenix/transfer`. Research owns `decisions` and `execution-acks`. The supervisor owns `execution-facts` and `decision-acks`. Only the `phoenix-transfer` role group can traverse the parent and read ready packets. Each service can write only its own mailboxes. Dashboard users are outside that group. The backup gets read-only mount access. The peer cannot rewrite an acknowledged filename or install an approval artifact.
@@ -25,6 +75,8 @@ LoadCredential=execution-fact.json:/etc/phoenix/transfer/execution-fact.json
 ```
 
 The callbacks use `transfer_credentials.load_channels()` and `transfer_archive.publish_shared()`. Readers open sender-owned immutable packets and ignore a publisher's unfinished private temporary files. The native API persists receipts in the receiving transaction before publishing an acknowledgment. A managed backup captures the committed state even if publication was interrupted, and rejects a published packet without a receipt. Recovery archives, payloads, backups and logs never include the credential files.
+
+Check transfer-directory growth before backup. The archive limits the combined packet inventory to 8 MiB to fit the backup unit's memory limit. A larger inventory defers the backup. Retain published files until acknowledgment and independently verified terminal coverage, then archive eligible files under the reviewed retention procedure. Reissue unsettled facts after a generation change using their original stable fact identities and new trusted bindings.
 
 ## Scheduled snapshots and transport
 

@@ -1,5 +1,5 @@
 """Archive protected publication bytes with their committed ledger receipts."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 import hashlib
 import json
 import os
@@ -20,6 +20,7 @@ MAILBOX = {
     "execution-facts": ("execution_fact", "supervisor.sqlite", False),
     "execution-acks": ("execution_fact", "research.sqlite", True),
 }
+MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 
 
 def require(condition, message):
@@ -48,7 +49,7 @@ def inventory(root):
                     and attributes.st_size <= execution_transfer.MAX_WIRE, "unsafe or partial transfer packet")
             raw = file.read_bytes()
             total += len(raw)
-            require(total <= 64 * 1024 * 1024, "transfer archive exceeds bound")
+            require(total <= MAX_ARCHIVE_BYTES, "transfer archive exceeds bound")
             packet = json.loads(raw)
             body = packet["body"]
             require(set(packet) == {"body", "mac"} and execution_transfer.sha(packet["mac"])
@@ -65,21 +66,24 @@ def hashes(packets):
 
 def validate_receipts(packets, stores):
     """Bind published bytes to the exact authority snapshot that created them."""
-    for name, raw in packets.items():
-        mailbox = name.split("/", 1)[0]
-        _, store, acknowledgment = MAILBOX[mailbox]
-        packet = json.loads(raw)
-        body = packet["body"]
-        sequence = body["sequence"]
-        require(type(sequence) is int and 1 <= sequence < 10**20, "invalid transfer receipt sequence")
-        identity = f"{digest(body['channel'])}/{sequence:020d}"
-        path = Path(stores[store]).resolve()
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as connection:
+    with ExitStack() as stack:
+        connections = {}
+        for name, raw in packets.items():
+            mailbox = name.split("/", 1)[0]
+            _, store, acknowledgment = MAILBOX[mailbox]
+            body = json.loads(raw)["body"]
+            sequence = body["sequence"]
+            require(type(sequence) is int and 1 <= sequence < 10**20, "invalid transfer receipt sequence")
+            identity = f"{digest(body['channel'])}/{sequence:020d}"
+            if store not in connections:
+                uri = Path(stores[store]).resolve().as_uri() + "?mode=ro"
+                connections[store] = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=2)))
+            connection = connections[store]
             if acknowledgment:
                 saved = needed(connection, "transfer_inbox", identity)["ack"]
             else:
                 saved = needed(connection, "transfer_outbox", identity)
-        require(execution_transfer.canonical(saved) == raw, "published transfer is not covered by its receipt")
+            require(execution_transfer.canonical(saved) == raw, "published transfer is not covered by its receipt")
 
 
 def capture(source, destination, *, installed=False):
