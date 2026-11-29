@@ -227,7 +227,7 @@ class CollectorTests(unittest.TestCase):
 
         def lose_ack(fd, directory, name, blob, *, immutable):
             _publish(fd, directory, name, blob, immutable=immutable)
-            if immutable:
+            if name == "0000000000000001.json":
                 raise InterruptedError("synthetic publication interruption")
 
         with patch("market_data_collector._publish", side_effect=lose_ack), self.assertRaises(InterruptedError):
@@ -243,6 +243,19 @@ class CollectorTests(unittest.TestCase):
         with self.collector.open() as (c, _):
             self.assertEqual(_get(c, "bar_cursor")["next"], OPEN + BAR_CHUNK)
             self.assertEqual(c.execute("SELECT published FROM outbox").fetchone()[0], 1)
+
+    def test_distinct_journal_cannot_race_or_rebind_an_existing_inbox(self):
+        other = self.root / "other"
+        other.mkdir(mode=0o700)
+        challenger = Collector(other / "collector.sqlite", self.inbox, self.collector.provider, synthetic=True)
+        with self.collector.open():
+            with self.assertRaises(BlockingIOError), challenger.open():
+                self.fail("two journals acquired the same inbox")
+        self.assertFalse(list(self.inbox.glob("0*.json")))
+        with self.assertRaisesRegex(ValueError, "immutable inbox file"), challenger.open():
+            self.fail("another journal adopted the same capture-only inbox")
+        with self.collector.open():
+            pass
 
     def test_unapproved_dates_do_not_publish_and_reader_rejects_protected_override(self):
         self.tick(self.make([]))
