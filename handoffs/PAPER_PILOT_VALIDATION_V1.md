@@ -35,3 +35,23 @@ Use a private admitted research ledger, an authorized untouched evaluation parti
 The paper-pilot coordination starting head `b030db7aef565021b425d8093b5faf5c4ec605e2` declares separate collector, supervisor, learning, scientific and installed runtime ownership. The public Alpaca documentation referenced there does not establish first-partial native protection and sibling safety for the dedicated account. No broker credentials or live operations were used. Confirm the exact account, instrument increments, protected fills from first partial through loss of connectivity, caps, recovery and operator authorization before any independent venue enablement decision. [Paper-pilot contract](https://github.com/asadtft789-netizen/pc_ai_trading/blob/b030db7aef565021b425d8093b5faf5c4ec605e2/coordination/PAPER_PILOT_V1.md)
 
 On the exact starting pin, the legacy authenticated receiver accepted an estimated fee as a measured fee and assigned a synthetic $0.040 gross close to the exit's conflicting scope. The historic test signs an explicitly synthetic payload and has no broker activity. The dedicated pilot reader must validate upstream source attribution, per-lot scope, exact fees and observation identity before closing an episode. Reproduce the baseline behavior with `PYTHONPATH=. python handoffs/paper_pilot_legacy_learning_probe.py`. Exit 1 records the legacy behavior. This is separate from the passing application tests and is not a new finding against an unreviewed owner branch.
+
+## Read-only paper owner checkpoint
+
+The exact application head `996a92497342623d53fc92e7b446bdd21ea73aff` implements a redacted GET-only account/instrument observation and a visible dispatch hold. Three independent tests intercepted the actual request construction with synthetic responses. A matched account with a fractionable asset still kept dispatch blocked, and submit raised before sending anything. The actual CLI refused a shared research/supervisor state directory before touching the transport. At a fixture price of $123.45, the floor quantity on the implemented grid was below the $1 venue minimum, while the next quantity exceeded the risk cap; the canonical sizer declined the order. The existing F16 admission and pending-consumption test passed on the baseline. This checkpoint supplies no development permit consumer, positive dispatch path or installed account evidence. Permit replay, revocation, runtime and writer-generation binding must be reviewed separately on the implementation that consumes a permit.
+
+Alpaca's public order documentation activates the bracket exits after full parent execution and acknowledges that both exits can execute before cancellation. The separately documented minimum starts at $1 and fractional orders use DAY terms. A valid account read and fractional flag do not independently demonstrate cap-safe first-partial protection. [Bracket semantics](https://docs.alpaca.markets/us/docs/orders-at-alpaca#bracket-orders) · [Fractional order profile](https://docs.alpaca.markets/us/docs/fractional-trading)
+
+```sh
+PYTHONPATH=../pilot-agent2:. python handoffs/paper_pilot_authority_review.py -v
+```
+
+## Baseline recovery checkpoint
+
+The independent stopped-authority probe used the actual same-generation recovery workflow. A stale backup omitted a queued job, an unmaterialized reserved slot, both original debits, later holdout consumption/confirmatory budget records, and the drawdown and daily-loss latches. The old internally valid pin did not qualify as the terminal seal. With the surviving authority stopped and sealed, stage/install preserved those rows and the risk latches. Writers stayed blocked until the host fence moved to generation 2. The restored reserved identity could not debit again. The first fixture attempt compared different job table shapes and correctly failed schema compatibility; the corrected test uses identical schemas at both captures. A missing replay sidecar is still refused by the managed baseline. This passes the exercised stopped-source fixture, with pilot permit recovery and externally authenticated terminal completeness awaiting the actual owner extension.
+
+```sh
+python offline_suite.py test_paper_pilot_calibration test_paper_pilot_recovery_review \
+  test_recovery_cutover test_statistical_recovery \
+  test_supervisor_activation.SupervisorActivation.test_default_f16_blocks_admission_and_pending_consumption
+```
