@@ -141,16 +141,35 @@ def capture_artifacts(source, target, *, owner=None):
     return expected
 
 
+def copy_quiescent(source, target):
+    """Use read-only source mounts even when a stopped WAL has lost its SHM."""
+    sidecars = [Path(str(source) + suffix) for suffix in ("-wal", "-journal")]
+    if not any(path.exists() and path.stat().st_size for path in sidecars):
+        copy_verified(source, target, source_immutable=True)
+        return
+    # This path requires the exclusive maintenance boundary. Rebuild transient
+    # SHM or recover a hot journal only on a private disposable byte copy.
+    with tempfile.TemporaryDirectory(prefix=".quiescent-", dir=target.parent) as folder:
+        local = Path(folder) / source.name
+        shutil.copyfile(source, local)
+        for path in sidecars:
+            if path.exists():
+                shutil.copyfile(path, Path(folder) / path.name)
+        with closing(sqlite3.connect(local)) as connection:
+            connection.execute("SELECT name FROM sqlite_schema LIMIT 1").fetchone()
+        copy_verified(local, target)
+
+
 def snapshot(stores, destination, revision):
     """Seal a store set with all writers stopped. Never replace existing files."""
     require(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, "exact source revision required")
     needed = sum(path.stat().st_size + (wal.stat().st_size if (wal := Path(str(path) + "-wal")).exists() else 0)
                  for path in stores.values())
-    require(shutil.disk_usage(destination.parent).free >= needed + (1 << 30), "insufficient backup space")
+    require(shutil.disk_usage(destination.parent).free >= 2 * needed + (1 << 30), "insufficient backup space")
     destination.mkdir(mode=0o700)
     outputs = stores_in(destination)
     for name, path in stores.items():
-        copy_verified(path, outputs[name])
+        copy_quiescent(path, outputs[name])
     artifacts = capture_artifacts(stores[FILES[0]].parent, destination)
     manifest = {"format": 2, "revision": revision, "artifacts": artifacts,
                 "state": inspect(outputs, stores[FILES[0]].resolve(), sealed=True),

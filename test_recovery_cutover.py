@@ -170,6 +170,22 @@ class RecoveryCutover(unittest.TestCase):
             self.prepare(pin)
         self.assertTrue((self.stage / "manifest.json").is_file())
 
+    def test_stopped_read_only_wal_source_can_be_archived(self):
+        work = self.root / "read-only"
+        work.mkdir()
+        source = init(work / "stopped.sqlite", role="research")
+        with db(source, True) as connection:
+            put(connection, "fixture", "committed")
+        work.chmod(0o500)
+        try:
+            restored = self.root / "captured.sqlite"
+            recovery.copy_quiescent(source, restored)
+            with db(restored) as connection:
+                self.assertEqual(connection.execute("SELECT v FROM meta WHERE k='fixture'").fetchone()[0],
+                                 "committed")
+        finally:
+            work.chmod(0o700)
+
     def test_missing_or_corrupted_authoritative_coverage_never_admits(self):
         recovery.begin(self.control, self.stores)
         with self.assertRaisesRegex(ValueError, "coverage pin required"):
