@@ -55,3 +55,20 @@ python offline_suite.py test_paper_pilot_calibration test_paper_pilot_recovery_r
   test_recovery_cutover test_statistical_recovery \
   test_supervisor_activation.SupervisorActivation.test_default_f16_blocks_admission_and_pending_consumption
 ```
+
+## Collector owner review
+
+The independently exercised collector is `4d752cc7b96b9ffd886750dbceb68f40a2247813`. The synthetic fixture captured two distinct raw response bodies. The bar event at 14:31 UTC kept the actual later receipt, the distinct quote kept its own acquisition and became stale, a correction changed volume from 37 to 46 in a new packet, and the real research inbox refused the consumed date despite collector publication approval. The fixed transport uses `data.alpaca.markets`, requested IEX or SIP and TLS. No feed entitlement, provider-side request or installed UID/egress evidence was available. An origin label, receipt ID and valid archive digest establish direct checks on the retained bytes, while independent provider corroboration and custody are needed to establish origin.
+
+One independent rejection test failed. Changing a single persisted quote member from `stale` to `observed` under a recomputed archive digest still passed `verify_journal`. The original digest correctly rejected the altered file. The quote was 60 seconds old, with the collector's declared freshness threshold at 10 seconds. A fresh digest after receiving a candidate archive cannot replace re-derivation of that archive's quote quality. Agent 1 should verify membership quality with the original receipt clocks and revisions, and Agent 2 should derive eligibility independently at consumer time. The result establishes an offline verifier gap. The reviewed branch has no real order consumer, so the probe establishes no route to dispatch.
+
+## Writer ownership failure at owner checkpoint
+
+Owner checkpoint `c1311302a7d58c3b4cf471d199072a03edb7f550` correctly fences positive reconciliation writes, and distinguishes acknowledged orders from independently confirmed fills and from fee evidence. Its failure handlers do not consistently require the same fence. An independent fixture advanced `writer_generation` during a protection snapshot timeout. The old executor returned a blocked result, then overwrote the new owner's reconciled snapshot and verified protection, including its incident classification. It submitted zero orders. Agent 2 should fence protected mutations on every error path and return a local refusal after ownership loss. The defect remains relevant to handoff and restore while real dispatch is held.
+
+```sh
+PYTHONPATH=../pilot-agent1:. python handoffs/paper_pilot_source_review.py -v
+PYTHONPATH=../pilot-agent2-current:. python handoffs/paper_pilot_writer_review.py -v
+```
+
+These standalone rejection probes fail on the named checkpoints and stay separate from the application test pass count.
