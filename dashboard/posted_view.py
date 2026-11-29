@@ -47,13 +47,13 @@ def checked(path, age):
     return packet
 
 
-def publish_research(database, output, revision, attempt):
+def publish_research(database, output, revision, attempt, *, live=None):
+    from research_status import report
+
     with db(database) as connection:
-        report = {"research_at": get(connection, "research_at"),
-                  "learning_sequence": int(get(connection, "learning_consumed_seq", "0")),
-                  "learning_progress": json.loads(get(connection, "learning_progress", "{}"))}
+        view = report(connection, live)
     write_status(output, {"format": 1, "revision": revision, "attempt": attempt, "as_of": now(),
-                          "report": report})
+                          "report": view})
 
 
 def read(path, route, arg=None):

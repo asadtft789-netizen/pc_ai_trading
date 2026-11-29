@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent
 def research_tick(path, settings, ingest, mutator, admission=None, *,
                   research_origin="historical", proposal_provider=None, learning_clock=None):
     from research import ingest_observations, review
-    from research_consumers import run_consumer
+    from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
     from research_experience import sync_experience
     train, test = ingest.get_train_test_split()
@@ -71,8 +71,16 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         path, origin='synthetic' if research_origin == 'synthetic' else None))
     results['director'] = run_consumer(path, 'director', lambda: direct(
         path, settings, train, by_time, origin=research_origin, provider=proposal_provider, admission=admission))
-    with db(path, True) as c:
-        put(c, 'research_scope_status', json.dumps(results))
+    if any(isinstance(item, dict) and item.get('state') == 'store_unavailable' for item in results.values()):
+        results['tick'] = unavailable('consumer_store')
+        return results
+    try:
+        with db(path, True) as c:
+            put(c, 'research_scope_status', json.dumps(results))
+    except sqlite3.OperationalError as error:
+        if not sqlite_contended(error):
+            raise
+        results['tick'] = unavailable('record_tick')
     return results
 
 
@@ -190,12 +198,16 @@ def run_role(args, s, path):
     consecutive_errors = 0
     while True:
         try:
-            tick()
-            log.info('%s_tick_completed', args.role)
-            with db(path, True) as c:
-                put(c, args.role + '_heartbeat', now())
-                put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+            result = tick()
             attempt = os.getenv('PHOENIX_RECOVERY_ATTEMPT')
+            unavailable = (args.role == 'research' and result.get('tick', {}).get('state') == 'store_unavailable')
+            if unavailable:
+                log.warning('research_store_unavailable')
+            else:
+                with db(path, True) as c:
+                    put(c, args.role + '_heartbeat', now())
+                    put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+                log.info('%s_tick_completed', args.role)
             if attempt:
                 try:
                     from dashboard.posted_view import publish, publish_research
@@ -204,17 +216,23 @@ def run_role(args, s, path):
                         publish(path, '/var/lib/phoenix/telemetry/dashboard/view.json',
                                 '/var/lib/phoenix/telemetry/routing/status.json', revision, attempt)
                     else:
-                        publish_research(path, '/var/lib/phoenix/telemetry/research/view.json', revision, attempt)
+                        publish_research(path, '/var/lib/phoenix/telemetry/research/view.json', revision, attempt,
+                                         live=result)
                 except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
                     log.error("display_projection_unavailable (%s)", type(error).__name__)
             consecutive_errors = 0
         except Exception as e:
+            from research_consumers import sqlite_contended
             consecutive_errors += 1
-            if args.role=='research':
+            busy = args.role == 'research' and isinstance(e, sqlite3.OperationalError) and sqlite_contended(e)
+            if args.role == 'research' and not busy:
                 with db(path,True) as c:
                     for rl in REGIMES:
                         put(c, f'entry_gate_{rl}', 'closed')
-            log.error('%s unavailable (%s); no automatic replay of submissions', args.role, type(e).__name__)
+            if busy:
+                log.warning('research_store_unavailable')
+            else:
+                log.error('%s unavailable (%s); no automatic replay of submissions', args.role, type(e).__name__)
             if args.once or consecutive_errors >= 3:
                 raise SystemExit(1)
             time.sleep(20)
