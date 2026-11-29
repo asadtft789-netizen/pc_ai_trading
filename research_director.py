@@ -9,6 +9,10 @@ from pathlib import Path
 
 import pandas as pd
 
+import adaptive_research as adaptive_memory
+import adaptive_exam
+import adaptive_features
+
 from experiment_store import ExperimentIntegrityError, append, needed
 from historical_validation import development_equity_panel, protected_equity_sessions
 from hourly_features import enrich, feature_column
@@ -36,8 +40,10 @@ def implementation():
     checksum = hashlib.sha256()
     for name in ('research_director', 'research_memory', 'research_proposal', 'research_lab',
                  'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
-                 'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store'):
+                 'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store',
+                 'adaptive_research', 'adaptive_features', 'adaptive_exam'):
         checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
+    checksum.update(adaptive_features.implementation().encode())
     return checksum.hexdigest()
 
 
@@ -153,6 +159,8 @@ def _receive(c):
             subject = key('claim', req['candidate_id'], req['experiment'], req['protocol']['endpoint'],
                           req['protocol']['risk'], req['protocol']['symbols'], req['protocol'].get('parent_policy'),
                           req['protocol']['implementation'])
+            if req.get('planner') == adaptive_memory.VERSION:
+                subject = 'adaptive/' + req['hypothesis_id']
             retest = result.get('retest', 'Repeat on a complete frozen input after worker recovery.')
             eid = remember(c, origin=req['origin'], scope=req['scope'], subject=subject,
                            source_id=job['id'], evidence_set=req['input_id'], lane=job['lane'],
@@ -160,6 +168,8 @@ def _receive(c):
                            uncertainty=result.get('uncertainty', 'No measured outcome is available.'))
             c.execute("""INSERT INTO director_receipts(job,evidence,batch,lane,direction)
                          VALUES(?,?,?,?,?)""", (job['id'], eid, job['batch'], job['lane'], direction))
+            if req.get('planner') == adaptive_memory.VERSION:
+                adaptive_memory.outcome(c, job, req, eid)
             if _unsuccessful(c, req['origin'], req['scope'], req['input_id'], job['lane']) >= 3:
                 record_question(c, req['origin'], req['scope'], FOCUSES[job['lane']], 'unchanged_evidence',
                                 'Collect different observations and examine coverage before another proposal.',
@@ -221,13 +231,16 @@ def _mode(c, origin):
     return 'exploration' if int(get(c, 'director_allocation/' + origin, 0)) % 10 in (2, 5, 8) else 'targeted'
 
 
-def _initial(c, batch, origin, scope, observation, report, deadline, input_id):
+def _initial(c, batch, origin, scope, observation, report, deadline, input_id, protocol=None):
     c.execute("""INSERT INTO director_batches(id,origin,scope,observation,exam,deadline)
                  VALUES(?,?,?,?,?,?)""", (batch, origin, scope, observation, encode(report), deadline))
     lessons, questions = _context(c, origin, scope)
     ranks = _rank(c, origin, scope, questions, report['ok'] and examine(c, origin, scope)['ok'])
     unused = set(range(5))
     slots = []
+    if protocol is not None:
+        recent = adaptive_memory.records(c, adaptive_memory.RECEIPT, origin=origin, scope=scope, limit=64)
+        yield_by_action = adaptive_memory.meta(c, origin, scope)
     for ordinal in range(5):
         mode = _mode(c, origin)
         lane = sorted(unused, key=lambda i: (ranks[i] if mode == 'exploration' else -ranks[i], i))[0]
@@ -242,7 +255,22 @@ def _initial(c, batch, origin, scope, observation, report, deadline, input_id):
                        rationale='underexplored alternative' if mode == 'exploration'
                        else 'test the current regime or an unresolved weakness')
         variant = history + (7 if mode == 'exploration' else 0)
-        slot = _plan(c, batch, ordinal, origin, lane, variant, mode, 'screen', None, context, ranks[lane], deadline)
+        experiment, parent, priority = 'screen', None, ranks[lane]
+        if protocol is not None:
+            passed = report.get('adaptive', {}).get('ok', False)
+            options = adaptive_memory.study_options(c, recent, lane, protocol,
+                                                    discovery=True, question=question) if passed else [
+                                                        adaptive_memory.Option('screen', lane)]
+            decision, factors = adaptive_memory.pick(options, yield_by_action, mode)
+            experiment, parent = decision.action, decision.parent
+            sources = adaptive_memory.motivation(c, origin, scope, question)
+            citations = [row['id'] for row in sources]
+            if parent:
+                citations.insert(0, needed(c, adaptive_memory.RECEIPT, parent)['evidence_id'])
+            context['selection'] = dict(factors, action=experiment, parent=parent,
+                                        sources=citations, exam_passed=passed)
+            priority += factors['score']
+        slot = _plan(c, batch, ordinal, origin, lane, variant, mode, experiment, parent, context, priority, deadline)
         if slot:
             slots.append(slot)
     return slots
@@ -324,10 +352,90 @@ def _next(c, batch, origin, scope, deadline, input_id):
                  context, chosen['priority'], deadline)
 
 
+def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed):
+    if not passed:
+        return _next(c, batch, origin, scope, deadline, input_id)
+    if c.execute("""SELECT 1 FROM director_proposals p JOIN research_candidate_slots s ON s.id=p.slot
+        LEFT JOIN research_jobs j ON j.id=s.job WHERE p.batch=?
+        AND (s.state='reserved' OR j.state IN ('queued','running','retry'))""", (batch,)).fetchone():
+        return None
+    late = c.execute("""SELECT p.ordinal,p.experiment,r.direction FROM director_proposals p
+        LEFT JOIN director_receipts r ON r.job=p.slot WHERE p.batch=? AND p.ordinal>=5
+        ORDER BY p.ordinal DESC LIMIT 1""", (batch,)).fetchone()
+    if late and (late['ordinal'] == 6 or late['direction'] in (None, 'supports')):
+        return None
+    ordinal = 6 if late else 5
+    mode = _mode(c, origin)
+    lessons, questions = _context(c, origin, scope)
+    candidates = {}
+    options = []
+    for row in c.execute("""SELECT p.lane,p.variant,r.job,r.evidence,r.direction,j.request,l.supporting,l.challenging
+        FROM director_proposals p JOIN director_receipts r ON r.job=p.slot
+        JOIN research_jobs j ON j.id=r.job JOIN research_evidence e ON e.id=r.evidence
+        JOIN research_lessons l ON l.origin=e.origin AND l.scope=e.scope AND l.subject=e.subject
+        WHERE p.batch=? AND p.ordinal<5 AND j.state='completed' ORDER BY p.ordinal""", (batch,)):
+        request = json.loads(row['request'])
+        if _unsuccessful(c, origin, scope, input_id, row['lane']) >= 3:
+            continue
+        related = next((q for q in questions if q['lane'] in (None, row['lane'])), None)
+        candidates[row['job']] = (row, related)
+        if request.get('discovered_feature'):
+            actions = ('feature_competing',)
+        else:
+            actions = ('competing', 'refinement', 'feature_discovery')
+        for action in actions:
+            if late and late['experiment'] == action:
+                continue
+            if action == 'feature_discovery':
+                if row['lane'] != 1:
+                    continue
+            elif action != 'feature_competing' and not adaptive_memory.optimizable(request['spec'], action):
+                continue
+            if c.execute("""SELECT 1 FROM director_proposals WHERE batch=? AND parent=? AND experiment=?""",
+                         (batch, row['job'], action)).fetchone():
+                continue
+            contrary = row['supporting'] and row['challenging']
+            # A head-to-head contrast is useful for contradictions; a failed screen
+            # is still a valid parent for a targeted single-change comparison.
+            options.append(adaptive_memory.Option(action, row['lane'], row['job'],
+                novelty=4 if action == 'feature_competing' else 3 if action == 'feature_discovery' else 1,
+                question=adaptive_memory.question_weight(action, related, request['candidate_id']),
+                failures=_unsuccessful(c, origin, scope, input_id, row['lane']),
+                uncertainty=5 if contrary and action == 'competing'
+                else 5 if action == 'feature_competing' and row['direction'] != 'unknown'
+                else 3 if action == 'refinement' or row['direction'] != 'unknown' else 1))
+    intervention = _experience_intervention(c, questions) if origin == 'historical' and not late else None
+    if intervention:
+        question, experiment, policy = intervention
+        lane = question['lane'] if question['lane'] is not None else 4
+        if _unsuccessful(c, origin, scope, input_id, lane) < 3:
+            options.append(adaptive_memory.Option(experiment, lane, question=4, uncertainty=4))
+    choice, factors = adaptive_memory.pick(options, adaptive_memory.meta(c, origin, scope), mode)
+    if choice is None:
+        return None
+    if choice.parent is None:
+        question, experiment, policy = intervention
+        sources = adaptive_memory.motivation(c, origin, scope, question)
+        context = dict(lessons=lessons, question=question, parent_policy=policy,
+                       rationale='evaluate the original attributable decision policy',
+                       selection=dict(factors, action=experiment, sources=[r['id'] for r in sources]))
+        return _plan(c, batch, ordinal, origin, choice.lane, 0, mode, experiment, None,
+                     context, factors['score'], deadline)
+    row, question = candidates[choice.parent]
+    sources = adaptive_memory.motivation(c, origin, scope, question)
+    context = dict(lessons=lessons, question=question, parent_evidence=row['evidence'],
+                   rationale='compare one declared change with a frozen parent on matched events',
+                   selection=dict(factors, action=choice.action, parent=choice.parent,
+                                  sources=[row['evidence'], *[x['id'] for x in sources]], exam_passed=True))
+    return _plan(c, batch, ordinal, origin, choice.lane, row['variant'], mode, choice.action, choice.parent,
+                 context, factors['score'], deadline)
+
+
 def _materialize(path, slot, batch, origin, scope, observation, protocol, deadline, provider):
     with db(path) as c:
         plan = dict(c.execute('SELECT * FROM director_proposals WHERE slot=?', (slot,)).fetchone())
         parent = job_record(c, plan['parent']) if plan['parent'] else None
+    extra = {}
     try:
         context = json.loads(plan['context'])
         parent_policy = context.get('parent_policy')
@@ -341,16 +449,48 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             provenance = dict(parent['request']['proposal'], reuse_parent=parent['id'])
         else:
             spec, provenance = select_proposal(plan['lane'], plan['variant'], provider)
+        action = plan['experiment']
         behavior = spec.behavior
-        declaration = endpoint(plan['experiment'], partitioned='development_window' in protocol)
+        candidate = spec.identity
+        if protocol.get('planner') and parent_policy:
+            candidate = key('paper-policy', parent_policy)
+            behavior = key('paper-policy-behavior', parent_policy)
+        declaration = endpoint(action, partitioned='development_window' in protocol)
+        hypothesis = (f"In {scope}, test whether {FOCUSES[plan['lane']]} has positive "
+                      f"net difference for {declaration['candidate']} versus {declaration['control']}.")
+        if action in ('refinement', 'competing'):
+            baseline = spec
+            offset = plan['variant']
+            spec, edit = adaptive_memory.modification(baseline, action, offset)
+            extra.update(control_spec=baseline.to_dict(), comparison_id=baseline.identity, modification=edit)
+            candidate = spec.identity
+            behavior = key('paired-behavior', spec.behavior, baseline.behavior)
+            hypothesis = (f"In {scope}, changing {encode(edit['before'])} to {encode(edit['after'])} "
+                          "improves matched exploratory net outcomes.")
+        if action == 'feature_discovery':
+            feature = adaptive_features.discover(plan['variant'])
+            candidate = key('expression-gate', feature['identity'], spec.identity)
+            behavior = key('expression-behavior', feature['identity'], spec.behavior)
+            extra.update(comparison_id=spec.identity, discovered_feature=feature)
+            hypothesis = (f"In {scope}, requiring {feature['description']} to exceed zero "
+                          "improves the same exploratory policy without that feature gate.")
+        if action == 'feature_competing':
+            feature = parent['request']['discovered_feature']
+            candidate = key('expression-nonpositive-gate', feature['identity'], spec.identity)
+            behavior = key('expression-nonpositive-behavior', feature['identity'], spec.behavior)
+            extra.update(comparison_id=parent['request']['candidate_id'], discovered_feature=feature)
+            hypothesis = (f"In {scope}, requiring {feature['description']} to be nonpositive improves "
+                          "matched exploratory outcomes relative to requiring it to be positive.")
+        if parent and parent['request'].get('hypothesis_id'):
+            extra['parent_hypothesis'] = parent['request']['hypothesis_id']
         request = dict(registration_id=slot, producer='wp5-director', origin=origin, scope=scope, observation=observation,
-                       input_id=protocol['input_id'], candidate_id=spec.identity, behavior=behavior,
+                       input_id=protocol['input_id'], candidate_id=candidate, behavior=behavior,
                        lane=plan['lane'], mode=plan['mode'], spec=spec.to_dict(), proposal=provenance,
-                       hypothesis=f"In {scope}, test whether {FOCUSES[plan['lane']]} has positive "
-                                  f"net difference for {declaration['candidate']} versus {declaration['control']}.",
-                       experiment=plan['experiment'], parent_job=plan['parent'], context=context,
-                       protocol=dict(protocol, endpoint=declaration))
-    except (KeyError, ValueError, TypeError, OverflowError):
+                       hypothesis=hypothesis, experiment=action, parent_job=plan['parent'], context=context,
+                       protocol=dict(protocol, endpoint=declaration), **extra)
+        if protocol.get('planner'):
+            request.update(planner=adaptive_memory.VERSION, hypothesis_id=adaptive_memory.hypothesis_id(request))
+    except (KeyError, ValueError, TypeError, OverflowError, ImportError):
         with db(path, True) as c:
             close_candidate(c, slot, 'invalid')
         return
@@ -358,22 +498,30 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
         duplicate = c.execute("""SELECT slot FROM director_proposals
             WHERE batch=? AND experiment=? AND behavior=?""", (batch, plan['experiment'], behavior)).fetchone()
         c.execute('UPDATE director_proposals SET candidate=?,provenance=? WHERE slot=?',
-                  (spec.identity, encode(dict(provenance, duplicate_of=duplicate[0] if duplicate else None)), slot))
-        if duplicate:
+                  (candidate, encode(dict(provenance, duplicate_of=duplicate[0] if duplicate else None)), slot))
+        if duplicate or (protocol.get('planner') and adaptive_memory.seen_policy(c, request)):
             close_candidate(c, slot, 'duplicate')
             return
         c.execute('UPDATE director_proposals SET behavior=? WHERE slot=?', (behavior, slot))
         if register_job(c, slot, request, lane=plan['lane'], batch=batch, priority=plan['priority'],
                         deadline=deadline, slot_id=slot):
             append(c, 'exploratory_registration', slot, request)
+            if protocol.get('planner'):
+                adaptive_memory.register(c, request)
+                append(c, adaptive_memory.PLAN, slot, {
+                    'origin': origin, 'scope': scope, 'batch': batch, 'job': slot,
+                    'action': request['experiment'], 'hypothesis_id': request['hypothesis_id'],
+                    'selection': context.get('selection', {}), 'mode': request['mode'],
+                })
 
 
-def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None):
+def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None, adaptive=False):
     """Run a seven-slot maximum batch on the inherited development split; replay is idempotent."""
     if origin not in ('synthetic', 'historical'):
         raise ValueError('invalid development origin')
     with db(path, True) as c:
         install(c)
+        exam = adaptive_exam.periodic(c, implementation()) if adaptive else None
     recover_jobs(path)
     with db(path, True) as c:
         _receive(c)
@@ -385,6 +533,8 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                     sample='training split only', market_observation=facts)
     if 'development_window' in facts:
         protocol['development_window'] = facts['development_window']
+    if adaptive:
+        protocol['planner'] = adaptive_memory.VERSION
     batch = key('director-batch', origin, scope, protocol)
     with db(path, True) as c:
         observation = remember(c, origin=origin, scope=scope, subject='market conditions',
@@ -397,11 +547,11 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
     if admission and not admission.eligible():
         return dict(state='waiting', reason='available_memory', observation=observation)
     # The fixed examination runs in a separate disposable database outside the operational transaction.
-    report = run_exam()
+    report = dict(ok=exam['ok'], adaptive=exam) if adaptive else run_exam()
     with db(path, True) as c:
         existing = c.execute('SELECT deadline FROM director_batches WHERE id=?', (batch,)).fetchone()
         deadline = existing[0] if existing else time.time() + BATCH_SECONDS
-        slots = [] if existing else _initial(c, batch, origin, scope, observation, report, deadline, input_id)
+        slots = [] if existing else _initial(c, batch, origin, scope, observation, report, deadline, input_id, protocol if adaptive else None)
     for slot in slots:
         _materialize(path, slot, batch, origin, scope, observation, protocol, deadline, provider)
     features = None
@@ -419,7 +569,19 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
             raise ExperimentIntegrityError('frozen input mismatch')
         if features is None:
             features = research_features(panel)
-        return evaluate_experiment(request, panel, features, routes, settings)
+        def seen_signal(signature):
+            with db(path) as c:
+                return c.execute("""SELECT 1 FROM research_jobs WHERE state='completed'
+                    AND id<>? AND json_extract(request,'$.input_id')=?
+                    AND json_extract(request,'$.scope')=?
+                    AND json_extract(result,'$.decision_signature')=?
+                    AND json_extract(result,'$.reason')!='duplicate_decisions' LIMIT 1""",
+                    (request['registration_id'], input_id, scope, signature)).fetchone() is not None
+
+        expression = adaptive_features.values(request['discovered_feature'], panel, origin) \
+            if 'discovered_feature' in request else None
+        kwargs = dict(expression_values=expression, seen_signal=seen_signal) if adaptive else {}
+        return evaluate_experiment(request, panel, features, routes, settings, **kwargs)
 
     for _ in range(17):  # Seven jobs with one transient retry each, plus final receipt drain.
         if admission and not admission.eligible():
@@ -427,7 +589,10 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
         job = run_next(path, evaluate, batch=batch)
         with db(path, True) as c:
             _receive(c)
-            follow = _next(c, batch, origin, scope, deadline, input_id) if job is None else None
+            follow = None
+            if job is None:
+                follow = (_next_adaptive(c, batch, origin, scope, deadline, input_id, report['adaptive']['ok'])
+                          if adaptive else _next(c, batch, origin, scope, deadline, input_id))
         if follow:
             _materialize(path, follow, batch, origin, scope, observation, protocol, deadline, provider)
         elif job is None:

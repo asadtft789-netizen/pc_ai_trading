@@ -62,3 +62,37 @@ The final branch starts from the recorded coordination head `d80563be79834f99729
 ### Verification
 
 The recorded baseline passed 296 application tests. The final application head passed 319 out of 319 in 36.254 seconds with `python offline_suite.py` on Linux CPython 3.12.14. All 35 versions in `requirements-verified.txt` matched, and `pip check` passed. The final focused command was `python offline_suite.py test_posted_view test_research_outcomes test_research_contention test_research_campaign_handoff test_learning_admission` and passed 16 tests. A first transfer fixture failed because it changed the original event timestamp on reissue and passed an order object to the fake fill interface. A later fixture exposed the exact scientific-notation Decimal string used for a confirmed price. The final path preserves the original timestamp and accepts bounded exact decimal text. The suite uses synthetic data and mock providers. No Oracle operation, deployment, credential exposure, broker order or release action occurred.
+
+## V2 adaptive research intelligence · 2026-11-29
+
+This branch starts from `f3de74df13a4bb22f9c2ace0c81e5f6543eda9fd`. It retains Agent 1's expression engine and standalone discovery worker from `74be8cc56a8654b882d213edf6573174fbe98504` and Agent 2's experimental episode producer from `a7bdff0dc09fe5a948eb225d15fcb1597ff5148d`. The verified application head is `98ff2792b75e56db689dee96959644883d4c5d6a`.
+
+### Experiment selection and memory
+
+The research tick enables `phoenix-adaptive-planner/v2`. Five logical lanes consider cold screens, a precise refinement of a prior eligible policy, opposing predicates and mathematical feature gates. The planner records why it chose a study, including its question and evidence sources, anticipated uncertainty reduction, novelty, overlap, previous failures, observed worker time and measured information yield. The existing lane and exploration schedule is still charged through the existing reservation method. Discovery evaluates inside the same heavy worker and charges the same UTC 100-variant budget. The daemon does not invoke a separate Agent 1 search batch for these requests. There are no paid provider calls.
+
+Requests freeze the precise predicate change and an unchanged comparator before evaluation. The exploratory paired endpoint has its own version. The original next-open V1/V2 and frozen campaign meanings retain their existing endpoint definitions. Mathematical gate experiments remain exploratory and outside prospective nomination. The adapter uses Agent 1's expression language, content identity, units, bounded history and deterministic evaluator. It binds the evaluator source, requires original historical receipts by the scheduling deadline, preserves protected boundaries, and leaves later information unavailable. These automatic gates use same-instrument OHLCV. Agent 1's separate frozen-panel engine supports peer features.
+
+An immutable hypothesis stores its claim, scope, source identity, uncertainty and falsification conditions. Relationships connect observations, strategies, mathematical features, experiments, questions and evidence. Measured disagreements create explicit conflict links, and follow-up comparisons can put competing hypotheses on the same events. Operational failures, missing data and no meaningful difference leave uncertainty visible. The planner gives an informative rejection credit and excludes overlapping observations from independent information counts. These counts and heuristic priorities carry no statistical or causal interpretation.
+
+### Attributed episode intake
+
+`adaptive_episodes.pull_replay` reads a separate replay database through Agent 2's public manifest and evidence readers. It verifies the experiment, origin, immutable row identities, hashes, contiguous sequence and matched episode references, then commits research effects and receipts together. A repeated page is a no-op. An altered, missing or differently scoped stream fails closed. The caller supplies a fixed research scope for the tape. The producer manifest establishes synthetic or retained-development origin. A completed simulated loss, an unfilled attempt, an intentional abstention and missing decision evidence retain different classifications. A measured advantage of an entering arm over an abstaining arm raises a missed-opportunity question using the pair. It yields no extra win. This intake is an explicit offline command against retained experimental data.
+
+### Offline examples
+
+Use `requirements-verified.txt` and disposable SQLite databases. Run the complete synthetic demonstration with the actual director, Agent 1 expression evaluator and Agent 2 episode feed.
+
+```sh
+python offline_suite.py test_adaptive_research
+python -m adaptive_episodes RESEARCH.sqlite REPLAY.sqlite EXPERIMENT_SHA --origin synthetic --scope trend_up
+python -m research_report RESEARCH.sqlite --origin synthetic --scope trend_up
+```
+
+The uptake example uses the ID returned by `experience_replay.run_replay`. Repeat the command to process the next page of up to 100 rows. The report shows claims and uncertainty, evidence references, attributed decisions, unsuccessful tests, pending work and unresolved questions. It lists independent information yield, overlap, inconclusive attempts and the latest daily frozen-fixture examination. The examination uses isolated synthetic data and does not supply production lessons.
+
+The synthetic director selected an expression comparing volume against its prior rolling mean. The registered gate comparison supported its scoped hypothesis on that fixture, and the next study compared its opposite gate. On a disjoint panel Phoenix replaced an initial screen with a one-clause refinement citing the earlier evidence. In a separate actual V2 replay, attributed cost and fill receipts produced the exact simulated loss `-0.0309697625` USD. A paired positive-entry fixture produced a missed-opportunity question and one win. Market profitability, external data quality, installed resource usage and causal attribution remain unverified. F16 stays held, the statistical protocol allowlist stays empty and Alpaca remains GET-only.
+
+### Verification
+
+The pinned base passed 343 application tests in 46.423 seconds. At the verified V2 application head all **376 tests** passed in 58.906 seconds with `python offline_suite.py` on Linux CPython 3.12.14. The focused adaptive suite passed nine tests. The integrated producer delivery suite also exercised Agent 2's restart, missing evidence, stale-receipt, partial fill and cancellation regressions. Pip dependency checks passed against the existing locked environment.

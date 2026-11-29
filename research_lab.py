@@ -1,6 +1,7 @@
 """Preregistered development comparisons on a common observed equity panel."""
 from datetime import timedelta
 from itertools import groupby
+from hashlib import sha256
 from math import fsum
 
 import numpy as np
@@ -21,9 +22,15 @@ def endpoint(experiment, *, partitioned=False):
         "delay": ("one_extra_completed_interval", "cash"),
         "guard_ablation": ("original_paper_policy", "same_policy_without_guard"),
         "policy_delay": ("paper_policy_one_extra_interval", "original_paper_policy"),
+        "refinement": ("one_changed_clause", "frozen_parent"),
+        "competing": ("competing_predicate", "frozen_parent"),
+        "feature_discovery": ("expression_gate", "same_policy_without_expression_gate"),
+        "feature_competing": ("expression_nonpositive_gate", "expression_positive_gate"),
     }
     candidate, control = comparisons[experiment]
-    return dict(version="paired-intraday-development-2" if partitioned else "paired-intraday-development-1", candidate=candidate, control=control,
+    version = ("paired-intraday-adaptive-1" if experiment in ("refinement", "competing", "feature_discovery", "feature_competing")
+               else "paired-intraday-development-2" if partitioned else "paired-intraday-development-1")
+    return dict(version=version, candidate=candidate, control=control,
                 measure="candidate_minus_control_net_usd", minimum_episodes=20,
                 minimum_differing_timestamps=10, minimum_differing_episodes=10,
                 zero_tolerance_usd=1e-12, execution="next_observed_open_flat_at_session_end")
@@ -134,7 +141,7 @@ def _arm(panel, signal, days, settings):
     return arm, sessions, episodes
 
 
-def evaluate_experiment(request, frame, features, routing, settings):
+def evaluate_experiment(request, frame, features, routing, settings, *, expression_values=None, seen_signal=None):
     """Inspect only the registered development input. Authoritative campaigns are external."""
     experiment = request["experiment"]
     protocol = request["protocol"]
@@ -208,8 +215,23 @@ def evaluate_experiment(request, frame, features, routing, settings):
             control = raw if experiment == "guard_ablation" else original
         else:
             original = spec.signals(values)
-            control = (spec.ablation().signals(values) if experiment == "ablation"
-                       else pd.Series(False, index=panel.index))
+            if experiment in ("refinement", "competing"):
+                control = StrategySpec.from_dict(request["control_spec"]).signals(values)
+            elif experiment in ("feature_discovery", "feature_competing"):
+                if expression_values is None or not panel.index.isin(expression_values.index).all():
+                    raise ValueError("expression_evidence_unavailable")
+                expression = expression_values.loc[panel.index]
+                gate = expression.gt(0).astype("boolean").where(expression.notna())
+                ready_gate = original.notna() & gate.notna()
+                if experiment == "feature_competing":
+                    control = (original & gate).where(ready_gate)
+                    original = (original & ~gate).where(ready_gate)
+                else:
+                    control = original
+                    original = (original & gate).where(ready_gate)
+            else:
+                control = (spec.ablation().signals(values) if experiment == "ablation"
+                           else pd.Series(False, index=panel.index))
         complete = original.notna() & control.notna()
         started = complete.groupby(segments).cummax()
         coverage.update(eligible_events=int(eligible_event.sum()),
@@ -230,6 +252,12 @@ def evaluate_experiment(request, frame, features, routing, settings):
         if experiment in ("delay", "policy_delay"):
             candidate = decision.groupby([panel.index.get_level_values("symbol"), local_days]).shift(
                 fill_value=False) & eligible_event & complete
+        if seen_signal is not None:
+            bits = pd.concat([candidate, control, eligible_event], axis=1).to_numpy(dtype='uint8')
+            signature = sha256(bits.tobytes()).hexdigest()
+            result['decision_signature'] = signature
+            if seen_signal(signature):
+                raise ValueError("duplicate_decisions")
         disagreements = candidate.ne(control).groupby(level="timestamp").any()
         coverage["differing_timestamps"] = int(disagreements.sum())
         candidate_metrics, candidate_days, candidate_episodes = _arm(panel, candidate, local_days, settings)
@@ -248,10 +276,11 @@ def evaluate_experiment(request, frame, features, routing, settings):
         if experiment == "delay":
             undelayed, _, _ = _arm(panel, decision, local_days, settings)
             result["counterfactual"] = dict(variation="without_extra_delay", metrics=undelayed)
-        elif experiment in ("ablation", "guard_ablation", "policy_delay"):
+        elif experiment in ("ablation", "guard_ablation", "policy_delay", "refinement",
+                            "competing", "feature_discovery", "feature_competing"):
             result["counterfactual"] = dict(variation=declaration["control"], metrics=control_metrics)
         episodes = candidate_metrics["episodes"]
-        if experiment in ("guard_ablation", "policy_delay"):
+        if experiment in ("guard_ablation", "policy_delay", "refinement", "competing", "feature_discovery", "feature_competing"):
             episodes = max(episodes, control_metrics["episodes"])
         if (episodes < declaration["minimum_episodes"]
                 or coverage["differing_episodes"] < declaration["minimum_differing_episodes"]

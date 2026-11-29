@@ -78,7 +78,7 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         ('closed_campaigns', lambda: expire_campaigns(path)),
         ('experience', lambda: sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)),
         ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
-                                    provider=proposal_provider, admission=admission)),
+                                    provider=proposal_provider, admission=admission, adaptive=True)),
     )
     for name, consume in consumers:
         results[name] = run_consumer(path, name, consume)
