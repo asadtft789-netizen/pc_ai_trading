@@ -15,7 +15,7 @@ def verify(connection):
         raise ValueError("SQLite foreign key check failed")
 
 
-def copy_verified(source, destination, *, timeout=60):
+def copy_verified(source, destination, *, timeout=60, source_immutable=False):
     """Use SQLite's online backup API so committed WAL frames are included."""
     source, destination = Path(source).resolve(strict=True), Path(destination).absolute()
     if destination.exists():
@@ -31,7 +31,8 @@ def copy_verified(source, destination, *, timeout=60):
             raise TimeoutError("SQLite snapshot exceeded its time budget")
 
     try:
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as reader:
+        options = "?mode=ro&immutable=1" if source_immutable else "?mode=ro"
+        with closing(sqlite3.connect(source.as_uri() + options, uri=True)) as reader:
             with closing(sqlite3.connect(temporary)) as writer:
                 reader.backup(writer, pages=128, progress=progress, sleep=0.05)
                 # Publish a self-contained, closed file.

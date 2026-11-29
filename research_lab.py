@@ -1,5 +1,6 @@
 """Preregistered development comparisons on a common observed equity panel."""
 from datetime import timedelta
+from itertools import groupby
 from math import fsum
 
 import numpy as np
@@ -12,7 +13,7 @@ from research import REGIMES
 from research_spec import StrategySpec
 
 
-def endpoint(experiment):
+def endpoint(experiment, *, partitioned=False):
     """Freeze these exploratory questions and information thresholds before replay."""
     comparisons = {
         "screen": ("original", "cash"),
@@ -22,13 +23,13 @@ def endpoint(experiment):
         "policy_delay": ("paper_policy_one_extra_interval", "original_paper_policy"),
     }
     candidate, control = comparisons[experiment]
-    return dict(version="paired-intraday-development-1", candidate=candidate, control=control,
+    return dict(version="paired-intraday-development-2" if partitioned else "paired-intraday-development-1", candidate=candidate, control=control,
                 measure="candidate_minus_control_net_usd", minimum_episodes=20,
                 minimum_differing_timestamps=10, minimum_differing_episodes=10,
                 zero_tolerance_usd=1e-12, execution="next_observed_open_flat_at_session_end")
 
 
-def _calendar_masks(panel, origin, coverage):
+def _calendar_masks(panel, origin, coverage, window=None):
     times = panel.index.get_level_values("timestamp")
     grid = times.unique().sort_values()
     if origin == "synthetic" and "interval_kind" not in panel:
@@ -43,14 +44,27 @@ def _calendar_masks(panel, origin, coverage):
         raise ValueError("unverified_equity_interval")
     times = times.tz_convert("UTC").as_unit("ns")
     grid = times.unique().sort_values()
-    days = grid.tz_convert("America/New_York")
+    first, last = grid[0], grid[-1]
+    excluded = set()
+    if window is not None:
+        first, last = (pd.Timestamp(window[k]).tz_convert("UTC") for k in ("first", "last"))
+        excluded = set(window["protected"])
+    days = pd.DatetimeIndex([first, last]).tz_convert("America/New_York")
     sessions = equity_sessions(days[0].date(), days[-1].date() + timedelta(days=1))
+    if not excluded <= {day.label for day in sessions}:
+        raise ValueError("invalid_protected_session")
+    if window is not None:
+        runs = [list(group) for allowed, group in groupby(sessions, key=lambda day: day.label not in excluded)
+                if allowed]
+        coverage["protected_sessions"] = sorted(excluded)
+        coverage["permitted_runs"] = [[run[0].label, run[-1].label] for run in runs]
+    sessions = tuple(day for day in sessions if day.label not in excluded)
     starts = {cut: start for day in sessions
               for start, cut in zip((day.opened, *day.cuts[:-1]), day.cuts)}
     expected = pd.to_datetime(list(starts), unit="s", utc=True).as_unit("ns")
     # A rolling train cut can start/end mid-session. An interior gap, including an
     # interior gap in an edge session, cannot be mistaken for truncation at the cut.
-    if not grid.equals(expected[(expected >= grid[0]) & (expected <= grid[-1])]):
+    if not grid.equals(expected[(expected >= first) & (expected <= last)]):
         raise ValueError("incomplete_market_calendar")
     actual_starts = pd.to_datetime([starts[int(t.timestamp())] for t in times], unit="s", utc=True)
     bounds = []
@@ -78,8 +92,10 @@ def _calendar_masks(panel, origin, coverage):
         received = pd.to_datetime(receipts, format="ISO8601", utc=True, errors="coerce")
         if received.isna().any() or (received < times).any():
             raise ValueError("invalid_receipt_time")
+        if window is not None and (received > pd.Timestamp(window["available_by"])).any():
+            raise ValueError("receipt_after_frozen_cutoff")
     partial_days = {day.label for day in sessions
-                    if day.cuts[0] < grid[0].timestamp() or day.cuts[-1] > grid[-1].timestamp()}
+                    if day.cuts[0] < first.timestamp() or day.cuts[-1] > last.timestamp()}
     coverage["excluded_edge_sessions"] = sorted(partial_days)
     complete_session = pd.Series(~times.tz_convert("America/New_York").strftime("%Y-%m-%d").isin(partial_days),
                                  index=panel.index)
@@ -122,12 +138,13 @@ def evaluate_experiment(request, frame, features, routing, settings):
     """Inspect only the registered development input. Authoritative campaigns are external."""
     experiment = request["experiment"]
     protocol = request["protocol"]
-    declaration = endpoint(experiment)
+    window = protocol.get("development_window")
+    declaration = endpoint(experiment, partitioned=window is not None)
     if protocol.get("endpoint") != declaration:
         raise ValueError("experiment endpoint differs from registration")
     spec = StrategySpec.from_dict(request["spec"])
     origin = request.get("origin", protocol.get("origin"))
-    if origin not in ("synthetic", "historical"):
+    if origin not in ("synthetic", "historical") or (window is not None and origin != "historical"):
         raise ValueError("unsupported development input origin")
     coverage = {}
     result = dict(outcome="inconclusive", direction="unknown", origin=origin, reason=None,
@@ -160,14 +177,20 @@ def evaluate_experiment(request, frame, features, routing, settings):
                 or pd.api.types.is_complex_dtype(prices[name]) for name in prices)
                 or prices.isna().any().any() or not np.isfinite(prices).all().all() or not prices.gt(0).all().all()):
             raise ValueError("invalid_price")
-        full, included = _calendar_masks(panel, origin, coverage)
+        full, included = _calendar_masks(panel, origin, coverage, window)
         panel = panel.loc[included]
         full = full.loc[included]
         times = panel.index.get_level_values("timestamp")
         coverage["replay_events"] = len(panel)
         local_days = times.tz_convert("America/New_York").date
         in_scope = pd.Series([routing.get(t.isoformat(), "unknown") for t in times], index=panel.index)
-        first_known = in_scope.isin(REGIMES).groupby(level="symbol").cummax()
+        segments = [panel.index.get_level_values("symbol")]
+        if window is not None:
+            excluded = np.array(window["protected"], dtype=str)
+            labels = np.array(pd.DatetimeIndex(local_days).strftime("%Y-%m-%d"), dtype=str)
+            # Each declared gap restarts warm-up. A missing value inside a run still fails closed.
+            segments.append(np.searchsorted(excluded, labels))
+        first_known = in_scope.isin(REGIMES).groupby(segments).cummax()
         coverage["unknown_regime_events"] = int((~in_scope.isin(REGIMES)).sum())
         if (first_known & ~in_scope.isin(REGIMES)).any():
             raise ValueError("missing_routing_after_warmup")
@@ -188,7 +211,7 @@ def evaluate_experiment(request, frame, features, routing, settings):
             control = (spec.ablation().signals(values) if experiment == "ablation"
                        else pd.Series(False, index=panel.index))
         complete = original.notna() & control.notna()
-        started = complete.groupby(level="symbol").cummax()
+        started = complete.groupby(segments).cummax()
         coverage.update(eligible_events=int(eligible_event.sum()),
                         paired_ready_events=int((eligible_event & complete).sum()),
                         unavailable_events=int((eligible_event & ~complete).sum()))

@@ -223,7 +223,9 @@ def close_campaign(path, identity, *, clock=time.time):
         # Verification may be delivered concurrently with closure. Never certify a stale snapshot.
         if read(c, "decision", identity) is not None:
             return needed(c, "decision", identity)
-        require(checks == read(c, "verification", identity), "verification changed; retry close")
+        if checks != read(c, "verification", identity):
+            from research_consumers import ResearchRetry
+            raise ResearchRetry("verification changed; retry close")
         for cand, cert in certs.items():
             append(c, "certificate", report["certificates"][cand], cert)
         append(c, "decision", identity, report)
