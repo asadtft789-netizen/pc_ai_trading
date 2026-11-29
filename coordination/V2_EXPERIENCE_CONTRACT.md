@@ -21,3 +21,39 @@ Consumers commit their effects, the immutable evidence ID and local checkpoint i
 ## Acceptance
 
 Verify point-in-time receipts, unready/cash/blocked states, known and missing paths, spread and fees, delay, partials and cancel races, unresolved acknowledgment, stale quotes and cross-session exposures. A repeated run, a restarted run and a fresh run with the same inputs must preserve IDs, accounting and source sequence. Paired arms share market, timing and cost assumptions. Report measured fixture outcomes and unknowns separately from runtime, market, or statistical evidence.
+
+## Integrated usage
+
+Use `run_replay` with an archived poll grid and a frozen arm list. `session_ticks(observations, open, close, decision_polls)` adapts retained quote and completed-feature receipts. Preserve explicit empty polls. `resume_replay(path, experiment_id, through=...)` reconstructs the exact retained tape on the pinned source and numerical runtime. It verifies every existing result before appending later polls. `read_manifest` resolves common inputs for independent review. The evidence reader returns `sequence`, `id`, `experiment_id`, `body_hash` and `body`. An evidence cursor beyond its retained stream fails closed.
+
+For an Agent 1 export, build an arm with `experience_discovery.discovery_arm(research_path, job_id, name, schema)`. Join the unchanged expression to a later approved panel using `discovery_ticks(research_path, later_panel_id, arm, ticks, quality=...)`. The bridge binds the actual job settlement and exact Float64 threshold. It rejects earlier starts and the training panel. Discovered observations carry their own receipts, with submicrosecond receipts rounded forward. A late derived value does not defer or rewrite another arm's decision. The direct `feature_key(binding)` fixture adapter supports pinned Decimal threshold rules. Plain declarative Agent 3 candidates use `Arm(name, StrategySpec.to_dict())`.
+
+Agent 3 receives actual producer packets with `python -m adaptive_episodes RESEARCH.sqlite REPLAY.sqlite EXPERIMENT_SHA --origin synthetic --scope trend_up`. The research transaction rederives episode cash from attributed fills and checks paired decisions and differences. It rejects unsupported claims and conflicting delivery. An archive is one descriptive dependence group even across simulated cost variants. This requires a trusted local source path and an authorized development archive. A packet digest verifies byte consistency and the arithmetic audit verifies attribution. Market source authenticity and completeness require separate evidence. Automatic replay scheduling and external market qualification remain open.
+
+## Simulation assumptions
+
+Order events advance on the poll grid. The delay and cancel settings refer to polls. Entry acknowledgments can stay unknown until a simulated lookup. Unknown entries retain their reservation, and this model books no hidden fills before lookup. During an acknowledged cancellation window a new qualifying quote can fill the reserved remainder. Once protection or a halt triggers, the model suppresses new entry fills and independently works confirmed owned quantity. Fill capacity is a deterministic fraction of the original order per new eligible quote, floored to the canonical step. There is no depth, queue, hidden venue activity, or estimated fill probability.
+
+Buys pay the ask and sells take the bid, with optional adverse basis points rounded against the arm to the declared synthetic price step. A delayed buy still respects the reserved limit. The policy applies the fixed fee once to the first fill and the turnover fee to each partial. The signed excursion fractions use observed bids relative to the first entry fill, or the decision-time bid for context. Missing, stale and unsampled intervals stay unknown. A sell can remain unresolved at tape end. The arms start with the same $10, see one common chronological tape and use the same canonical limits, sampling and costs.
+
+## Reproduction
+
+```sh
+python offline_suite.py test_experience_replay test_feature_discovery test_adaptive_research \
+  test_discovery_validation test_discovery_claims handoffs.v2_experience_independent \
+  handoffs.v2_feature_independent handoffs.v2_learning_independent
+python offline_suite.py
+PYTHONPATH=. python handoffs/v2_learning_independent.py --characterize
+```
+
+The seven-poll partial-cancel fixture produced one buy and two protective sell fills, an observed net of -$0.0309697625, $0.0204947625 in estimated fees and $0.000925 simulated slippage. Observed adverse/favorable excursions were -6.1% and +2.1% relative to the fill reference, with one unknown bid sample. The identical cash arm finished at $10. The independently authored stop fixture reproduced -$0.0639695 and left equity unknown during its missing poll. The actual discovery-to-replay fixture found a receipt at cut plus eight seconds. A decision four seconds after the cut abstained, while the decision at nine seconds used the feature. See [statistical validation](../handoffs/V2_DISCOVERY_VALIDATION.md) and the [test record](../TEST_RESULTS.md).
+
+## Reviewed V2 inputs
+
+| Owner | Published input | Integration evidence |
+| --- | --- | --- |
+| Agent 1 | PR #18 at `74be8cc56a8654b882d213edf6573174fbe98504` | Exact ancestry, point-in-time expression on a separate panel, exact threshold and receipt timing. |
+| Agent 3 | PR #20 at `d281b5a7ea0a5d29d09dbddab2e33121ac2d43c1` | Exact ancestry with Agent 1 and early Agent 2 dependencies retained, actual replay intake and idempotent durable receipts. |
+| Agent 4 | PR #19 at `b13c2c850140bb373caf2e43c198be85b5a4657e` | Exact ancestry and independent feature, execution and learning checks. First-admission probes for altered episode net, paired delta and causal claim now reject atomically. |
+
+Alpaca stays GET-only. F16 remains active and `RELEASED_PROTOCOLS` remains empty. Independent market replay, calibrated execution assumptions and statistical release remain held.

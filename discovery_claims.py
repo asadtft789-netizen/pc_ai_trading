@@ -16,10 +16,10 @@ class FillFact:
     fee: Decimal | None
 
 
-def closed_episode(fills):
+def closed_episode(fills, *, maximum=256, digits=24):
     """Derive gross and net cash flows of one ordered, long-only flat episode."""
     fills = tuple(fills)
-    if not 2 <= len(fills) <= 256:
+    if not 2 <= len(fills) <= maximum:
         raise ValueError("invalid attributed fill count")
     with localcontext() as context:
         context.prec = 96
@@ -32,8 +32,8 @@ def closed_episode(fills):
             amounts = (fill.quantity, fill.price) if fill.fee is None else (fill.quantity, fill.price, fill.fee)
             if (not fill.identity or fill.identity in seen or fill.side not in {"buy", "sell"}
                     or not all(type(value) is Decimal and value.is_finite()
-                               and len(value.as_tuple().digits) <= 24
-                               and abs(value.as_tuple().exponent) <= 24 for value in amounts)
+                               and len(value.as_tuple().digits) <= digits
+                               and abs(value.as_tuple().exponent) <= digits for value in amounts)
                     or min(fill.quantity, fill.price) <= 0 or fill.fee is not None and fill.fee < 0
                     or seen and inventory == 0):
                 raise ValueError("inconsistent attributed fill")
@@ -150,7 +150,7 @@ def audit_episode(body):
     else:
         if body["decision"] != "enter" or body["decision_reason"] in UNAVAILABLE_DECISIONS:
             raise ValueError("closed fills lack an eligible decision")
-        attributed = closed_episode(fills)
+        attributed = closed_episode(fills, maximum=24_000, digits=48)
         gross, fees, net = (attributed[key] for key in ("gross", "fees", "net"))
     if _receipt_money(body["net_usd"]) != net or _receipt_money(body["costs"]["estimated_fees"]) != fees:
         raise ValueError("episode money disagrees with attributed fills")

@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from adaptive_research import _link
+from discovery_claims import PAIR_CLAIM_V2, audit_episode
 from experiment_store import ExperimentIntegrityError, append, needed, read
 from learning_loop import digest
 from paper_store import db, get
@@ -108,6 +109,8 @@ def _check_pair(c, experiment, identity, body):
     _need(left['arm'] < right['arm']
           and identity == digest([experiment, opportunity, 'paired', left['arm'], right['arm']]),
           'changed paired identity or duplicate arm')
+    _need(body.get('claim') == PAIR_CLAIM_V2, 'unsupported paired replay claim')
+    _need(left['market_key'] == right['market_key'], 'paired episode market or timing differs')
     delta = comparison_delta(left.get('comparable_net'), right.get('comparable_net'))
     submitted = body.get('left_minus_right_usd')
     if delta is None:
@@ -129,10 +132,12 @@ def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None
     domain = 'synthetic' if origin == 'synthetic' else 'historical'
     from experience_replay import comparable_net
 
-    dependence_group = experiment if dependence_group is None else dependence_group
-    _need(_is_sha(dependence_group), 'invalid experimental dependence group')
     with db(path, True) as c:
         _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
+        if dependence_group is None:
+            existing = read(c, STREAM, experiment)
+            dependence_group = existing['dependence_group'] if existing else experiment
+        _need(_is_sha(dependence_group), 'invalid experimental dependence group')
         append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
                                           dependence_group=dependence_group))
         install_memory(c)
@@ -158,10 +163,14 @@ def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None
             if body['kind'] == 'paired/v2':
                 _check_pair(c, experiment, ident, body)
             else:
-                net = comparable_net(body)
-                if net is not None:
-                    _money(net)
-                details = dict(arm=body.get('arm'), decision=body.get('decision'), comparable_net=net)
+                _need('claim' not in body and 'confidence' not in body, 'unsupported episode claim')
+                try:
+                    audit_episode(body)
+                    market_key = [body[key] for key in ('symbol', 'cut', 'opened', 'at')]
+                except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+                    raise ExperimentIntegrityError(f'invalid attributed replay episode: {error}') from None
+                details = dict(arm=body.get('arm'), decision=body.get('decision'),
+                               comparable_net=comparable_net(body), market_key=market_key)
             evidence = _effect(c, experiment, domain, scope, ident, body, dependence_group)
             append(c, IDENTITY, unique, dict(sequence=seq, body_digest=content, kind=body['kind'],
                                             opportunity=body['opportunity_id'], **details))

@@ -129,15 +129,20 @@ class AdaptiveResearchTests(unittest.TestCase):
         def row(seq, state, **fields):
             ident = digest([experiment, seq])
             body = dict(kind='episode/v2', id=ident, opportunity_id=f'opportunity-{seq}',
-                        strategy='fixed-strategy', decision=state, **fields)
+                        arm='fixture', strategy='fixed-strategy', symbol='AAPL', cut='cut', opened='open', at='tick',
+                        decision=state, decision_reason='enter_signal' if state == 'enter' else 'flat_signal',
+                        complete=True, outcome='no_trade', net_usd='0', costs={'estimated_fees': '0'}, execution=[])
+            body.update(fields)
             return dict(sequence=seq, id=ident, experiment_id=experiment, body=body, body_hash=digest(body))
 
-        first = row(1, 'enter', complete=True, outcome='closed', net_usd='-0.010')
+        fills = [dict(state='filled', fill_id=digest(side), side=side, qty='.01', price=price, estimated_fee='0')
+                 for side, price in (('buy', '100'), ('sell', '99'))]
+        first = row(1, 'enter', complete=True, outcome='closed', net_usd='-0.010', execution=fills)
         late = row(3, 'enter', complete=True, outcome='no_trade')
         with self.assertRaisesRegex(ExperimentIntegrityError, 'sequence gap'):
             receive_rows(self.path, experiment, 'synthetic', 'trend_up', [first, late])
-        rows = [first, row(2, 'abstain'), late, row(4, 'enter', outcome='no_trade', execution=['cancelled']),
-                row(5, 'enter', complete=False, net_usd=None), row(6, 'abstain', decision_reason='missing_features')]
+        rows = [first, row(2, 'abstain'), late, row(4, 'enter', outcome='no_trade', execution=[{'state': 'cancel_confirmed'}]),
+                row(5, 'enter', complete=False, outcome='unresolved_order', net_usd=None), row(6, 'abstain', decision_reason='missing_features')]
         self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows),
                          {'checkpoint': 6, 'applied': 6})
         self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows)['applied'], 0)
@@ -207,11 +212,17 @@ class AdaptiveResearchTests(unittest.TestCase):
             dict(pair['body'], left_minus_right_usd='1'),
             dict(pair['body'], left_episode=pair['body']['right_episode']),
             dict(pair['body'], left_decision='abstain'),
+            dict(pair['body'], claim='Causal at 99% confidence.'),
         )
         for altered in invalid:
             with self.subTest(pair=altered), self.assertRaisesRegex(ExperimentIntegrityError, 'paired'):
                 receive_rows(self.path, run['id'], 'synthetic', 'trend_up',
                              [*page[:-1], dict(pair, body=altered, body_hash=digest(altered))])
+        forged = next(packet for packet in page if packet['body'].get('arm') == 'candidate')
+        altered = dict(forged['body'], net_usd='0.50')
+        with self.assertRaisesRegex(ExperimentIntegrityError, 'disagrees with attributed fills'):
+            receive_rows(self.path, run['id'], 'synthetic', 'trend_up',
+                         [dict(forged, body=altered, body_hash=digest(altered))])
         with db(self.path) as c:
             self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='adaptive_episode_receipt'")
                                        .fetchone()[0], 0)

@@ -1,7 +1,7 @@
 """Deterministic experimental transport around Phoenix's canonical portfolio."""
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal as D, InvalidOperation, ROUND_DOWN, ROUND_UP
+from decimal import Decimal as D, InvalidOperation, ROUND_DOWN, ROUND_UP, localcontext
 
 import pandas as pd
 
@@ -17,6 +17,7 @@ from research_spec import FEATURE_REGISTRY, StrategySpec
 from experience_tape import amount, aware, canonical, content_id, label
 
 ZERO = D(0)
+FACT_PRECISION = 96
 FEATURE_RULE = "replay-feature-rule/v2"
 DISCOVERY_RULE = "replay-discovery-rule/v2"
 
@@ -267,10 +268,18 @@ class SimulatedArm:
             if not qty:
                 episode["entry_disposition"] = "canonical_size_or_minimum"
                 continue
+            with localcontext() as context:
+                context.prec = FACT_PRECISION
+                notional = qty * price
+                fee = self.policy.order_fee(qty, price)
+                if (not self.policy.minimum <= notional <= min(self.policy.order_cap, self.policy.position_cap)
+                        or notional + fee > self.account.available):
+                    episode["entry_disposition"] = "canonical_size_or_minimum"
+                    continue
+                self.account.reserve(qty, price, fee)
             self.active = episode
             episode.update(committed_cash=self.account.cash, gap=gap,
                            entry_disposition="order_submitted")
-            self.account.reserve(qty, price, self.policy.order_fee(qty, price))
             self.entry = self._new_order("buy", index, frame.at, qty, price)
             episode["opening_decision"] = decision
             break
@@ -291,9 +300,11 @@ class SimulatedArm:
         qty = min(max_qty, capacity)
         if not qty:
             return False
-        fee = self.policy.order_fee(qty, price) - (self.policy.fee_per_order if order.has_fill else ZERO)
         identity = digest(canonical([order.identity, quote.at]))
-        self.account.apply_fill(order.side, qty, price, estimated_fee=fee, fill_id=identity)
+        with localcontext() as context:
+            context.prec = FACT_PRECISION
+            fee = self.policy.order_fee(qty, price) - (self.policy.fee_per_order if order.has_fill else ZERO)
+            self.account.apply_fill(order.side, qty, price, estimated_fee=fee, fill_id=identity)
         self._event(frame.at, order, "filled" if qty == max_qty else "partial_fill",
                     fill_id=identity, qty=qty, price=price, estimated_fee=fee,
                     bid=quote.bid, ask=quote.ask, quote_at=quote.at,
@@ -388,12 +399,15 @@ class SimulatedArm:
         costs = [record for record in episode["execution"] if "estimated_fee" in record]
         quote = episode["evidence"]["quote"]
         reference = quote["observation"]["bid"] if quote["status"] == "known" else None
-        episode.update(ended_at=at, outcome=outcome, complete=complete,
-                       exit_reason=reason, protective_trigger=self.exit_trigger if active else None, net_usd=(self.account.cash - episode["committed_cash"] if has_order else ZERO)
-                       if complete else None,
-                       costs={"estimated_fees": sum((x["estimated_fee"] for x in costs), ZERO),
+        with localcontext() as context:
+            context.prec = FACT_PRECISION
+            net = self.account.cash - episode["committed_cash"] if has_order else ZERO
+            recorded_costs = {"estimated_fees": sum((x["estimated_fee"] for x in costs), ZERO),
                               "spread_vs_mid": sum((x["spread_cost_vs_mid"] for x in costs), ZERO),
-                              "slippage": sum((x["slippage_cost"] for x in costs), ZERO)},
+                              "slippage": sum((x["slippage_cost"] for x in costs), ZERO)}
+        episode.update(ended_at=at, outcome=outcome, complete=complete,
+                       exit_reason=reason, protective_trigger=self.exit_trigger if active else None,
+                       net_usd=net if complete else None, costs=recorded_costs,
                        trade_excursions=_excursion(episode["path"], episode.get("first_fill_price"),
                                                   episode.get("first_fill_at")),
                        context_excursions=_excursion(episode["path"], reference, episode["at"]))
@@ -446,9 +460,12 @@ class SimulatedArm:
 
     def summary(self):
         account = self.account
+        with localcontext() as context:
+            context.prec = FACT_PRECISION
+            equity = account.equity
+            marked = equity - account.capital if equity is not None else None
         return {"cash": account.cash, "position_qty": account.qty, "reserved": account.reserved,
-                "equity": account.equity, "gross_realized": account.realized,
-                "net_marked_usd": account.equity - account.capital if account.equity is not None else None,
+                "equity": equity, "gross_realized": account.realized, "net_marked_usd": marked,
                 "estimated_fees": account.estimated_fees, "drawdown": account.drawdown,
                 "max_observed_drawdown": account.max_drawdown, "daily_halt": account.daily_halt,
                 "drawdown_halt": account.drawdown_halt, "fills": self.fills, "episodes": self.completed,

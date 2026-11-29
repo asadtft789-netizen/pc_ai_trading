@@ -14,7 +14,7 @@ from learning_loop import digest
 from paper_store import db, init
 from research_memory import retrieve
 from research_report import render, snapshot
-from v2_experience_independent import ARMS, COSTS, tape, tick
+from handoffs.v2_experience_independent import ARMS, COSTS, tape, tick
 
 SCOPE = "trend_up"
 

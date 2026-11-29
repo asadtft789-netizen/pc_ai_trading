@@ -12,7 +12,7 @@ import sqlite3
 from learning_loop import digest, encode, require
 from portfolio_events import ExecutionPolicy, VERSION as POLICY_VERSION
 
-from experience_execution import Arm, ReplayAssumptions, SimulatedArm, StrategyAdapter, feature_key
+from experience_execution import FACT_PRECISION, Arm, ReplayAssumptions, SimulatedArm, StrategyAdapter, feature_key
 from experience_tape import FeatureSample, ReplayTape, ReplayTick, TapeCursor, canonical, label, restore_tape, session_ticks
 
 __all__ = ["Arm", "ReplayAssumptions", "FeatureSample", "ReplayTape", "ReplayTick",
@@ -106,7 +106,8 @@ def _model(tape, arms, assumptions):
          "feature_schema": tape.feature_schema, "assumptions": asdict(assumptions),
          "policy_version": POLICY_VERSION, "policy": asdict(policy), "source": _source(),
          "numeric_runtime": {name: version(name) for name in ("numpy", "pandas")},
-         "decimal": {"precision": DECIMAL_CONTEXT.prec, "rounding": DECIMAL_CONTEXT.rounding},
+         "decimal": {"precision": DECIMAL_CONTEXT.prec, "rounding": DECIMAL_CONTEXT.rounding,
+                     "facts_precision": FACT_PRECISION},
          "arms": [{**asdict(arm), "strategy_identity": adapters[arm.name].identity} for arm in named],
          "claim": "experimental_simulation_only"})
     identity = digest(manifest)
@@ -157,7 +158,8 @@ def comparable_net(episode):
 def comparison_delta(left, right):
     if left is None or right is None:
         return None
-    with localcontext(DECIMAL_CONTEXT):
+    with localcontext(DECIMAL_CONTEXT) as context:
+        context.prec = FACT_PRECISION
         return Decimal(left) - Decimal(right)
 
 
