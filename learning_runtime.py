@@ -1,7 +1,6 @@
 """Daemon integration for the independent, observational equity learning journal."""
 import json
 import time
-import sqlite3
 import uuid
 from contextlib import closing
 from dataclasses import asdict
@@ -15,6 +14,7 @@ from hourly_features import enrich
 from learning_loop import Bar, Risk, Rule, digest, mask, next_month, unpack
 from shadow_campaign import CampaignLedger, QuoteRisk, TimedBar, save_quotes, utc
 from learning_loop_adapter import UNKNOWN_GATES, close_tick
+from learning_storage import learning_write, open_learning
 from market_time import equity_sessions
 from paper_store import db, get, put
 
@@ -49,10 +49,9 @@ def record_shadow_quotes(path, at, quotes, *, unknown=()):
         if get(c, 'shadow_quote_capture') != 'v3':
             return False
         expected_store, owner = get(c, 'learning_store'), get(c, 'learning_owner')
-    sidecar = Path(path).resolve().with_name('learning_loop.sqlite')
+    sidecar = Path(path).absolute().with_name('learning_loop.sqlite')
     # mode=rw preserves missing-store recovery semantics and cannot create an unbound journal.
-    with closing(sqlite3.connect(sidecar.as_uri()+'?mode=rw', uri=True, timeout=2)) as c, c:
-        c.execute('BEGIN IMMEDIATE')
+    with closing(open_learning(sidecar, timeout=2)) as c, learning_write(c):
         meta = {k:json.loads(v) for k,v in c.execute(
             "SELECT k,v FROM ll_meta WHERE k IN ('owner','store_id','config')")}
         if not owner or not expected_store or (meta.get('owner'), meta.get('store_id')) != (owner, expected_store):
@@ -144,7 +143,7 @@ def observe_new_bars(path, settings, clock=None):
     from recovery_admission import require_installed_writer
     require_installed_writer(path)
     clock = time.time if clock is None else clock
-    sidecar = Path(path).resolve().with_name("learning_loop.sqlite")
+    sidecar = Path(path).absolute().with_name("learning_loop.sqlite")
     with db(path) as c:
         expected_store = get(c, "learning_store")
     if expected_store and not sidecar.is_file():
