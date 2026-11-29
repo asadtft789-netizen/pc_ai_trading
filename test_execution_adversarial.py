@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import test_hourly as fixtures
 from config import Settings
+from dashboard.paper_view import read_view
 from data_ingestor import DataIngestor, EquityFeedUnavailable, require_research_environment
 from executor import StrategyExecutor
 from paper_store import db, get, now, put
@@ -109,6 +110,33 @@ class DispatchFaults(unittest.TestCase):
             self.assertEqual(get(c, 'snapshot_reason'), 'supervisor_fence_changed')
         self.assertEqual(self.intent(), (cid, order.id, 'acknowledged'))
         self.assertEqual(f.b.submits, [cid])
+
+    def test_journal_separates_dispatch_acknowledgement_lookup_fill_and_fee(self):
+        f = self.fixture
+        send = f.b.submit_protected
+
+        def accepted_without_ack(*args):
+            send(*args)
+            raise TimeoutError
+
+        def project():
+            health = read_view('health', path=f.p)
+            self.assertEqual(health['risk']['position_protection'], 'unverified')
+            row, = health['recent_order_journal']
+            return tuple(row[name] for name in ('state', 'dispatch_recorded', 'acknowledgement_recorded',
+                                               'broker_order_identified', 'confirmed_fill_count', 'unknown_fee_count'))
+
+        with patch.object(f.b, 'submit_protected', side_effect=accepted_without_ack):
+            self.assertIsNone(self.enter())
+        self.assertEqual(project(), ('submission_unknown', 1, 0, 0, 0, 0))
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('new', 1, 0, 1, 0, 0))
+        f.b.fill(f.b.submits[0], '.004', '100', now())
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('partially_filled', 1, 0, 1, 1, 1))
+        f.b.activity[0]['fee'] = '0.00'
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('partially_filled', 1, 0, 1, 1, 0))
 
 
 class ResearchCredentials(unittest.TestCase):
