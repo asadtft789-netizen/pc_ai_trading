@@ -28,6 +28,8 @@ class PostedViewTests(unittest.TestCase):
                     publish(source, packet, routing, revision, "confirmed")
                 with db(source, True) as connection:
                     put(connection, "research_heartbeat", now())
+                    put(connection, "learning_progress", '{"missing_batch":3}')
+                    put(connection, "learning_consumed_seq", "12")
                 publish_research(source, research, revision, "confirmed")
                 source.unlink()  # API reads only the posted projections.
                 report = read(packet, "health")
@@ -35,6 +37,13 @@ class PostedViewTests(unittest.TestCase):
                 self.assertEqual(report["research_liveness"], "current")
                 self.assertEqual(report["routing"]["state"], "unknown")
                 self.assertTrue(report["evidence"].startswith("F16_"))
+                self.assertEqual(report["learning_sequence"], 12)
+                self.assertEqual(report["research_health"], "inputs_unavailable")
+                write_status(research, {"format": 1, "revision": revision, "attempt": "old"})
+                unknown = read(packet, "health")
+                self.assertIsNone(unknown["learning_sequence"])
+                self.assertEqual(unknown["learning_progress"], {})
+                self.assertEqual(unknown["research_health"], "unknown")
                 write_status(root / "status.json", {"state": "blocked", "attempt": "another"})
                 with self.assertRaisesRegex(ValueError, "current display projection"):
                     read(packet, "health")
@@ -91,3 +100,8 @@ class PostedViewTests(unittest.TestCase):
                 publish_research(learner, research, revision, "confirmed")
                 self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
                                  "research_consumer_unhealthy"}.isdisjoint(status(packet, backup)["alerts"]))
+                publish_research(learner, research, revision, "confirmed",
+                                 live={"director": {"state": "store_unavailable", "status_persisted": False},
+                                       "tick": {"state": "store_unavailable"}})
+                self.assertIn("research_consumer_unhealthy", status(packet, backup)["alerts"])
+                self.assertEqual(read(packet, "health")["research_liveness"], "current")

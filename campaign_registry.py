@@ -31,7 +31,8 @@ def number(value):
 
 def protocol():
     sources = ["campaign_registry.py", "campaign_statistics.py", "campaign_evidence.py",
-               "phoenix_tournament.py", "strategy_worker.py"]
+               "phoenix_tournament.py", "strategy_worker.py", "campaign_strategy.py",
+               "research_spec.py", "frozen_campaign_protocol.py"]
     return dict(version=1, implementation=digest([hashlib.sha256(Path(__file__).with_name(n).read_bytes()
                     ).hexdigest() for n in sources]), capital=10., alpha=CAMPAIGN_ALPHA, resamples=RESAMPLES,
                 blocks=list(BLOCK_LENGTHS), allowance_bps=2, sessions=30, close_grace_seconds=120,
@@ -99,10 +100,27 @@ def register(path, *, first, dataset, common, incumbent, baseline, challengers, 
         schedule = [[(first+timedelta(days=i)).isoformat(),start+i*86400,start+(i+1)*86400] for i in range(30)]
     shared = dict(protocol=protocol(), common=common, dataset=dataset, scope=scope, calendar=schedule,
                   routing=routing, seed=seed)
+    from campaign_strategy import behavior as runtime_behavior, evaluator, numerical, numeric_neighbors
+
+    specs = [incumbent, baseline, *(p["spec"] for p in challengers)]
+    typed = any(numerical(spec) for spec in specs)
+    with db(path) as c:
+        producer = read(c, "portfolio_artifact", common["producer"])
+        if typed:
+            require(scope == "equity" and producer is not None and producer.get("kind") == "producer"
+                    and producer.get("version") == "portfolio-lineage-v2", "typed strategy requires bound equity producer")
+            from portfolio_lineage import resolve_registered_policy
+            resolve_registered_policy(c, shared)
+    if producer is not None or typed:
+        for specification in specs:
+            if specification is not None:
+                evaluator(specification)
     arms = {}
-    use_probes = any(specification and specification.get("parameters") for specification in
+    use_probes = not typed and any(specification and specification.get("parameters") for specification in
                      [incumbent, baseline, *(p["spec"] for p in challengers)])
     def behavior(specification):
+        if typed:
+            return runtime_behavior(specification)
         raw = policy(specification)
         if not use_probes:
             return raw
@@ -135,6 +153,8 @@ def register(path, *, first, dataset, common, incumbent, baseline, challengers, 
         arms[ident] = spec
         controls = ["cash", "incumbent", "baseline"]
         hypothesis, feature = proposal["hypothesis"], proposal["feature"]
+        if numerical(spec):
+            require(hypothesis == "whole_policy" and feature is None, "typed strategies require whole-policy enrollment")
         if hypothesis == "guard":
             require(spec["guard"] and feature is None, "missing guard change")
             ablated = dict(spec, guard=None)
@@ -158,7 +178,11 @@ def register(path, *, first, dataset, common, incumbent, baseline, challengers, 
         family.update({ident + ":" + control: [ident, control] for control in controls})
         scenarios[ident] = {"cost": {"fill_bps": max(2*common["base_fill_bps"], common["base_fill_bps"]+2)},
                             "delay": {"eligible_quotes": common["delay_quotes"]},
-                            "gap": {"adverse_atr": common["gap_atr"]}, **neighbors(spec["parameters"])}
+                            "gap": {"adverse_atr": common["gap_atr"]},
+                            **(numeric_neighbors(spec) if numerical(spec) else neighbors(spec["parameters"]))}
+    # Historical probe rows describe behavior but cannot supply an executable
+    # interpretation of untyped parameters. Existing registrations retain their receipts.
+    require(not use_probes, "legacy parameters require a supported deterministic evaluator")
     require(len(family) <= 12, "registered family exceeds twelve comparisons")
     frozen = dict(**shared, candidates=candidates, arms=arms, family=family, scenarios=scenarios)
     identity = digest(frozen)

@@ -12,7 +12,6 @@ import hashlib
 import json
 import math
 import re
-import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -238,11 +237,21 @@ def next_month(d: date) -> date:
 class Ledger:
     """Private SQLite research journal. Never open the daemon DB as this ledger."""
     def __init__(self, path: str|Path, clock: Callable[[],float]=time.time) -> None:
-        self.clock=clock; self.db=sqlite3.connect(path,timeout=10,isolation_level=None); self.db.row_factory=sqlite3.Row
-        other=self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'll_*' AND name NOT GLOB 'sqlite_*'").fetchall()
-        if other: self.db.close(); raise ValueError('refusing non-learning database; use a separate sidecar file')
-        self.db.execute('PRAGMA foreign_keys=ON')
-        self.db.executescript('''
+        from learning_storage import open_learning
+        self.clock = clock
+        self.db = open_learning(path, create=True)
+        try:
+            self._initialize()
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _initialize(self):
+        with self.tx():
+            other = self.db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                    "AND name NOT GLOB 'll_*' AND name NOT GLOB 'sqlite_*'").fetchall()
+            require(not other, 'refusing non-learning database; use a separate sidecar file')
+            schema = '''
         CREATE TABLE IF NOT EXISTS ll_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ll_rules(id TEXT PRIMARY KEY, logical_id TEXT NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ll_events(n INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
@@ -251,10 +260,13 @@ class Ledger:
         CREATE TABLE IF NOT EXISTS ll_obs(id TEXT PRIMARY KEY, start INTEGER NOT NULL, end INTEGER NOT NULL, rule TEXT NOT NULL, ver TEXT NOT NULL, bits INTEGER NOT NULL, net REAL NOT NULL, origin TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ll_trials(id TEXT PRIMARY KEY, first TEXT UNIQUE NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL, frozen TEXT NOT NULL, result TEXT, effective INTEGER);
         CREATE TABLE IF NOT EXISTS ll_solutions(problem_id TEXT PRIMARY KEY, fix_expression TEXT NOT NULL, confirmed_at INTEGER NOT NULL, description TEXT);
-        ''')
-        for table in ('ll_events','ll_rules','ll_bars','ll_obs','ll_solutions','ll_reserved_days'):
-            for op in ('UPDATE','DELETE'):
-                self.db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_{op} BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable research history'); END")
+                    '''
+            for statement in schema.split(';'):
+                if statement.strip():
+                    self.db.execute(statement)
+            for table in ('ll_events','ll_rules','ll_bars','ll_obs','ll_solutions','ll_reserved_days'):
+                for op in ('UPDATE','DELETE'):
+                    self.db.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_{op} BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable research history'); END")
 
         # Restore reservations for both current and already-rolled legacy journals.
         if self._get('reserved_days_migrated') is None:
@@ -276,10 +288,9 @@ class Ledger:
     def close(self) -> None: self.db.close()
     @contextmanager
     def tx(self) -> Iterator[None]:
-        self.db.execute('BEGIN IMMEDIATE')
-        try: yield
-        except BaseException: self.db.rollback(); raise
-        else: self.db.commit()
+        from learning_storage import learning_write
+        with learning_write(self.db):
+            yield
     def _get(self,k:str) -> Any:
         row=self.db.execute('SELECT v FROM ll_meta WHERE k=?',(k,)).fetchone(); return json.loads(row[0]) if row else None
     def _set(self,k:str,v:Any) -> None: self.db.execute('INSERT INTO ll_meta VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',(k,encode(v)))
@@ -397,6 +408,12 @@ class Ledger:
                 rows[cut]={s:Bar(**b) for s,b in json.loads(row[1]).items()}
         return rows,gaps
 
+    def _engine_matches(self):
+        from learning_compatibility import admission_only_transition
+        frozen = self._get('config')['model_policy']['engine_sha256']
+        current = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        return frozen == current or admission_only_transition('legacy', frozen, current)
+
     def decide(self,ident:str,gates:Mapping[str,bool|None]) -> Json:
         with self.tx():
             row=self.db.execute('SELECT * FROM ll_trials WHERE id=?',(ident,)).fetchone(); require(row is not None,'unknown trial')
@@ -405,7 +422,7 @@ class Ledger:
             days=[d for d in self._days() if f['open']<=d.opened<=f['close']]; require(len(days)==5,'invalid frozen calendar'); rows,gaps=self._data(days)
             if gates.get('safety_attested') is False:
                 self._set('halted',True); self._event('halt',{'reason':'verified hard-boundary violation','trial':ident}); status,why='rejected','hard-boundary violation'; details={'missing_cuts':gaps}
-            elif self._get('config')['model_policy']['engine_sha256'] != hashlib.sha256(Path(__file__).read_bytes()).hexdigest(): status,why='inconclusive','reference engine changed during experiment'; details={}
+            elif not self._engine_matches(): status,why='inconclusive','reference engine changed during experiment'; details={}
             elif self.clock()>=f['next']+60: status,why='inconclusive','expired shadow decision'; details={}
             elif gaps: status,why='inconclusive','missing/late hourly batch'; details={'missing_cuts':gaps}
             else:
@@ -417,7 +434,7 @@ class Ledger:
         """Sidecar pointer only; cannot publish a daemon champion or set an entry gate."""
         with self.tx():
             row=self.db.execute('SELECT * FROM ll_trials WHERE id=?',(ident,)).fetchone(); require(row is not None and row['state']=='staged','not staged'); f=json.loads(row['frozen']); now=int(self.clock())
-            if self._get('halted') or self._get('active')!=f['old'] or now>=f['next']+60 or self._get('config')['model_policy']['engine_sha256'] != hashlib.sha256(Path(__file__).read_bytes()).hexdigest():
+            if self._get('halted') or self._get('active')!=f['old'] or now>=f['next']+60 or not self._engine_matches():
                 self.db.execute("UPDATE ll_trials SET state='expired' WHERE id=?",(ident,)); self._event('activation_skipped',{'trial':ident,'at':now}); return
             require(now>=f['next'],'before next session'); self._set('active',f['new']); self.db.execute("UPDATE ll_trials SET state='active',effective=? WHERE id=?",(now,ident)); self._set('summary:'+f['key'],{'trial':ident,'text':f['new'][f['key']]['text']}); self._event('activated',{'trial':ident,'key':f['key'],'old':f['old'].get(f['key']),'new':f['new'][f['key']],'effective':now})
 

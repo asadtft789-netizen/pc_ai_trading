@@ -6,12 +6,14 @@ from pathlib import Path
 from dashboard.strategy_status import identity, read_projection, strategy_status
 from operational import freshness, read_status, write_status
 from paper_store import db, get, now
+from research_status import report as research_report
 
 SUPERVISOR = ("health", "metrics", "equity-curve", "mode", "hourly", "trades")
 RESEARCH = ("strategy", "strategies", "regime", "rules", "symbols", "lessons")
 RESEARCH_HEALTH = ("research_liveness", "research", "learning_sequence", "learning_progress",
                    "research_scopes", "development_batches", "data_watermarks", "failures",
-                   "research_consumers")
+                   "research_health", "research_at", "research_format", "consumer_status",
+                   "outcome_receipts", "tick_status")
 MAX_BYTES = 4 * 1024 * 1024
 
 
@@ -56,7 +58,7 @@ def checked(path, age):
     return packet
 
 
-def publish_research(database, output, revision, attempt):
+def publish_research(database, output, revision, attempt, *, live=None):
     from dashboard.paper_view import read_view
 
     limits = {"lessons": 200, "rules": 200, "symbols": 25}
@@ -68,14 +70,8 @@ def publish_research(database, output, revision, attempt):
     health = read_view("health", path=database)
     report = {key: health[key] for key in RESEARCH_HEALTH if key in health}
     with db(database) as connection:
+        report.update(research_report(connection, live))
         report["research_heartbeat"] = get(connection, "research_heartbeat")
-        report["research_consumers"] = {
-            key.split("/", 1)[1]: json.loads(value)
-            for key, value in connection.execute(
-                "SELECT k,v FROM meta WHERE k IN (?,?,?)",
-                ("research_consumer/closed_campaigns", "research_consumer/experience",
-                 "research_consumer/director"))
-        }
     post(output, revision, attempt, report=report, views=views)
 
 
@@ -107,7 +103,10 @@ def read(path, route, arg=None):
     if route == "health":
         telemetry_path = os.getenv("PHOENIX_STATUS_FILE")
         telemetry = read_status(telemetry_path) if telemetry_path else {}
-        research = {"research_liveness": "unknown", "learning_sequence": None, "learning_progress": {}}
+        research = {"research_liveness": "unknown", "research_health": "unknown",
+                    "research_at": None, "learning_sequence": None, "learning_progress": {},
+                    "research_scopes": {}, "consumer_status": {}, "outcome_receipts": None,
+                    "tick_status": {"state": "unknown"}}
         if research_file:
             try:
                 report = checked(research_file, 3900)["report"]

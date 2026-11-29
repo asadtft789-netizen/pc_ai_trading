@@ -71,13 +71,14 @@ def resources(path):
             "database_bytes": sizes}
 
 
-def research_alerts(liveness, progress, consumers):
+def research_alerts(liveness, progress, consumers, tick=None):
     alerts = []
-    if liveness != "current" or progress.get("state") == "recovery_required":
+    if (liveness != "current" or progress.get("state") == "recovery_required"
+            or (tick or {}).get("state") == "store_unavailable"):
         alerts.append("research_unhealthy")
     if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
         alerts.append("learning_inputs_incomplete")
-    if any(report.get("state") in ("retry_pending", "retry_wait") or report.get("failures", 0)
+    if any(report.get("state") in ("retry_pending", "retry_wait", "store_unavailable") or report.get("failures", 0)
            for report in consumers.values()):
         alerts.append("research_consumer_unhealthy")
     return alerts
@@ -109,7 +110,7 @@ def status(database, backup_file):
             if health["reconciliation_freshness"] != "current" or health["snapshot"] != "ok":
                 alerts.append("broker_reconciliation_unhealthy")
             alerts.extend(research_alerts(health["research_liveness"], health.get("learning_progress", {}),
-                                          health.get("research_consumers", {})))
+                                          health.get("consumer_status", {}), health.get("tick_status")))
             if health["uncertain_orders"]:
                 alerts.append("uncertain_orders")
             if health["broker_observation"].get("positions"):

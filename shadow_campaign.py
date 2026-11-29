@@ -60,6 +60,8 @@ class TimedBar(legacy.Bar):
 
 def save_quotes(c, at, quotes, unknown=()):
     """Append one read-only market poll to the bound sidecar. Repeats are idempotent."""
+    from learning_storage import require_quote_writer
+    require_quote_writer(c)
     if at.utcoffset() is None:
         raise ValueError('quote poll requires an aware timestamp')
     key = at.astimezone(UTC).isoformat(timespec='microseconds')
@@ -87,10 +89,15 @@ class CampaignLedger(legacy.Ledger):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.db.execute('CREATE TABLE IF NOT EXISTS ll_quote_polls(at TEXT PRIMARY KEY, body TEXT NOT NULL)')
-        for op in ('UPDATE', 'DELETE'):
-            self.db.execute(f"""CREATE TRIGGER IF NOT EXISTS ll_quote_polls_{op} BEFORE {op}
-                ON ll_quote_polls BEGIN SELECT RAISE(ABORT,'immutable quote poll'); END""")
+        try:
+            with self.tx():
+                self.db.execute('CREATE TABLE IF NOT EXISTS ll_quote_polls(at TEXT PRIMARY KEY, body TEXT NOT NULL)')
+                for op in ('UPDATE', 'DELETE'):
+                    self.db.execute(f"""CREATE TRIGGER IF NOT EXISTS ll_quote_polls_{op} BEFORE {op}
+                        ON ll_quote_polls BEGIN SELECT RAISE(ABORT,'immutable quote poll'); END""")
+        except BaseException:
+            self.close()
+            raise
 
     def _set(self, key, value):
         # setup() freezes this dictionary and records it in the registration event in one transaction.
@@ -107,7 +114,10 @@ class CampaignLedger(legacy.Ledger):
         return None
 
     def _matches(self):
-        return self._get('config')['model_policy']['quote_engine_sha256'] == engine_digest()
+        from learning_compatibility import admission_only_transition
+        frozen = self._get('config')['model_policy']['quote_engine_sha256']
+        current = engine_digest()
+        return frozen == current or admission_only_transition('quotes', frozen, current)
 
     def _day_inputs(self, day, symbols):
         """Merge frozen timely features with captured polls. Never substitute OHLC for quotes."""
