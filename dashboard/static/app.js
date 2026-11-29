@@ -120,6 +120,8 @@ async function loadHealth() {
     ["Learning receipt sequence", h.learning_sequence],
     ["Learning campaign", learning.campaign ?? "Unknown"],
     ["Learning state", learning.state ?? learning.lifecycle ?? "Unknown"],
+    ["Scheduled replay", h.research_scopes?.experimental_replay?.state ?? "Unknown"],
+    ["Cross-market discovery", h.research_scopes?.cross_market_discovery?.state ?? "Unknown"],
     ["Learning alerts", h.research_liveness === "unknown" ? "Unknown" :
       listItems(h.learning_alerts, alert => alert.replaceAll("_", " "))],
     ["Missing batches / unavailable features", (learning.missing_batch ?? "Unknown") + " / " + (learning.features_unavailable ?? "Unknown")],

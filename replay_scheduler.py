@@ -15,12 +15,11 @@ from feature_discovery_panel import PANEL
 from learning_loop import digest
 from paper_store import db
 from replay_catalog import Catalog, KINDS, ReplayRejected, check, guard, replay_rules
+from replay_layout import BATCH, VERSION, replay_store_path as _state_path
 from replay_verification import VERSION as PROOF_VERSION, verify
 from research_jobs import BATCH_SECONDS, WorkerBusy, heavy_worker, install_jobs, job_record, register_job, run_next
 from research_spec import StrategySpec
 
-VERSION = "phoenix-replay-scheduler/v1"
-BATCH = digest([VERSION, "experimental"])
 DELIVERED = "replay_scheduler_delivery"
 INVESTIGATE = "replay_scheduler_investigation"
 PAGE = 24
@@ -28,10 +27,6 @@ DISCOVERY_LIMIT = 8
 MIN_FREE_BYTES = 1 << 30
 MAX_STORE_BYTES = 128 * 1024**2
 BASELINE = StrategySpec({"feature": "flag_trend", "op": "eq", "value": True}).to_dict()
-
-
-def _state_path(path):
-    return Path(path).with_name(Path(path).name + ".experience.sqlite")
 
 
 def _request_id(request):

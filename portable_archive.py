@@ -10,10 +10,12 @@ import tempfile
 
 from adaptive_research import CLAIM, EXAM, LINK, PLAN, RECEIPT
 from experiment_store import needed
+from legacy_research import CLASSIFICATION, FORMAT as DIAGNOSTIC_FORMAT, digest as diagnostic_digest
 from paper_store import get
 from portable_session import (LEARNING, LIMIT_BYTES, RESEARCH, SESSION, checked_json, load_session,
                               private_dir, private_file, publish, sha, storage, sync_dir)
 from sqlite_snapshot import copy_verified, verify
+from research_diagnostics import DESIGN, KIND as DIAGNOSTIC
 
 FORMAT = "phoenix-portable-research-archive/v1"
 MANIFEST = "manifest.json"
@@ -24,6 +26,20 @@ FIXTURE_RECORDS = {"exploratory_registration", "exploratory_result", CLAIM, EXAM
 def schema(c):
     from recovery_cutover import schema as fingerprint
     return fingerprint(c)
+
+
+def fixture_record(kind, identity, body):
+    if body.get("origin") != "synthetic":
+        return False
+    if kind == DIAGNOSTIC:
+        archive, source, scope, finding = (body.get(k) for k in ("archive_sha256", "source_sha256", "scope", "finding"))
+        return (set(body) == {"format", "classification", "archive_sha256", "source_sha256", "origin", "scope", "finding"}
+                and body["format"] == DIAGNOSTIC_FORMAT and body["classification"] == CLASSIFICATION
+                and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in (archive, source))
+                and isinstance(finding, str) and finding in DESIGN
+                and scope in ("trend_up", "trend_down", "range_quiet", "vol_expansion")
+                and identity == diagnostic_digest([kind, DIAGNOSTIC_FORMAT, archive, "synthetic", scope, finding]))
+    return kind in FIXTURE_RECORDS
 
 
 def inventory(directory, session):
@@ -39,7 +55,7 @@ def inventory(directory, session):
                 or c.execute("SELECT 1 FROM research_evidence WHERE origin != 'synthetic' LIMIT 1").fetchone()):
             raise ValueError("portable archive contains non-fixture or protected records")
         for kind, identity in c.execute("SELECT kind,id FROM experiment_records"):
-            if kind not in FIXTURE_RECORDS or needed(c, kind, identity).get("origin") != "synthetic":
+            if not fixture_record(kind, identity, needed(c, kind, identity)):
                 raise ValueError("portable archive contains non-fixture or protected records")
         checkpoint = int(get(c, "portable_next_step", 0))
         if not 1 <= checkpoint <= session["steps"]:

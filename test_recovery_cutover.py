@@ -269,6 +269,27 @@ class RecoveryCutover(unittest.TestCase):
         self.assertTrue((self.root / "20251102T120000000000Z").is_dir())
         self.assertTrue(terminal.is_dir())
 
+    def test_four_store_backup_refuses_uncovered_replay(self):
+        from replay_scheduler import BATCH, _state_path
+        from research_jobs import install_jobs, register_job
+
+        sidecar = _state_path(self.research)
+        sidecar.touch()
+        recovery.record(self.control, {"state": "ready", "files": recovery.file_identities(self.stores)})
+        output = self.root / "backup-status.json"
+        self.assertEqual(recovery.scheduled(self.control, self.stores, self.root, output, "a" * 40), 1)
+        self.assertEqual(json.loads(output.read_text())["reason"], "replay_archive_coverage_missing")
+        recovery.begin(self.control, self.stores)
+        with self.assertRaisesRegex(ValueError, "replay"):
+            recovery.seal_terminal(self.control, self.stores, self.authority, "a" * 40)
+        self.assertEqual(recovery.status(self.control)["state"], "blocked")
+        sidecar.unlink()
+        with db(self.research, True) as c:
+            install_jobs(c)
+            register_job(c, "scheduled-replay", {}, batch=BATCH, lane=0, priority=0, deadline=10, now=0)
+        with self.assertRaisesRegex(ValueError, "replay"):
+            recovery.seal_terminal(self.control, self.stores, self.authority, "a" * 40)
+
     def test_online_backup_defers_on_commit_during_common_boundary(self):
         recovery.record(self.control, {"state": "ready", "files": recovery.file_identities(self.stores)})
         copy = recovery.copy_connection

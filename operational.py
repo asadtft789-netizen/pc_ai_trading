@@ -79,7 +79,8 @@ def research_alerts(liveness, progress, consumers, tick=None):
         alerts.append("research_unhealthy")
     if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
         alerts.append("learning_inputs_incomplete")
-    if any(report.get("state") in ("retry_pending", "retry_wait", "store_unavailable") or report.get("failures", 0)
+    if any(report.get("state") in ("retry_pending", "retry_wait", "store_unavailable", "blocked", "failed")
+           or report.get("failures", 0)
            for report in consumers.values()):
         alerts.append("research_consumer_unhealthy")
     return alerts

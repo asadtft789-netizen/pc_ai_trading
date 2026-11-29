@@ -102,6 +102,7 @@ class PortableResearchTests(unittest.TestCase):
         pin = self.cli("export", "--archive", archive).stdout.strip()
         for kind, identity, body in (
                 ("adaptive_hypothesis", "foreign", {"origin": "historical"}),
+                ("legacy_diagnostic_question", "forged", {"origin": "synthetic"}),
                 ("partition", "equity/2025-01-02", {"role": "reserved", "origin": "synthetic"})):
             with self.subTest(kind=kind):
                 fork = self.work / f"state-{kind}"
@@ -140,3 +141,21 @@ class PortableResearchTests(unittest.TestCase):
             finally:
                 server.terminate()
                 server.wait(timeout=10)
+
+    def test_portable_backup_restores_quarantined_legacy_diagnostics(self):
+        from legacy_research import import_archive
+        from research_diagnostics import KIND, stage_questions
+        from test_legacy_research import legacy_fixture
+
+        archive = import_archive(legacy_fixture(self.work / "legacy.sqlite"), self.work / "diagnostics.json")
+        with lease(self.root):
+            staged = stage_questions(self.root / "store/research.sqlite", archive, "synthetic", "trend_up")
+        self.assertTrue(staged["staged"])
+        self.cli("run")
+        portable = self.work / "archive"
+        pin = self.cli("export", "--archive", portable).stdout.strip()
+        restored = self.work / "restored"
+        self.cli("restore", "--archive", portable, "--pin", pin, root=restored)
+        rows = self.read(f"SELECT id,body FROM experiment_records WHERE kind='{KIND}'", root=restored)
+        self.assertEqual({identity for identity, _ in rows}, set(staged["staged"]))
+        self.assertTrue(all(json.loads(body)["archive_sha256"] == archive["archive_sha256"] for _, body in rows))
