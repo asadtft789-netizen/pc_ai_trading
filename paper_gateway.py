@@ -17,6 +17,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+READ_ROUTES = {
+    PAPER_ORIGIN: frozenset(("/v2/account", "/v2/positions", "/v2/orders",
+                            "/v2/account/activities/FILL", "/v2/orders:by_client_order_id", "/v2/clock")),
+    "https://data.alpaca.markets": frozenset(("/v2/stocks/quotes/latest",)),
+}
+
+
 class AlpacaPaper:
     # The account-specific fractional protection protocol has no acceptance evidence yet.
     # An environment variable or database entry must never enable this transport to trade.
@@ -29,8 +36,8 @@ class AlpacaPaper:
         self.order_observations = []
 
     def _get(self, origin, path, params=None):
-        if not self.s.alpaca.is_paper or origin not in (PAPER_ORIGIN, "https://data.alpaca.markets"):
-            raise ValueError("unrecognized paper gateway origin")
+        if not self.s.alpaca.is_paper or path not in READ_ROUTES.get(origin, ()):
+            raise ValueError("unrecognized paper gateway route")
         url = origin + path
         if params:
             url += "?" + urlencode(params)
@@ -45,10 +52,16 @@ class AlpacaPaper:
         a = self._get(PAPER_ORIGIN, "/v2/account")
         positions = self._get(PAPER_ORIGIN, "/v2/positions")
         orders = self.get_active_orders()
-        if (not a.get("id") or not isinstance(a["trading_blocked"], bool)
-                or not isinstance(a["account_blocked"], bool)):
+        if (not isinstance(a.get("id"), str) or not a["id"].strip()
+                or not isinstance(a.get("trading_blocked"), bool)
+                or not isinstance(a.get("account_blocked"), bool)
+                or not isinstance(a.get("status"), str) or not isinstance(a.get("currency"), str)):
             raise ValueError("incomplete account snapshot")
-        holdings = {p["symbol"].replace("/", "").upper(): amt(p["qty"]) for p in positions}
+        if self.s.alpaca.expected_account_id and a["id"] != self.s.alpaca.expected_account_id:
+            raise ValueError("unexpected paper account")
+        if not isinstance(positions, list) or any(p.get("side") != "long" for p in positions):
+            raise ValueError("unsupported or incomplete position")
+        holdings = {p["symbol"]: amt(p["qty"], True) for p in positions}
         if len(holdings) != len(positions):
             raise ValueError("duplicate position in snapshot")
         self.order_observations = []
@@ -63,13 +76,18 @@ class AlpacaPaper:
                                            "pending_cancel", "pending_replace", "held", "accepted_for_bidding",
                                            "stopped", "suspended", "done_for_day", "calculated") else "unknown",
             })
+        blocked = (a["status"] != "ACTIVE" or a["currency"] != "USD" or a.get("trade_suspended_by_user") is not False
+                   or a["trading_blocked"] or a["account_blocked"])
         return (a["id"], amt(a["equity"], True), min(amt(a["buying_power"]), amt(a["cash"])),
-                holdings, [o.client_order_id for o in orders], a["trading_blocked"] or a["account_blocked"])
+                holdings, [o.client_order_id for o in orders], blocked)
 
     def get_active_orders(self):
         orders = self._get(PAPER_ORIGIN, "/v2/orders", {"status": "open", "limit": 500})
         if not isinstance(orders, list) or len(orders) >= 500:
             raise ValueError("open order snapshot incomplete")
+        ids = [o["client_order_id"] for o in orders]
+        if any(not isinstance(cid, str) or not cid.strip() for cid in ids) or len(set(ids)) != len(ids):
+            raise ValueError("invalid open order identities")
         return [SimpleNamespace(**o) for o in orders]
 
     def fills(self, since):

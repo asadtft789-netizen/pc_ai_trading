@@ -352,7 +352,7 @@ async function loadPriceChart() {
 // ---------------------------------------------------------------------------
 async function refresh() {
   await Promise.all([
-    fetchJson('/api/hourly').then(data=>{const body=document.getElementById('hourlyRows');body.replaceChildren();for(const r of data){const tr=document.createElement('tr');for(const v of [r.h,r.total_trades,`${r.wins} / ${r.losses}`,pct(r.win_rate),r.lessons,money(r.gross),money(r.real_profit_sim)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}body.appendChild(tr);}}),
+    fetchJson('/api/hourly').then(data=>{const body=document.getElementById('hourlyRows');body.replaceChildren();for(const r of data){const tr=document.createElement('tr');for(const v of [r.h,r.total_trades ?? "—",r.wins == null ? "—" : `${r.wins} / ${r.losses}`,pct(r.win_rate),r.lessons ?? "—",money(r.gross),money(r.real_profit_sim)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td);}body.appendChild(tr);}}),
     loadHealth(),
     loadMetrics(),
     loadRegime(),

@@ -24,8 +24,9 @@ ROOT = Path(__file__).resolve().parent
 
 
 def research_tick(path, settings, ingest, mutator, admission=None, *,
-                  research_origin="historical", proposal_provider=None, learning_clock=None):
+                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None):
     from research import ingest_observations, review
+    from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
     from research_experience import sync_experience
     train, test = ingest.get_train_test_split()
@@ -35,10 +36,18 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     by_time = {}
     if not train.empty or not test.empty:
         ingest_observations(path, train, test)
+    if outcome_intake is not None:
+        results['supervisor_outcomes'] = run_consumer(path, 'supervisor_outcomes', lambda: outcome_intake(path))
+        if results['supervisor_outcomes'].get('state') == 'store_unavailable':
+            return dict(results, tick=unavailable('consumer_store'))
     # A sidecar recovery incident must not suppress other research consumers.
     try:
         results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        if isinstance(exc, sqlite3.Error):
+            if sqlite_contended(exc):
+                return dict(results, tick=unavailable('learning_store'))
+            raise
         reason = str(exc) if isinstance(exc, LearningRecoveryRequired) else type(exc).__name__
         results['learning'] = {'reason': reason, 'state': 'recovery_required', 'at': now(),
                                'next_action': 'Verify the bound operational and learning databases before resuming.'}
@@ -65,12 +74,24 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     else:
         results['ingestion'] = 'insufficient_history'
     from campaign_evidence import expire_campaigns
-    results["closed_campaigns"] = expire_campaigns(path)
-    results['experience'] = sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)
-    results['director'] = direct(path, settings, train, by_time, origin=research_origin,
-                                 provider=proposal_provider, admission=admission)
-    with db(path, True) as c:
-        put(c, 'research_scope_status', json.dumps(results))
+    consumers = (
+        ('closed_campaigns', lambda: expire_campaigns(path)),
+        ('experience', lambda: sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)),
+        ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
+                                    provider=proposal_provider, admission=admission)),
+    )
+    for name, consume in consumers:
+        results[name] = run_consumer(path, name, consume)
+        if isinstance(results[name], dict) and results[name].get('state') == 'store_unavailable':
+            results['tick'] = unavailable('consumer_store')
+            return results
+    try:
+        with db(path, True) as c:
+            put(c, 'research_scope_status', json.dumps(results))
+    except sqlite3.OperationalError as error:
+        if not sqlite_contended(error):
+            raise
+        results['tick'] = unavailable('record_tick')
     return results
 
 
@@ -112,10 +133,26 @@ def main():
     p.add_argument('--once', action='store_true')
     p.add_argument('--legacy-db')
     args = p.parse_args()
-    s = Settings.load(str(ROOT / '.env'))
+    if args.role == 'research':
+        # Research runs with its own service environment, without supervisor secrets.
+        from data_ingestor import require_research_environment
+        require_research_environment()
+        s = Settings.load(str(ROOT / 'research.env'))
+        require_research_environment()
+    else:
+        s = Settings.load(str(ROOT / '.env'))
     if s.alpaca.base_url.rstrip('/') != PAPER:
         raise SystemExit('Not a paper endpoint. No trading client was created.')
-    path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
+    if args.role in ('research', 'supervise', 'preflight'):
+        from role_state import private_state_path
+        os.umask(0o077)
+        try:
+            path = private_state_path(args.role)
+        except (OSError, ValueError) as exc:
+            p.error(f'isolated service state unavailable ({type(exc).__name__}): configure the private role database')
+        path = init(path, role='research' if args.role == 'research' else 'supervisor')
+    else:
+        path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
     if args.role == 'check':
         print('Paper configuration and isolated schema ready; no broker contacted.')
         return
@@ -162,29 +199,64 @@ def run_role(args, s, path):
         from research_admission import MemoryAdmission
         admission = MemoryAdmission(path)
         mut = LLMMutator(s)
+        from transfer_service import configured_research
+        transfer = configured_research()
 
         def tick():
-            return research_tick(path, s, ingest, mut, admission)
+            return research_tick(path, s, ingest, mut, admission,
+                                 outcome_intake=transfer.poll if transfer else None)
     else:
         from executor import StrategyExecutor, AlpacaPaper
+        from transfer_service import configured_supervisor
         adapter = StrategyExecutor(path, AlpacaPaper(s), s)
-        tick = adapter.sync_positions
+        transfer = configured_supervisor(adapter)
+
+        def tick():
+            result = adapter.sync_positions()
+            if transfer:
+                try:
+                    transfer.poll()
+                except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, WriterBusy) as error:
+                    log.warning('supervisor_transfer_waiting (%s)', type(error).__name__)
+            return result
     consecutive_errors = 0
     while True:
         try:
-            tick()
-            log.info('%s_tick_completed', args.role)
-            with db(path, True) as c:
-                put(c, args.role + '_heartbeat', now())
-                put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+            result = tick()
+            attempt = os.getenv('PHOENIX_RECOVERY_ATTEMPT')
+            unavailable = (args.role == 'research' and result.get('tick', {}).get('state') == 'store_unavailable')
+            if unavailable:
+                log.warning('research_store_unavailable')
+            else:
+                with db(path, True) as c:
+                    put(c, args.role + '_heartbeat', now())
+                    put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+                log.info('%s_tick_completed', args.role)
+            if attempt:
+                try:
+                    from dashboard.posted_view import publish, publish_research
+                    revision = os.getenv('PHOENIX_REVISION')
+                    if args.role == 'supervise':
+                        publish(path, '/var/lib/phoenix/telemetry/dashboard/view.json',
+                                '/var/lib/phoenix/telemetry/routing/status.json', revision, attempt)
+                    else:
+                        publish_research(path, '/var/lib/phoenix/telemetry/research/view.json', revision, attempt,
+                                         live=result)
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
+                    log.error("display_projection_unavailable (%s)", type(error).__name__)
             consecutive_errors = 0
         except Exception as e:
+            from research_consumers import sqlite_contended
             consecutive_errors += 1
-            if args.role=='research':
+            busy = args.role == 'research' and isinstance(e, sqlite3.OperationalError) and sqlite_contended(e)
+            if args.role == 'research' and not busy:
                 with db(path,True) as c:
                     for rl in REGIMES:
                         put(c, f'entry_gate_{rl}', 'closed')
-            log.error('%s unavailable (%s); no automatic replay of submissions', args.role, type(e).__name__)
+            if busy:
+                log.warning('research_store_unavailable')
+            else:
+                log.error('%s unavailable (%s); no automatic replay of submissions', args.role, type(e).__name__)
             if args.once or consecutive_errors >= 3:
                 raise SystemExit(1)
             time.sleep(20)

@@ -6,6 +6,7 @@ import time
 from campaign_registry import frozen_campaign, protocol, sha
 from campaign_statistics import CAMPAIGN_ALPHA, holm, paired_result
 from experiment_store import append, needed, read
+from frozen_campaign_protocol import supports_frozen_measurement
 from learning_loop import digest, require
 from paper_store import db
 import statistical_release
@@ -156,7 +157,7 @@ def close_campaign(path, identity, *, clock=time.time):
     unknown = []
     if missing:
         unknown.append("incomplete_calendar")
-    if m["protocol"] != protocol():
+    if not supports_frozen_measurement(m["protocol"], protocol(), globals()):
         unknown.append("protocol_implementation_changed")
     comparisons, stats, diagnostics = {}, {}, {}
     if not unknown:
@@ -222,7 +223,9 @@ def close_campaign(path, identity, *, clock=time.time):
         # Verification may be delivered concurrently with closure. Never certify a stale snapshot.
         if read(c, "decision", identity) is not None:
             return needed(c, "decision", identity)
-        require(checks == read(c, "verification", identity), "verification changed; retry close")
+        if checks != read(c, "verification", identity):
+            from research_consumers import ResearchRetry
+            raise ResearchRetry("verification changed; retry close")
         for cand, cert in certs.items():
             append(c, "certificate", report["certificates"][cand], cert)
         append(c, "decision", identity, report)

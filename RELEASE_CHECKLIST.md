@@ -13,6 +13,24 @@
 - [ ] Establish no-order PAPER_OBSERVE operation and hold two controlled equity paper sessions before broad campaigns.
 - [ ] Complete 21 calendar day operational assessment and distinct 30-session prospective campaign.
 
-## Draft integration evidence — 2026-11-29
+## Historical draft integration evidence — 2026-11-29
 
 The combined four-PR application tree passes 219 offline tests without skips. This satisfies the exercised cross-branch software contracts only. The supervisor-only authorization store, certificate activation transaction, stale-but-valid snapshot cutover gate, production policy/tape binding, independent replay, installed Ubuntu isolation/rollback and final 48-hour soak remain open. F16 is still release-blocking; RELEASED_PROTOCOLS remains empty. Existing paper-baseline release conditions are not waived. No Oracle change or broker operation occurred.
+
+## Final engineering candidate
+
+The [candidate acceptance matrix](coordination/FINAL_PHASE.md) records combined software evidence and remaining gates. Supervisor provisioning, exchange of facts and research-side receipt processing are exercised using detached synthetic authorities and fake orders. Production authorization stays held until F16, real data and broker evidence, installed service/rollback and successor key delivery, authenticated off-host terminal recovery, private access, alerts and continuous elapsed qualification pass.
+
+## Engineering closeout and remaining release gates
+
+- [x] Preserve all five owner heads and PR #16, rerun the integrated application suite, and verify lockfile/secret checks.
+- [x] Exercise named-user permission boundaries in hosted Ubuntu fixtures and verify static service units.
+- [x] Verify four-store online backup/restore, complete stopped authority, encrypted transport fixture, mailbox history and successor retry.
+- [x] Recheck the installed soak's loaded-unit and active-timer refusal paths.
+- [ ] Provide an authorized persistent Ubuntu VM, healthy credential-free offline stimulus, reviewed compatibility inventories, credential/ACL provisioning and actual systemd/rollback evidence.
+- [ ] Provide authorized off-host encrypted storage, independent manifest authority and terminal recovery evidence, retention and one-hour measured recovery objectives.
+- [ ] Verify delivered external alerts and private Android access on an authorized endpoint.
+- [ ] Complete the genuine installed 48-hour qualification, then actual observation account eligibility and broker protection review.
+- [ ] Independently collect market evidence, calibrate F16, and complete the separately authorized two-session, 21-day and 30-session gates.
+
+Use the [operator handover](deploy/phoenix/OPERATOR_HANDOVER.md) and the [implementation audit](coordination/IMPLEMENTATION_AUDIT.md). Engineering acceptance leaves the release held.

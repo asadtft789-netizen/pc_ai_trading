@@ -85,3 +85,11 @@ An intermediate end-to-end check failed because numeric block-length keys sorted
 Both rows use daily SD 0.001, cross-comparison correlation 0.8, an alternative shift of 0.001 after costs, simulation seed 314159 and bootstrap seed 771. The target campaign error rate is approximately 0.417%. Neither design qualifies. In particular the serial case shows that 30 sessions and these fixed blocks can substantially understate uncertainty even after Holm. Preserve all negative results. Any investigation of a longer window, alternate test or different assumptions needs a new prospectively approved protocol and fresh evidence. Baseline and branch tests, synthetic profits and paper-gross episode records establish no market advantage.
 
 See [statistical integration readiness](STATISTICAL_INTEGRATION.md) for the producer, scheduler, supervisor and recovery interfaces and their executable cross-branch checks.
+
+## Shared integration continuation, 29 November 2026
+
+Independent replay and recovery tests now cover the shared base at `20eead7` and published producer and fenced supervisor continuations. The bound producer seals old segments, with first-admission source identity and old protocol fingerprint compatibility still open. The actual offline supervisor rejects F16 at the routing write. A fixture restore within the same owner generation reproduced lost consumption and replay when the test-only release override was active. Keep recovery writes closed until an independently authenticated terminal head accounts for all protected records. The evidence intake, authorization generation and restore cutover described in the [statistical integration continuation](STATISTICAL_INTEGRATION.md#independent-continuation-review-29-november-2026) remain integration dependencies.
+
+## Final engineering review
+
+The [pinned acceptance matrix](FINAL_STATISTICAL_REVIEW.md) records the final-candidate source and owner continuations, the read-only package verification boundary and the results of adversarial checks. The corrected producer passes first-admission and frozen replay checks. F16 remains active. Authenticated production provisioning, installed transfer intake and the documented recovery and visibility defects still block the corresponding release gates.

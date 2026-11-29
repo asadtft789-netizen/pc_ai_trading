@@ -19,11 +19,17 @@ jobs:
       - run: |
           python -m pip install --only-binary=:all: --no-deps -r requirements-verified.txt
       - run: python -m pip check
+      - name: Install encrypted archive fixture dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rclone
+          rclone version
       - run: python offline_suite.py
       - run: bash -n deploy/phoenix/phoenix-control
       - run: node --check dashboard/static/app.js
       - run: sudo bash deploy/phoenix/verify-units.sh
       - run: sudo bash deploy/phoenix/verify-state-isolation.sh --fixture
+      - run: sudo bash deploy/phoenix/test-private-layout.sh --disposable
 
   dependency-audit:
     runs-on: ubuntu-24.04

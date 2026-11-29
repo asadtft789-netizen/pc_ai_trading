@@ -69,6 +69,8 @@ def read_last(handle):
 
 
 def run(directory, revision, smoke):
+    if not smoke:
+        raise ValueError("the shared-state component runner only supports --smoke; use installed_soak for qualification")
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("full release SHA required")
     assert_revision(revision)
