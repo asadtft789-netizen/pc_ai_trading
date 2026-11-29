@@ -1,4 +1,5 @@
 from contextlib import closing
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -11,11 +12,12 @@ from unittest.mock import patch
 import recovery_cutover as recovery
 from recovery_admission import require_installed_writer
 from campaign_registry import register
-from experiment_store import needed
+from experiment_store import append, needed
+from execution_transfer import Channel, acknowledge, pending, receive, stage
 from historical_validation import inspect_holdout
 from learning_loop import Ledger, digest
 from learning_runtime import bind_store
-from paper_store import db, init, put
+from paper_store import db, get, init, now, put
 import test_experiment_validation as fixtures
 
 
@@ -169,6 +171,57 @@ class RecoveryCutover(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no matching terminal seal"):
             self.prepare(pin)
         self.assertTrue((self.stage / "manifest.json").is_file())
+
+    def test_terminal_restore_preserves_unacknowledged_and_acknowledged_transfer_facts(self):
+        with db(self.supervisor) as c:
+            source = get(c, 'operational_store_id')
+        with db(self.research) as c:
+            destination = get(c, 'operational_store_id')
+        initial = Channel('execution_fact', source, destination, self.account, digest('policy'), 1, 0,
+                          b'fixture transfer authentication!' * 2)
+        sent_at = now()
+
+        def enqueue(channel, n):
+            with db(self.supervisor, True) as c:
+                return stage(c, channel, fact=digest(n), event_at=sent_at, published_at=now(),
+                             routing_generation=7, payload={'test_fact': n})
+
+        def intake(channel, packet):
+            with db(self.research, True) as c:
+                return receive(c, channel, packet, lambda c, event: append(
+                    c, 'fixture_transfer_effect', event['fact'], event['payload']), checked_at=now())
+
+        first, second = enqueue(initial, 1), enqueue(initial, 2)
+        committed_ack = intake(initial, first)
+        lost_ack = intake(initial, second)
+        with db(self.supervisor, True) as c:
+            acknowledge(c, initial, committed_ack)
+            put(c, 'pending_activation', '{"certificate":"fixture","writer_generation":"1"}')
+        pin = self.later_authority()
+        self.prepare(pin)
+        self.move_originals()
+        recovery.install(self.control, self.stores, self.expected)
+        self.completed_fence_advance()
+        recovery.finish(self.control, self.stores, self.expected)
+        successor = replace(initial, owner_generation=2, recovery_generation=2)
+        with db(self.supervisor) as c:
+            self.assertTrue(get(c, 'activation_consumed_fake-certificate'))
+            self.assertIn('writer_generation', get(c, 'pending_activation'))
+            self.assertEqual(c.execute("""SELECT count(*) FROM experiment_records
+                                          WHERE kind='transfer_ack'""").fetchone()[0], 1)
+        with patch.dict(os.environ, {'PHOENIX_RECOVERY_GENERATION': '2'}):
+            with self.assertRaisesRegex(ValueError, 'generation'):
+                intake(initial, second)
+            with db(self.supervisor, True) as c, self.assertRaisesRegex(ValueError, 'fence'):
+                acknowledge(c, initial, lost_ack)
+            replayed = enqueue(successor, 2)
+            ack = intake(successor, replayed)
+            with db(self.supervisor, True) as c:
+                acknowledge(c, successor, ack)
+                self.assertEqual(list(pending(c, successor)), [])
+        with db(self.research) as c:
+            self.assertEqual(c.execute("""SELECT count(*) FROM experiment_records
+                                          WHERE kind='fixture_transfer_effect'""").fetchone()[0], 2)
 
     def test_stopped_read_only_wal_source_can_be_archived(self):
         work = self.root / "read-only"
