@@ -81,8 +81,10 @@ Two sequential, new Linux sessions completed all 13 synthetic ticks, using affin
 | Jobs per minute from whole-process wall | 327 | 357 |
 | Learning receipts | 84 | 84 |
 
-The committed job IDs, requests, outcomes and evidence identities matched across profiles. Each run recorded 8 supporting, 38 challenging and 44 inconclusive exploratory outcomes. The measurements are fixture-only. They leave PostgreSQL, external services and provider calls out of the run, and establish no small-host co-tenancy or production performance evidence.
+The committed job IDs, requests, outcomes and evidence identities matched across profiles. Each run recorded 8 supporting, 38 challenging and 44 inconclusive exploratory outcomes. These measurements describe the synthetic worker in isolation. Small-host co-tenancy and production performance remain unverified.
 
 The initial paired export regression found that `sqlite3.Row` values were passed to the tuple-based SQLite integrity verifier. The portable inventory now verifies each store through a read-only SQLite connection with tuple rows. Focused coverage exercised a real killed worker, restart with frozen identities, reserved but unmaterialized proposal continuation, paired export and restore, rejection of a wrong manifest pin or changed sidecar bytes, competing-writer rejection and the read-only loopback projection. See the [portable research procedure](deploy/phoenix/PORTABLE_RESEARCH.md).
+
+The first full run found a dashboard startup race. The readiness announcement preceded the listen socket, and the client could connect too early. The server now announces the OS-assigned loopback port only after binding. The focused suites are `python offline_suite.py test_portable_research test_research_director test_research_resilience`. The complete regression command is `python offline_suite.py`.
 
 Installed synthetic callback runtime is blocked. The available development host was Debian 13 with PID 1 `tail`. No authorized systemd-capable Ubuntu VM was available. The isolated transient-unit procedure is supplied for an approved disposable Ubuntu host. These synthetic ticks earn no elapsed 48-hour installed qualification.
