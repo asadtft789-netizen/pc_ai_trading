@@ -89,6 +89,18 @@ def _in_session(session, event):
     return session.opened * 10**9 <= event.value <= session.cuts[-1] * 10**9
 
 
+def _quote_quality(fields, event_ns, poll_ns, latest, versions):
+    if versions > 1:
+        return "disputed"
+    if event_ns < latest:
+        return "reordered"
+    if event_ns < poll_ns - QUOTE_MAX_AGE * 10**9:
+        return "stale"
+    if not (0 < Decimal(fields["bid"]) <= Decimal(fields["ask"]) and fields["bid_size"] and fields["ask_size"]):
+        return "invalid_sides"
+    return "observed"
+
+
 def _directory(path, private):
     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     info = os.fstat(fd)
@@ -376,17 +388,8 @@ class Collector:
                                    (symbol,)).fetchone()[0]
                 versions = c.execute("""SELECT count(*) FROM observations WHERE lane='quotes' AND symbol=? AND event=?""",
                                      (symbol, event.value)).fetchone()[0]
-                if versions > 1:
-                    quality = "disputed"
-                elif event.value < latest:
-                    quality = "reordered"
-                elif event.value < instant(receipt.acquired_at.isoformat()).value - QUOTE_MAX_AGE * 10**9:
-                    quality = "stale"
-                elif not (0 < Decimal(fields["bid"]) <= Decimal(fields["ask"])
-                          and fields["bid_size"] and fields["ask_size"]):
-                    quality = "invalid_sides"
-                else:
-                    quality = "observed"
+                quality = _quote_quality(fields, event.value, instant(receipt.acquired_at.isoformat()).value,
+                                         latest, versions)
                 records[symbol] = dict(fields, quality=quality, event_at=event.isoformat(),
                                        source=f"{self.source}/{self.generation}/{symbol}", sequence=retained["sequence"],
                                        acquired_at=json.loads(retained["envelope"])["acquired_at"],
@@ -602,6 +605,8 @@ class Collector:
                       AND a.fields=m.fields AND a.hash=m.hash AND a.receipt=m.receipt AND a.selector=m.selector
                       AND a.revision_of IS m.revision_of)""",
                                          (before,)).rowcount
+                if observations:
+                    _put(c, "quote_history_reclaimed", True)
                 receipts = c.execute("""DELETE FROM main.receipts AS m WHERE acquired<?
                     AND NOT EXISTS(SELECT 1 FROM main.observations o WHERE o.receipt=m.id)
                     AND NOT EXISTS(SELECT 1 FROM main.quote_polls q WHERE q.receipt=m.id)
@@ -640,7 +645,10 @@ def verify_journal(path, expected):
                 or c.execute("SELECT 1 FROM observations WHERE length(fields)>4096 OR length(selector)>256").fetchone()
                 or c.execute("SELECT 1 FROM receipts WHERE length(envelope)>4096").fetchone()):
             raise ValueError("collector snapshot exceeds record bounds")
-        for row in c.execute("""SELECT r.*,p.bytes FROM receipts r JOIN payloads p ON p.hash=r.payload"""):
+        quote_latest, quote_versions = {}, {}
+        reclaimed = _get(c, "quote_history_reclaimed", False) is True
+        for row in c.execute("""SELECT r.*,p.bytes FROM receipts r JOIN payloads p ON p.hash=r.payload
+            ORDER BY r.rowid"""):
             envelope = json.loads(row["envelope"])
             response = Response(envelope["status"], row["bytes"], envelope["request_id"])
             receipt = Receipt(row["lane"], envelope["query"], _instant(envelope["requested_at"]),
@@ -672,20 +680,40 @@ def verify_journal(path, expected):
                     if (tuple(original) != (fact["lane"], fact["symbol"], fact["event"], None)
                             or fact["revision_of"] >= fact["sequence"]):
                         raise ValueError("observation revision source mismatch")
+                if row["lane"] == "quotes":
+                    quote_latest[symbol] = max(event.value, quote_latest.get(symbol, event.value))
+                    index = (symbol, event.value)
+                    quote_versions[index] = quote_versions.get(index, 0) + 1
                 counts["observations"] += 1
             if poll:
                 session = _regular(receipt.acquired_at.astimezone(NEW_YORK).date())
                 if not session:
                     raise ValueError("quote poll outside a regular session")
-                members = c.execute("""SELECT m.symbol,m.quality,o.event,o.fields,r.acquired FROM quote_members m
+                members = c.execute("""SELECT m.symbol,m.quality,o.event,o.fields,r.acquired,o.lane,
+                    o.symbol AS observation_symbol FROM quote_members m
                     JOIN observations o ON o.sequence=m.observation JOIN receipts r ON r.id=o.receipt
-                    WHERE m.poll=? AND o.lane='quotes' AND o.symbol=m.symbol""", (row["id"],))
+                    WHERE m.poll=?""", (row["id"],)).fetchall()
                 actual = {item["symbol"]: (item["event"], item["fields"]) for item in members
-                          if item["acquired"] <= row["acquired"]}
+                          if item["acquired"] <= row["acquired"] and item["lane"] == "quotes"
+                          and item["observation_symbol"] == item["symbol"]}
                 expected_members = {sym: (event.value, encode(fields)) for sym, event, fields, _ in decoded
                                     if _in_session(session, event)}
-                if actual != expected_members:
+                if len(actual) != len(members) or actual != expected_members:
                     raise ValueError("quote poll differs from retained provider payload")
+                poll_ns = instant(envelope["acquired_at"]).value
+                for member in members:
+                    symbol, event_ns, quality = member["symbol"], member["event"], member["quality"]
+                    count = quote_versions.get((symbol, event_ns), 0)
+                    if not count:
+                        raise ValueError("quote member has no prior verified observation")
+                    derived = _quote_quality(json.loads(member["fields"]), event_ns, poll_ns,
+                                             quote_latest[symbol], count)
+                    # A pruned prefix may explain a conservative historical flag.
+                    # It can never validate a fresher status than the retained facts.
+                    unresolved = reclaimed and (quality == "disputed"
+                                                or (quality == "reordered" and derived != "disputed"))
+                    if quality != derived and not unresolved:
+                        raise ValueError("quote poll quality differs from retained clock or source history")
                 counts["quote_polls"] = counts.get("quote_polls", 0) + 1
         counts["inbox_packets"] = _verify_packets(c, binding)
     with path.open("rb") as source:
