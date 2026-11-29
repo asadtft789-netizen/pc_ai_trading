@@ -193,7 +193,7 @@ class ReplaySchedulerTests(unittest.TestCase):
             proof["rows"] = [[row["id"], row["body_hash"]] for row in rows]
             c.execute("DROP TRIGGER final_research_job")
             c.execute("UPDATE research_jobs SET result=? WHERE id=?", (encode(proof), job["id"]))
-        self.assertEqual(self.tick(catalog)["state"], "blocked")
+        self.assertEqual(self.tick(catalog)["state"], "quarantined")
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 0)
 
     def test_independent_rebuild_rejects_journal_before_queue_verification(self):
@@ -231,7 +231,7 @@ class ReplaySchedulerTests(unittest.TestCase):
         self.assertEqual(self.tick(catalog)["state"], "completed")
         with db(self.path, True) as c:
             append(c, "consumption", f"equity/{day}", {"tainted": True})
-        self.assertEqual(self.tick(catalog)["state"], "blocked")
+        self.assertEqual(self.tick(catalog)["state"], "quarantined")
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 0)
         self.assertEqual(self.tick(replace(catalog, pin="0" * 64))["state"], "blocked")
 
@@ -274,6 +274,77 @@ class ReplaySchedulerTests(unittest.TestCase):
                 self.tick(catalog)
         self.assertEqual(self.tick(catalog)["applied"], 3)
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 3)
+
+    def test_partial_admission_then_quarantine_preserves_only_the_accepted_prefix(self):
+        from adaptive_episodes import pull_replay
+        from handoffs.v21_replay_closeout_findings import DAY, make_catalog
+        from research_jobs import job_record
+        from research_report import snapshot
+
+        with db(self.path, True) as c:
+            append(c, "partition", "equity/" + DAY, {"role": "development"})
+        catalog, _ = make_catalog(self.root, [("equity", DAY)], [])
+        identity = self.tick(catalog)["job"]
+        self.assertEqual(self.tick(catalog)["state"], "completed")
+        with db(self.path) as c:
+            proof = job_record(c, identity)["result"]
+        args = (self.path, _state_path(self.path), proof["experiment"], "synthetic", "trend_up")
+        self.assertEqual(pull_replay(*args, catalog=catalog, limit=1), {"checkpoint": 1, "applied": 1})
+        with db(self.path, True) as c:
+            append(c, "consumption", "equity/" + DAY, {"fixture": True})
+        terminal = self.tick(catalog)
+        self.assertEqual((terminal["state"], terminal["rows"], terminal["journal"]),
+                         ("quarantined", 1, proof["journal"]))
+        with self.assertRaisesRegex(ValueError, "consumed"):
+            pull_replay(*args, catalog=catalog)
+        self.assertEqual([self.tick(catalog)["state"] for _ in range(3)],
+                         ["registered", "completed", "delivered"])
+        with db(self.path) as c:
+            results = snapshot(c, "synthetic", "trend_up")["replay_experiments"]
+            quarantined = next(row for row in results if row["job"] == identity)
+            self.assertEqual(quarantined["state"], "quarantined")
+        self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 4)
+
+    def test_transient_delivery_retries_after_other_eligible_work_even_when_due(self):
+        from handoffs.v21_replay_closeout_findings import CLOCK, make_catalog
+
+        catalog, entries = make_catalog(self.root, [], [])
+        job = self.tick(catalog, clock=lambda: CLOCK)["job"]
+        self.assertEqual(self.tick(catalog, clock=lambda: CLOCK)["state"], "completed")
+        path = self.root / (entries[0]["tape"] + ".json")
+        missing = path.with_suffix(".held")
+        path.rename(missing)
+        self.assertEqual(self.tick(catalog, clock=lambda: CLOCK)["state"], "retry_wait")
+        # Real daemon polls can be farther apart than the retry delay.
+        due = lambda: CLOCK + 3600
+        self.assertEqual([self.tick(catalog, clock=due)["state"] for _ in range(3)],
+                         ["registered", "completed", "delivered"])
+        missing.rename(path)
+        results = [self.tick(catalog, clock=due) for _ in range(4)]
+        self.assertEqual(results[-1]["job"], job)
+        self.assertEqual(results[-1]["state"], "delivered")
+
+    def test_overlapping_distinct_observations_are_visible_as_dependent_inputs(self):
+        from replay_dependence import describe, retain as retain_dependence
+
+        data, _ = scenario()
+        last = data.ticks[-1]
+        quote, stamp = last.quotes[0]
+        altered = replace(data, ticks=(*data.ticks[:-1], replace(last, quotes=((replace(quote, bid=quote.bid - 1), stamp),))))
+        with db(self.path, True) as c:
+            left = retain_dependence(c, "first", data, {"dependencies": []})
+            self.assertEqual(describe(c, "first")["relation"], "unknown")
+            right = retain_dependence(c, "second", altered, {"dependencies": []})
+            self.assertNotEqual(left, right)
+            self.assertEqual(describe(c, "first")["relation"], "potentially overlapping inputs")
+
+    def test_managed_replay_is_refused_before_admission_or_artifact_access(self):
+        data, rules = scenario()
+        catalog, _ = approved(self.root, data, rules)
+        with patch("recovery_admission.PRIVATE", (self.root,)), patch.object(
+                type(catalog), "entries", side_effect=AssertionError("must stay closed")):
+            self.assertEqual(self.tick(catalog)["reason"], "managed replay recovery is incomplete")
+        self.assertFalse(_state_path(self.path).exists())
 
     def test_interrupted_producer_reuses_its_queued_identity_and_checkpoint(self):
         data, rules = scenario()

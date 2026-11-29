@@ -17,7 +17,21 @@ The operator reported Ubuntu 24.04.5 LTS, 2 vCPUs, 952 MiB RAM, about 462 MiB fr
 | Release controls | F16 active, release allowlist empty, Alpaca GET-only, existing allocation/exposure and loss caps, no second broker writer. |
 | Later gates | Approved live source, managed replay recovery contract, signed or independently reviewed rollback compatibility, independent backup restore and full installed qualification. |
 
-## Safe now, using the existing trusted Termux access
+## Immediate offline verification
+
+Use the full SHA and hosted CI in [draft PR #17](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17). The 442-test fallback is `2d827d8ece7b35aff657aa4329bef9d15f4091f6`. Run local fixture checks from that checkout. These checks require no server credentials.
+
+```bash
+python -m pip check
+python offline_suite.py
+PYTHONPATH=. python handoffs/v21_source_integrity_review.py
+PYTHONPATH=. python handoffs/v21_replay_closeout_findings.py
+PYTHONPATH=. python handoffs/v21_discovery_scheduler_review.py --characterize
+```
+
+## Existing authorized access only
+
+The SSH and inspection commands below are for the operator. Key changes require authority over the account and a verified recovery route.
 
 ### 1. Verify the SSH host and rotate an exposed login key safely
 
@@ -98,6 +112,8 @@ python3 -B phoenix_inspect.py --repository "$legacy" --database "$live_path" \
 ```
 
 Proceed to import only if the selected file reports `verified_copy`. An unavailable pin, altered copy, active journal, incompatible schema or SQLite damage is a stop for import. Keep the originals. Use a separately verified detached copy through the authorized snapshot procedure before retrying. Do not delete or modify legacy sidecars to make verification pass.
+
+## Operator-approved parallel lab only
 
 ### 3. Install and initialize the independent lab
 
@@ -220,9 +236,64 @@ A paused admission is an expected safe result. For a passing synthetic tick veri
 
 ### 5. Read-only market-data configuration and an isolated replay pilot
 
-**The installed lab is a finite synthetic fixture.** Its 13 ticks consume a frozen tape, and the unit explicitly denies network access. The timer can exercise elapsed restart and resource observation in this lab, but cannot create new market observations. In the integrated managed research service, `DataIngestor.fetch_bars` rejects equities with `EquityFeedUnavailable`. The existing anonymous crypto client is optional and supplies no independent equity/SPY cohort or equity quotes. Setting an Alpaca key in `research-data.env` cannot enable equity data. The research role rejects broker or account credentials.
+**The installed lab runs a finite synthetic fixture.** Its 13 ticks use a frozen tape and deny network access. A timer can exercise bounded restart and resource checks with this data. Fresh collection requires a separate approved collector.
 
-For continuous fresh research, independently approve a data-only source and its rights first. Supply actual minute bars with receipt clocks and complete XNYS intervals, approved independent bid/ask quotes for replay, and contemporaneous SPY plus the required cross-market peers. The missing equity collector and reviewed ingestion adapter must preserve provider and local acquisition clocks, complete session provenance, quota, retries, and an isolated private destination. It must accept no order/account scope. Approve and test that collector on an isolated host before enabling any live feed. Legacy bars and new downloads do not establish what was available at a historical decision. Keep any missing interval or quote explicit and the affected workflow abstained.
+The closeout adds a read-only equity inbox supplied by a distinct collector UID. The reader requests no data, orders or account access. Before provisioning it, independently approve provider terms, collector identity, exact minute coverage, SPY and required cross-market peers, original provider receipts and the acquisition clock. Keep the original response or receipt bytes under each declared SHA-256 independently of the research ledger. Legacy hourly bars cannot establish original bid/ask paths, actual fills or earlier availability.
+
+Provision a **separate, vacant research ledger** and an owner-controlled inbox only after provider authorization and an approved isolation drill. Use an existing independently controlled collector UID. Give the lab group read-only access and keep the parent directory and configuration outside the research UID's writable paths. This stages an intake qualification copy and starts no provider.
+
+```bash
+collector=${APPROVED_DATA_COLLECTOR:?Use the independently approved data-only service user}
+collector_uid=$(id -u "$collector")
+test "$collector_uid" != "$(id -u "$account")"
+inbox=/srv/phoenix-approved-equity
+sudo test ! -e "$inbox"
+sudo install -d -m 2750 -o "$collector" -g "$account" "$inbox"
+equity_pilot="$lab/equity-intake"
+sudo test ! -e "$equity_pilot"
+sudo install -d -m 0700 -o "$account" -g "$account" "$equity_pilot"
+lab_py - "$equity_pilot/research.sqlite" <<'PY_EQ_INIT'
+from pathlib import Path
+import sys
+from paper_store import init
+path = Path(sys.argv[1])
+if path.exists():
+    raise SystemExit("use a vacant research ledger")
+init(path, role="research")
+PY_EQ_INIT
+```
+
+The approved collector publishes in sequence from `0000000000000001.json` via atomic rename. The file must be owned by the collector with no group or world write access. Each file is at most 1 MiB and contains `version="phoenix-equity-minute-batch/v1"`, `origin="authorized_equity"`, exact `source`, integer `sequence`, XNYS `session` as YYYY-MM-DD, and `rows`. Each row has `symbol`, `start`, `event_at`, `available_at`, `acquired_at`, `receipt` as the original receipt SHA-256, and numeric `open`, `high`, `low`, `close`, `volume`. Use explicit offsets, ordered clocks and complete minutes. Keep gaps unfilled. Approve the development partition independently before registering or polling it.
+
+```bash
+approved_day=${APPROVED_XNYS_DEVELOPMENT_DAY:?Use one independently approved unconsumed development date}
+lab_py - "$equity_pilot/research.sqlite" "$approved_day" <<'PY_EQ_PARTITION'
+from datetime import date, timedelta
+import sys
+from discovery_validation import _guard
+from experiment_store import append
+from market_time import equity_sessions
+from paper_store import db
+day = date.fromisoformat(sys.argv[2])
+if not equity_sessions(day, day + timedelta(days=1)):
+    raise SystemExit("select an approved calendar session")
+with db(sys.argv[1], True) as conn:
+    append(conn, "partition", "equity/" + day.isoformat(), {"role": "development"})
+    _guard(conn, (("equity", day.isoformat()),))
+PY_EQ_PARTITION
+source_name=${APPROVED_EQUITY_SOURCE_ID:?Use the approved collector source identifier}
+lab_py - "$equity_pilot/research.sqlite" "$inbox" "$collector_uid" "$source_name" <<'PY_EQ_POLL'
+import json, sys
+from equity_intake import EquityInbox
+from research_admission import MemoryAdmission
+ledger, inbox, uid, source = sys.argv[1:]
+print(json.dumps(EquityInbox(inbox, int(uid), source).poll(ledger, MemoryAdmission(ledger))))
+PY_EQ_POLL
+```
+
+One poll accepts at most one batch, applies a 60-second rate limit, and writes the raw records, batch digest and cursor together. Incomplete intervals stay unavailable. Corrections retain original content and clocks, keep a separate revision and quarantine affected aggregates. The research receipt records actual intake time. Three failing attempts hold the sequence for operator review. Preserve the input, ledger and status when resolving the issue.
+
+For eligible continuous research set `PHOENIX_EQUITY_INBOX`, `PHOENIX_EQUITY_COLLECTOR_UID` and `PHOENIX_EQUITY_SOURCE` only in the separately approved research service configuration. This mode reads the inbox and approved local caches, including any separately approved cross-market data. It makes no provider requests. The parallel synthetic unit stays zero-egress. An authorized collector, independently verified receipts and installed runtime evidence remain prerequisites.
 
 When the operator already has an independently approved **retained quote catalog**, the supported alternative is offline processing of newly approved batches in a distinct research-only pilot ledger. Provision the catalog, exact content-addressed tape files, originals/mapping and independent pin from the approved collector/reviewer. Keep the catalog and pins outside the worker's writable tree. Every retained source date requires an independently approved development partition in the pilot ledger. Distinct approved panel IDs are optional only when using the fixed cold-start arm. Complete any necessary dataset partition or panel admission in a separate review using the existing replay protocol. Without approved inputs and partitions stop at the synthetic result. [Input contract](../../coordination/V2_1_REPLAY.md)
 
@@ -275,7 +346,7 @@ pilot_py() {
     lab_exec /usr/bin/flock -xn "$pilot/operator.lock" "$py" -s "$@"
 }
 pilot_py -m replay_scheduler "$pilot/research.sqlite" --catalog "$catalog" --pin "$catalog_pin"
-pilot_py -m research_report "$pilot/research.sqlite" --origin retained_development --scope trend_up
+pilot_py -m research_report "$pilot/research.sqlite" --origin retained_replay --scope trend_up
 ```
 
 One scheduler invocation advances at most one action. Review its JSON and record the original catalog ID, stable queue job/experiment ID, result, debit, and independently verified receipt before the next batch. Repeat the same invocation until the pending queue and delivery settle. Use the catalog entry's scope for the report. `waiting` or `idle` may be correct and never count as a new experiment. `blocked` requires review. A catalog change is a separate approved handoff after the prior pending experiment is settled. Timing, outcome attribution and distinct input counts matter more than a heartbeat. Synthetic and retained-development reports have different provenances.
@@ -341,7 +412,7 @@ lab_py portable_research.py restore "$restored" --disposable --archive "$receive
 sudo -u "$account" cat "$restored/status.json"
 ```
 
-The retained replay pilot must keep its **research ledger and experience journal together**, the immutable catalog/tapes, original receipts and independent pins. Wait for pilot work to settle, then snapshot both SQLite files under the same pilot lock. The following command is only for that isolated replay pilot. It copies no production data.
+The retained replay pilot must keep its **research ledger and experience journal together**, the immutable catalog/tapes, original receipts and independent pins. Record pending jobs, exact debits, delivered prefixes and quarantine reasons with the restore evidence. Wait for pilot work to settle, then snapshot both SQLite files under the same pilot lock. The following command is only for that isolated replay pilot. It copies no production data.
 
 ```bash
 pilot_snapshot="$lab/archives/retained-$(date -u +%Y%m%dT%H%M%SZ)"

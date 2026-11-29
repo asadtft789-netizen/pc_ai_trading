@@ -31,6 +31,9 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
     from research_experience import sync_experience
+    if (getattr(ingest, 'equity_inbox', None) is not None and ingest.equity_inbox.origin == "synthetic"
+            and research_origin != "synthetic"):
+        raise ValueError("synthetic equity input requires a synthetic research tick")
     train, test = ingest.get_train_test_split()
     with db(path, True) as c:
         put(c, 'ingestion_diagnostics', json.dumps(ingest.diagnostics))
@@ -217,24 +220,22 @@ def run_role(args, s, path):
     log.addHandler(handler)
     logging.getLogger().addHandler(logging.NullHandler())
     if args.role == 'research':
+        from replay_scheduler import configured as configured_replay
+        if configured_replay() is not None:
+            raise ValueError("managed replay requires a complete reviewed recovery contract; use the isolated pilot")
         from data_ingestor import DataIngestor
         from llm_mutator import LLMMutator
-        ingest = DataIngestor(s, None, observation_path=path)
+        from equity_intake import configured as configured_equity
         from research_admission import MemoryAdmission
         admission = MemoryAdmission(path)
+        ingest = DataIngestor(s, None, observation_path=path, equity_inbox=configured_equity(), admission=admission)
         mut = LLMMutator(s)
         from transfer_service import configured_research
         transfer = configured_research()
-        from replay_scheduler import advance as advance_replay, configured as configured_replay
-        replay_catalog = configured_replay()
-
-        def replay_poll(research_path):
-            return advance_replay(research_path, replay_catalog, admission=admission)
 
         def tick():
             return research_tick(path, s, ingest, mut, admission,
-                                 outcome_intake=transfer.poll if transfer else None,
-                                 replay_poll=replay_poll if replay_catalog else None)
+                                 outcome_intake=transfer.poll if transfer else None)
     else:
         from executor import StrategyExecutor, AlpacaPaper
         from transfer_service import configured_supervisor

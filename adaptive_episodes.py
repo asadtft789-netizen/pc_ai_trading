@@ -127,7 +127,7 @@ def receive_rows(*args, **kwargs):
     raise ExperimentIntegrityError('unverified replay packet admission requires an independent source proof')
 
 
-def _receive_verified(c, experiment, origin, scope, rows, archive, verification):
+def _receive_verified(c, experiment, origin, scope, rows, archive, verification, source_group):
     """Apply verified evidence and checkpoint in the scheduler's research transaction."""
     from experience_replay import comparable_net
 
@@ -140,7 +140,9 @@ def _receive_verified(c, experiment, origin, scope, rows, archive, verification)
           'an earlier unverified stream cannot authorize scheduled learning')
     append(c, SCHEDULED, experiment, dict(origin=domain, archive=archive, replay_origin=origin,
                                          scope=scope, verification=verification))
-    dependence_group = digest(['replay-archive/v2', archive])
+    # Existing partial streams retain the original receipt identity. The new
+    # source record supplies normalized grouping in cross-experiment reports.
+    dependence_group = existing['dependence_group'] if existing else source_group
     append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
                                       dependence_group=dependence_group))
     install_memory(c)

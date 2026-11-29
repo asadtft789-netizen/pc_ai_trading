@@ -1,14 +1,15 @@
-"""Reproduce open scheduler availability and overlap findings on disposable fixtures."""
+"""Run the independent scheduler availability and overlap closeout regressions."""
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import unittest
 
 from adaptive_episodes import RECEIPT
 from experiment_store import append
 from paper_store import db, get, init
 from replay_catalog import Catalog, VERSION, approval_bytes
-from replay_scheduler import BATCH, advance
+from replay_scheduler import BATCH, DELIVERED, advance
 from test_replay_scheduler import ADMITTED, approved, scenario
 
 DAY = "2026-11-25"
@@ -36,18 +37,25 @@ def blocked_delivery(root):
 
     with db(research, True) as c:
         append(c, "partition", f"equity/{DAY}", {"role": "development"})
-    assert [tick()["state"] for _ in range(2)] == ["registered", "completed"]
+    first = tick()["job"]
+    assert tick()["state"] == "completed"
     with db(research, True) as c:
         append(c, "consumption", f"equity/{DAY}", {"fixture": True})
-    observed = [tick() for _ in range(3)]
+    observed = [tick() for _ in range(4)]
     with db(research) as c:
         # Independently exercise admission for the unrelated approved entry.
         assert catalog.tape(c, entries[1])
         jobs, = c.execute("SELECT count(*) FROM research_jobs WHERE batch=?", (BATCH,)).fetchone()
         receipts, = c.execute("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)).fetchone()
         reserved = get(c, "development_reserved/" + NOW.date().isoformat())
+        terminal = c.execute("SELECT 1 FROM experiment_records WHERE kind=? AND id=?", (DELIVERED, first)).fetchone()
+        unauthorized = c.execute("SELECT 1 FROM experiment_records WHERE kind=? AND id LIKE ?",
+                                 (RECEIPT, observed[0]["experiment"] + "/%")).fetchone()
     print(f"blocked head probe: {[r['state'] for r in observed]}, jobs={jobs}, receipts={receipts}, debits={reserved}")
-    return all(r["state"] == "blocked" and "consumed" in r["reason"] for r in observed) and jobs == 1 and receipts == 0
+    assert [r["state"] for r in observed] == ["quarantined", "registered", "completed", "delivered"]
+    assert "consumed" in observed[0]["reason"] and terminal and not unauthorized
+    assert (jobs, receipts, int(reserved)) == (2, 3, 2)
+    return False
 
 
 def archive_aliases(root):
@@ -62,7 +70,18 @@ def archive_aliases(root):
             WHERE kind='loss' """))
     print(f"identical market tape in two approved archives: {groups} dependence groups across {losses} losses")
     assert len(net) == 1
-    return groups == 2
+    assert groups == 1
+    return False
+
+
+class ReplayCloseoutFindings(unittest.TestCase):
+    def test_consumed_head_does_not_block_later_work(self):
+        with TemporaryDirectory() as tmp:
+            self.assertFalse(blocked_delivery(Path(tmp)))
+
+    def test_archive_aliases_share_one_source_group(self):
+        with TemporaryDirectory() as tmp:
+            self.assertFalse(archive_aliases(Path(tmp)))
 
 
 def main():

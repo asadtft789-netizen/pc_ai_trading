@@ -1,9 +1,11 @@
 """Bounded replay work, verification and delivery in the shared research queue."""
 from dataclasses import asdict, replace
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import time
 
 from experience_discovery import discovery_arm, discovery_ticks
@@ -13,14 +15,17 @@ from experiment_store import append, needed, read
 from feature_discovery import SEARCH, TRIAL, advance_search, implementation as discovery_implementation
 from feature_discovery_panel import PANEL
 from learning_loop import digest
-from paper_store import db
+from paper_store import db, get, put
+from research_consumers import ResearchRetry, sqlite_contended
 from replay_catalog import Catalog, KINDS, ReplayRejected, check, guard, replay_rules
+from replay_dependence import retain as retain_dependence
 from replay_layout import BATCH, VERSION, replay_store_path as _state_path
 from replay_verification import VERSION as PROOF_VERSION, verify
 from research_jobs import BATCH_SECONDS, WorkerBusy, heavy_worker, install_jobs, job_record, register_job, run_next
 from research_spec import StrategySpec
 
 DELIVERED = "replay_scheduler_delivery"
+RETRY = "replay_delivery_retry/"
 INVESTIGATE = "replay_scheduler_investigation"
 PAGE = 24
 DISCOVERY_LIMIT = 8
@@ -107,7 +112,7 @@ def _tape(path, catalog, request, entries):
             prior = job_record(c, parent)
             settled = read(c, DELIVERED, parent)
             follow = read(c, INVESTIGATE, parent)
-        check(prior is not None and settled and follow and prior["request"] == _base_request(
+        check(prior is not None and settled and settled["state"] == "delivered" and follow and prior["request"] == _base_request(
               catalog, entry, arm, selection), "follow-up differs from its verified root experiment")
     check(request == _base_request(catalog, entry, arm, selection, parent), "changed registered replay plan")
     return tape
@@ -125,15 +130,48 @@ def _evaluate(path, catalog, request):
     return verify(store, result, approved, arms, assumptions, request, scratch=store.parent)
 
 
-def _next_delivery(c):
-    return c.execute("""SELECT id FROM research_jobs j WHERE batch=? AND state='completed' AND NOT EXISTS
+def _next_delivery(c, pin, now):
+    return c.execute("""SELECT j.id,retry.k FROM research_jobs j
+        LEFT JOIN meta retry ON retry.k=? || j.id
+        WHERE j.batch=? AND j.state='completed' AND json_extract(j.request,'$.catalog')=?
+        AND COALESCE(json_extract(retry.v,'$.next_at'),0)<=? AND NOT EXISTS
         (SELECT 1 FROM experiment_records WHERE kind=? AND id=j.id)
-        ORDER BY terminal_seq LIMIT 1""", (BATCH, DELIVERED)).fetchone()
+        ORDER BY retry.k IS NOT NULL,j.terminal_seq LIMIT 1""", (RETRY, BATCH, pin, now, DELIVERED)).fetchone()
 
 
-def _deliver(path, catalog, identity, *, limit=PAGE, expect=None):
+def _deliver(path, catalog, identity, *, limit=PAGE, expect=None, scheduled_at=None):
+    # Hold the worker fence through the quarantine write so two pollers cannot
+    # make contradictory learning and delivery decisions.
     with heavy_worker(path):
-        return _deliver_verified(path, catalog, identity, limit=limit, expect=expect)
+        try:
+            return _deliver_verified(path, catalog, identity, limit=limit, expect=expect)
+        except ReplayRejected as error:
+            if scheduled_at is None:
+                raise
+            from adaptive_episodes import checkpoint
+
+            with db(path, True) as c:
+                job = job_record(c, identity)
+                proof = job["result"]
+                state = {"state": "quarantined", "reason": str(error),
+                         "experiment": proof["experiment"], "verification": digest(proof),
+                         "journal": proof["journal"], "rows": checkpoint(c, proof["experiment"]),
+                         "at": scheduled_at}
+                previous = read(c, DELIVERED, identity)
+                if previous is None:
+                    append(c, DELIVERED, identity, state)
+                    previous = state
+            return {**previous, "job": identity, "applied": 0}
+        except (ResearchRetry, TimeoutError, ConnectionError, sqlite3.OperationalError) as error:
+            if scheduled_at is None or isinstance(error, sqlite3.OperationalError) and not sqlite_contended(error):
+                raise
+            with db(path, True) as c:
+                key = RETRY + identity
+                attempts = min(json.loads(get(c, key, "{}")).get("attempts", 0) + 1, 6)
+                status = {"attempts": attempts, "next_at": scheduled_at + min(60 * 2**(attempts - 1), 1800),
+                          "reason": type(error).__name__}
+                put(c, key, json.dumps(status))
+            return {"state": "retry_wait", "job": identity, **status}
 
 
 def _deliver_verified(path, catalog, identity, *, limit, expect):
@@ -142,6 +180,9 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
     entries = catalog.entries()
     with db(path) as c:
         job = job_record(c, identity)
+        terminal = read(c, DELIVERED, identity)
+    if terminal and terminal["state"] == "quarantined":
+        raise ReplayRejected(terminal["reason"])
     check(job is not None and job["batch"] == BATCH and job["state"] == "completed",
           "a completed replay queue verification is required")
     request, proof = job["request"], job["result"]
@@ -149,6 +190,8 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
     rules = replay_rules(request["assumptions"])
     arms = tuple(Arm(**arm) for arm in request["arms"])
     store = _state_path(path)
+    if not store.exists():
+        raise ResearchRetry("replay journal temporarily unavailable")
     try:
         rebuilt = verify(store, None, tape, arms, rules, request, scratch=store.parent)
     except (KeyError, ValueError) as exc:
@@ -161,7 +204,7 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
         check(job["request"] == request and job["result"] == proof, "queued replay proof changed before intake")
         entry = _entry(catalog, request, catalog.entries())
         # Source bytes are checked on every delivery, inside the protected-period transaction.
-        catalog.tape(c, entry)
+        source_tape = catalog.tape(c, entry)
         check(proof["version"] == PROOF_VERSION and proof["request"] == digest(request)
               and proof["tape"] == entry["tape"], "missing or changed independent replay proof")
         experiment = proof["experiment"]
@@ -178,8 +221,10 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
         check([[row["id"], row["body_hash"]] for row in rows[:limit]] == expected
               and (end < len(proof["rows"]) or len(rows) == len(expected)),
               "replay evidence differs from independent verification")
+        source_group = retain_dependence(c, experiment, source_tape, entry)
         outcome = _receive_verified(c, experiment, request["origin"], request["scope"], rows[:limit],
-                                    entry["archive"], digest(proof))
+                                    entry["archive"], digest(proof), source_group)
+        c.execute("DELETE FROM meta WHERE k=?", (RETRY + identity,))
         if end == len(proof["rows"]):
             append(c, DELIVERED, identity, {"state": "delivered", "verification": digest(proof),
                                             "experiment": experiment, "rows": end})
@@ -191,6 +236,9 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
 
 
 def pull(path, replay_store, experiment, origin, scope, catalog, *, limit=PAGE, expected_archive=None):
+    from recovery_admission import PRIVATE
+
+    check(not any(root in Path(path).resolve().parents for root in PRIVATE), "managed replay recovery is incomplete")
     check(Path(replay_store).resolve() == _state_path(path).resolve(), "unexpected scheduled replay store")
     with db(path) as c:
         row = c.execute("""SELECT id,json_extract(request,'$.archive') FROM research_jobs WHERE batch=? AND state='completed'
@@ -201,7 +249,7 @@ def pull(path, replay_store, experiment, origin, scope, catalog, *, limit=PAGE, 
     return {key: result[key] for key in ("checkpoint", "applied")}
 
 
-def _register(path, catalog, entry, request, *, now):
+def _register(path, entry, request, *, now):
     identity = _request_id(request)
     with db(path, True) as c:
         guard(c, entry)
@@ -214,46 +262,60 @@ def _register(path, catalog, entry, request, *, now):
                             deadline=now + BATCH_SECONDS, now=now)
 
 
-def _plan(path, catalog, entries, admission, clock):
-    for entry in entries.values():
-        archive = entry["archive"]
-        root_id = digest([VERSION, archive, "baseline"])
-        follow_id = digest([VERSION, archive, "entry_latency_sensitivity"])
-        with db(path, True) as c:
-            guard(c, entry)
-            root = job_record(c, root_id)
-            follow = read(c, INVESTIGATE, root_id)
-            if root is None or (follow and job_record(c, follow_id) is None):
-                tape = catalog.tape(c, entry)
-            else:
-                continue
-        if root is not None:
-            selection = root["request"]["selection"]
-            arm = Arm(**root["request"]["arms"][0])
-            request = _base_request(catalog, entry, arm, selection, root_id)
+def _plan_entry(path, catalog, entry, admission, clock):
+    archive = entry["archive"]
+    root_id = digest([VERSION, archive, "baseline"])
+    follow_id = digest([VERSION, archive, "entry_latency_sensitivity"])
+    with db(path, True) as c:
+        root = job_record(c, root_id)
+        follow = read(c, INVESTIGATE, root_id)
+        if root is None or (follow and job_record(c, follow_id) is None):
+            tape = catalog.tape(c, entry)
         else:
-            arm, selection = _select_feature(path, entry)
-            if arm is None:
-                with db(path) as c:
-                    prefix = digest([SEARCH, entry["training_panel"], discovery_implementation()]) + "/"
-                    count = c.execute("""SELECT count(*) FROM experiment_records
-                        WHERE kind=? AND id>=? AND id<?""", (TRIAL, prefix, prefix + "~")).fetchone()[0]
-                if count >= DISCOVERY_LIMIT:
-                    continue
-                result = advance_search(path, entry["training_panel"], limit=1, admission=admission, clock=clock)
-                return {"state": "discovering", "archive": archive, "discovery": result["state"]}
-            if isinstance(arm, str):
-                arm, selection = _discovery(path, entry, tape.feature_schema, arm, selection)
-            request = _base_request(catalog, entry, arm, selection)
-        if _register(path, catalog, entry, request, now=clock()):
-            return {"state": "registered", "job": _request_id(request)}
-        return {"state": "waiting", "reason": "shared_budget_or_pending_job"}
-    return {"state": "idle"}
+            return None
+    if root is not None:
+        selection = root["request"]["selection"]
+        arm = Arm(**root["request"]["arms"][0])
+        request = _base_request(catalog, entry, arm, selection, root_id)
+    else:
+        arm, selection = _select_feature(path, entry)
+        if arm is None:
+            with db(path) as c:
+                prefix = digest([SEARCH, entry["training_panel"], discovery_implementation()]) + "/"
+                count = c.execute("""SELECT count(*) FROM experiment_records
+                    WHERE kind=? AND id>=? AND id<?""", (TRIAL, prefix, prefix + "~")).fetchone()[0]
+            if count >= DISCOVERY_LIMIT:
+                return None
+            result = advance_search(path, entry["training_panel"], limit=1, admission=admission, clock=clock)
+            return {"state": "discovering", "archive": archive, "discovery": result["state"]}
+        if isinstance(arm, str):
+            arm, selection = _discovery(path, entry, tape.feature_schema, arm, selection)
+        request = _base_request(catalog, entry, arm, selection)
+    if _register(path, entry, request, now=clock()):
+        return {"state": "registered", "job": _request_id(request)}
+    return {"state": "waiting", "reason": "shared_budget_or_pending_job"}
+
+
+def _plan(path, catalog, entries, admission, clock):
+    blocked = None
+    for entry in entries.values():
+        try:
+            result = _plan_entry(path, catalog, entry, admission, clock)
+        except (ReplayRejected, ResearchRetry) as error:
+            blocked = blocked or {"state": "blocked", "reason": str(error), "archive": entry["archive"]}
+            continue
+        if result is not None:
+            return result
+    return blocked or {"state": "idle"}
 
 
 def advance(path, catalog, *, admission, clock=time.time):
     """Run at most one queue action per poll under shared resource admission."""
-    path = Path(path)
+    from recovery_admission import PRIVATE
+
+    path = Path(path).resolve()
+    if any(root in path.parents for root in PRIVATE):
+        return {"state": "blocked", "reason": "managed replay recovery is incomplete"}
     if not admission.eligible() or shutil.disk_usage(path.parent).free < MIN_FREE_BYTES:
         return {"state": "waiting", "reason": "resource_admission"}
     store = _state_path(path)
@@ -263,21 +325,26 @@ def advance(path, catalog, *, admission, clock=time.time):
         entries = catalog.entries()
         with db(path, True) as c:
             install_jobs(c)
-            delivery = _next_delivery(c)
+            delivery = _next_delivery(c, catalog.pin, clock())
             pending = c.execute("""SELECT json_extract(request,'$.catalog') FROM research_jobs
                 WHERE batch=? AND state IN ('queued','running','retry')""", (BATCH,)).fetchone()
-        if delivery:
-            return _deliver(path, catalog, delivery[0])
+        if delivery and delivery[1] is None:
+            return _deliver(path, catalog, delivery[0], scheduled_at=clock())
         if pending:
             check(pending[0] == catalog.pin, "finish or review the prior pinned replay catalog")
             result = run_next(path, lambda request: _evaluate(path, catalog, request), batch=BATCH, clock=clock)
             return {"state": result["state"], "job": result["id"], "reason": result["reason"]} if result else {
                 "state": "waiting", "reason": "worker_busy_or_expired"}
-        return _plan(path, catalog, entries, admission, clock)
+        planned = _plan(path, catalog, entries, admission, clock)
+        if delivery and planned["state"] in ("idle", "blocked", "waiting"):
+            return _deliver(path, catalog, delivery[0], scheduled_at=clock())
+        return planned
     except WorkerBusy:
         return {"state": "waiting", "reason": "worker_busy_or_expired"}
     except ReplayRejected as error:
         return {"state": "blocked", "reason": str(error)}
+    except ResearchRetry as error:
+        return {"state": "retry_wait", "reason": str(error)}
     except (FileNotFoundError, PermissionError) as error:
         return {"state": "blocked", "reason": type(error).__name__}
 

@@ -1,5 +1,6 @@
 """Independent approval boundary for scheduled experimental quote tapes."""
 from dataclasses import dataclass
+import errno
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -17,6 +18,7 @@ from feature_discovery_panel import PANEL, scope as market_scope
 from learning_loop import digest, encode
 from market_time import equity_sessions
 from paper_store import get
+from research_consumers import ResearchRetry
 
 VERSION = "phoenix-replay-catalog/v1"
 MAX_TICKS = 1_200
@@ -42,7 +44,9 @@ def _read(path, expected, maximum):
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
-        raise ReplayRejected("approved replay artifact is unavailable") from exc
+        if exc.errno in (errno.ENOENT, errno.EACCES, errno.EAGAIN, errno.EINTR, errno.ESTALE):
+            raise ResearchRetry("approved replay artifact is temporarily unavailable") from exc
+        raise ReplayRejected("approved replay artifact is invalid or inaccessible") from exc
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= maximum, "invalid replay artifact size or type")

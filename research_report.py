@@ -4,8 +4,9 @@ import json
 
 from adaptive_research import CLAIM, EXAM, PLAN, RECEIPT, meta, records
 from experiment_store import needed, read
-from paper_store import db
-from replay_scheduler import BATCH, DELIVERED, INVESTIGATE
+from paper_store import db, get
+from replay_scheduler import BATCH, DELIVERED, INVESTIGATE, RETRY
+from replay_dependence import describe
 from research_diagnostics import questions as diagnostic_questions
 from research_memory import ORIGINS, open_questions
 
@@ -32,9 +33,18 @@ def _replays(c, origin, scope):
         delivered = read(c, DELIVERED, row['id'])
         investigation = read(c, INVESTIGATE, row['id'])
         state = row['state']
+        reason = row['reason']
+        retry = json.loads(get(c, RETRY + row['id'], '{}'))
         if state == 'completed':
-            state = 'verified and delivered' if delivered else 'awaiting verified delivery'
-        replays.append(dict(job=row['id'], parent=request['parent'], state=state, reason=row['reason'],
+            if delivered:
+                state = 'verified and delivered' if delivered['state'] == 'delivered' else 'quarantined'
+                reason = delivered.get('reason')
+            else:
+                state = 'delivery retry pending' if retry else 'awaiting verified delivery'
+                reason = retry.get('reason')
+        dependence = describe(c, delivered['experiment']) if delivered else {'relation': 'unknown', 'source': None}
+        replays.append(dict(job=row['id'], parent=request['parent'], state=state, reason=reason,
+                            dependence=dependence,
                             archive=request['archive'], scenario=request['scenario'],
                             delay=request['assumptions']['order_delay_ticks'], receipt=delivered,
                             question=investigation['question'] if investigation else None))
@@ -118,12 +128,13 @@ def render(report):
     lines = [f"# Phoenix research report ({report['origin']}, {report['scope']})",
              "", "Evidence is exploratory. Overlapping windows are dependent.", ""]
     replays = report['replay_experiments']
-    delivered = [job for job in replays if job['receipt']]
+    delivered = [job for job in replays if job['state'] == 'verified and delivered']
     n_archives = len({job['archive'] for job in delivered})
     lines.extend(["## What Phoenix has observed",
                   f"- {report['observations']} measured research observations in this scope.",
                   f"- Recent replay history shows {len(delivered)} verified experiments across "
                   f"{n_archives} approved {'archive' if n_archives == 1 else 'archives'}.",
+                  "- Replay independence is unknown. Archive and observation-group counts are descriptive.",
                   "", "## What Phoenix learned or doubts"])
     for claim in report['claims']:
         lines.extend([f"- {claim['state'].capitalize()} — {claim['claim']}",
@@ -133,6 +144,11 @@ def render(report):
                           f"{polarity} {', '.join(ids)}" for polarity, ids in claim['evidence'].items() if ids)])
     if not report['claims']:
         lines.append("- No adaptive experiment results are recorded in this scope.")
+    for job in delivered:
+        if job['dependence']['relation'] != 'unknown':
+            lines.append(f"- Replay {job['job']}: {job['dependence']['relation']}.")
+            if job['dependence'].get('other_overlap') and job['dependence']['relation'] != 'potentially overlapping inputs':
+                lines.append("  Additional experiments share source-session dates.")
     if report['attributed_episodes']:
         lines.extend(["", "## Attributed simulated decisions"])
         for evidence in report['attributed_episodes']:
@@ -150,7 +166,7 @@ def render(report):
         why = f" {REASONS[reason]}" if reason in REASONS else ""
         lines.append(f"- {row['classification']} ({reason or row['state']}) in {row['action']}."
                      f"{why} Evidence {row['evidence_id']}.")
-    failed_replays = [row for row in replays if row['state'] in ('failed', 'expired')]
+    failed_replays = [row for row in replays if row['state'] in ('failed', 'expired', 'quarantined')]
     lines.extend(f"- Replay {row['state']} ({row['reason']}). Registration {row['job']}." for row in failed_replays)
     if not (report['failures'] or failed_replays):
         lines.append("- No unsuccessful experiments in the displayed window.")
@@ -158,7 +174,7 @@ def render(report):
     lines.extend(f"- {row['action']} ({row['state']}). Registration {row['job']}."
                  for row in report['pending'])
     children = {row['parent']: row for row in replays if row['parent']}
-    waiting = [row for row in replays if row['state'] not in ('verified and delivered', 'failed', 'expired')]
+    waiting = [row for row in replays if row['state'] not in ('verified and delivered', 'failed', 'expired', 'quarantined')]
     for row in waiting:
         lines.append(f"- {row['scenario'].replace('_', ' ')} ({row['state']}). Registration {row['job']}. "
                      f"Entry delay {row['delay']} polls.")
