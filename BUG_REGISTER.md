@@ -1,5 +1,5 @@
 # Audit and regression register
-Status applies to this development branch. Open rows describe the required reproduction or verification when direct evidence is still missing. The detailed original findings are in IMPLEMENTATION_PLAN.md §8.
+The historical finding table records the earlier repair state. Current dispositions for all 24 findings are in the [implementation audit](coordination/IMPLEMENTATION_AUDIT.md#f01f24-release-disposition). Open rows describe the required reproduction or verification when direct evidence is still missing. The detailed original findings are in IMPLEMENTATION_PLAN.md §8.
 
 | ID / severity | Affected code | Reproduction and cause | Repair and verification status |
 |---|---|---|---|
@@ -46,3 +46,7 @@ The 219-test result does not close F16, the shared writable authorization bounda
 - F11/F20/F24. Research sidecar/replaced inode, real SQLite contention and stale learning projection findings have integrated rejection tests in PR #15. Systemd and live read-side qualification remain open.
 - F16/F21. Full artifact closure, three-principal approval, final fence and reuse rejection are tested. Routes use the frozen spec digest and retain the separate enrollment ID. F16 blocks production provisioning and activation.
 - F23. The stopped-source restore requires authenticated terminal authority. A detached old backup alone remains insufficient. Independently retained off-host terminal coverage and installed successor mailbox/sidecar admission remain open.
+
+## Qualification gap found during PR #16 integration
+
+The installed soak previously hashed the unit files on disk without checking whether systemd needed a reload. A run could also continue with an inactive scheduled backup or monitor timer until a freshness check detected it. The collector now refuses either case. The regression covers both conditions with the same approved file bytes. The real runtime remains an external qualification step.

@@ -1,4 +1,7 @@
 # Work-package status
+
+The original package table and integration notes below record the reviewed development milestones. The current closeout follows them.
+
 | Package | Evidence in this checkout | Remaining release work |
 |---|---|---|
 | WP0 | Baseline reproduced at the audit SHA. Oracle inventory recorded. | Reconfirm account identity, external orders and ownership before cutover. |
@@ -20,3 +23,11 @@ PR #12 combines the six pinned reviewed inputs. It incorporates the corrected po
 - WP3/WP5. Frozen compatibility, first-admission source identity, exact Decimal portfolio parity and the protected research calendar are exercised offline.
 - WP4/WP6. Synthetic authenticated provisioning, activation, independent feature intake, fake transport reconciliation and committed fill and fee intake run through the combined code. The real gateway stays GET-only. F16 remains held.
 - WP7/WP8. Private-store permissions were exercised on disposable Ubuntu. Installed systemd runtime, successor mailbox credentials and external terminal archive, off-host restore, real market/broker evidence and elapsed qualification remain open.
+
+## Engineering closeout
+
+- WP0–WP2. Baseline, private schema migration and point-in-time observation/market-time tests are complete for the exercised inputs. Production data reconstruction and current host inventory remain open.
+- WP3–WP4. Shared Decimal replay, fake-broker fencing/protection, evidence admission and mailboxes are integrated. Venue capabilities, direct order authority and real fee/protection evidence remain release gates.
+- WP5–WP6. Durable research jobs, bounded StrategySpec, frozen protocol/replay continuity, committed learning receipts and independent verification are exercised. Statistical release and real source acquisition remain held.
+- WP7. PR #16 adds role-specific mailboxes, online snapshots, archive/transport validation, installed soak collection and separate health views. Named-user and static checks pass in hosted CI. Actual installed Ubuntu lifecycle, compatibility/rollback, off-host delivery and private access remain open.
+- WP8. The candidate is release-held. Start with the disposable [operator handover](deploy/phoenix/OPERATOR_HANDOVER.md) and the [complete plan audit](coordination/IMPLEMENTATION_AUDIT.md).

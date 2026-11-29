@@ -1,6 +1,6 @@
 # Disposable Ubuntu runtime acceptance
 
-Status is unverified. Run only on an authorized fresh Ubuntu 24.04 VM with systemd as PID 1, delegated cgroup v2 CPU, memory and pids controllers, root access, Python 3.12 with venv, Git, SQLite, and util-linux. Use two reviewed full revisions that include the canonical tools and share an explicitly supported operational **and** learning schema. One must be the pinned integration candidate. Capture the two SHAs, VM identity, package lock and outputs. Use disposable data and no broker, model, monitoring or storage credentials. No production databases or network paths are needed. Prepare disposable, role-bound schema 4 evidence using the reviewed application fixtures and canonical file identities. A fresh start with no ready recovery record is expected to block. Exercise the [offline private-store cutover](RESTORE_CUTOVER.md) on those synthetic stores before the live-service tests. Copy the independently approved compatibility inventory for each target release to `/etc/phoenix/compatibility/<FULL_SHA>.json`.
+Status is unverified. Run only on an authorized fresh Ubuntu 24.04 VM with systemd as PID 1, delegated cgroup v2 CPU, memory and pids controllers, root access, Python 3.12 with venv, Git, SQLite, and util-linux. Use two reviewed full revisions that include the canonical tools and share an explicitly supported operational **and** learning schema. One must be the pinned integration candidate. Capture the two SHAs, VM identity, package lock and outputs. Use disposable data and no broker, model, monitoring or storage credentials. No production databases or network paths are needed. Prepare disposable, role-bound schema 4 evidence using the reviewed application fixtures and canonical file identities. A fresh start with no ready recovery record is expected to block. Select the candidate while canonical stores are absent, prepare the synthetic stores, then exercise the [offline private-store cutover](RESTORE_CUTOVER.md) before the live-service tests. Copy the independently approved compatibility inventory for each target release to `/etc/phoenix/compatibility/<FULL_SHA>.json`.
 
 ## Confirm the environment and stage both releases
 
@@ -105,9 +105,11 @@ state=(/var/lib/phoenix/authorization/operational.sqlite
        /var/lib/phoenix-paper-supervisor/accounts.sqlite)
 before=$(sudo sha256sum "${state[@]}")
 sudo phoenix-control rollback "$previous"
+sudo phoenix-control install-units "$previous"
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$previous"
 test "$(sudo sha256sum "${state[@]}")" = "$before"
 sudo phoenix-control activate "$candidate"
+sudo phoenix-control install-units "$candidate"
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$candidate"
 ```
 
