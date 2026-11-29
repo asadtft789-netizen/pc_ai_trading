@@ -11,6 +11,10 @@ from dashboard.strategy_status import strategy_status
 
 
 def read_view(route, arg=None, path=None):
+    projection = os.getenv("PHOENIX_DASHBOARD_PROJECTION")
+    if path is None and projection:
+        from dashboard.posted_view import read
+        return read(projection, route, arg)
     file = Path(path or os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite'))).resolve()
     with closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True, timeout=2)) as c:
         c.row_factory = sqlite3.Row

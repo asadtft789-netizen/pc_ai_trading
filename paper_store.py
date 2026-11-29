@@ -7,6 +7,7 @@ from decimal import Decimal as D
 from pathlib import Path
 from uuid import uuid4
 from sqlite_snapshot import copy_verified
+from recovery_admission import require_installed_writer
 
 SCHEMA_VERSION = 4
 
@@ -48,6 +49,8 @@ def reuse_read_snapshot(path, c):
 @contextmanager
 def db(path, write=False):
     path = Path(path).resolve()
+    if write:
+        require_installed_writer(path)
     snapshot = _read_snapshot.get()
     if not write and snapshot is not None and snapshot[0] == path:
         yield snapshot[1]
@@ -148,6 +151,7 @@ def init(path, *, role=None):
     if role not in (None, 'research', 'supervisor'):
         raise ValueError('unknown operational store role')
     path = Path(path)
+    require_installed_writer(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=10, isolation_level=None)) as c:
         c.execute('PRAGMA foreign_keys=ON')

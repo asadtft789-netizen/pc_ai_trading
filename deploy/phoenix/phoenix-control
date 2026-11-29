@@ -57,15 +57,16 @@ fi
 [[ -f "$release/.staged" && -f "$release/revision.env" ]]
 units=(phoenix-supervise.service phoenix-research.service phoenix-dashboard.service phoenix-backup.service
        phoenix-backup.timer phoenix-monitor.service phoenix-monitor.timer)
+# Release selection is offline. It never stops a running process or starts a service.
+for unit in "${units[@]}"; do
+    case $(systemctl show --value -p ActiveState "$unit") in
+        inactive|failed) ;;
+        *) echo "Phoenix units must already be stopped before changing the release." >&2; exit 78 ;;
+    esac
+done
 if [[ "$action" == install-units ]]; then
     systemd-sysusers "$release/deploy/phoenix/phoenix.conf"
-    install -d -m 0755 /var/lib/phoenix
-    install -d -m 2750 -o root -g phoenix-state /var/lib/phoenix/telemetry
-    install -d -m 2770 -o phoenix-supervisor -g phoenix-state "$state"
-    install -d -m 2750 -o phoenix-backup -g phoenix-state /var/lib/phoenix/telemetry/backup
-    install -d -m 2750 -o phoenix-monitor -g phoenix-state /var/lib/phoenix/telemetry/monitor
-    install -d -m 0700 -o phoenix-backup -g phoenix-backup /var/backups/phoenix
-    install -d -m 0700 /etc/phoenix
+    bash "$release/deploy/phoenix/private-layout.sh"
     install -d -m 0755 /etc/systemd/journald@phoenix.conf.d
     install -m 0644 "$release/deploy/phoenix/phoenix-journal.conf" /etc/systemd/journald@phoenix.conf.d/limits.conf
     for unit in "${units[@]}"; do
@@ -76,25 +77,19 @@ if [[ "$action" == install-units ]]; then
     exit 0
 fi
 
-# Release selection is offline. It never stops a running process or starts a service.
-for unit in "${units[@]}"; do
-    case $(systemctl show --value -p ActiveState "$unit") in
-        inactive|failed) ;;
-        *) echo "Phoenix units must already be stopped before changing the release." >&2; exit 78 ;;
-    esac
-done
-# A schema change needs a separate reviewed migration. Do not restore or replace the ledger here.
-if [[ -f "$state/operational.sqlite" ]]; then
-    "$release/venv/bin/python" -I - "$state/operational.sqlite" "$release" <<'PY'
-import sqlite3, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[2])
-from paper_store import SCHEMA_VERSION
-path = Path(sys.argv[1])
-with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
-    assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,), "Schema mismatch"
-    assert db.execute("SELECT v FROM meta WHERE k='schema'").fetchone() == ("hourly-paper-1",)
-PY
+# Read both candidate compatibility directions from independently reviewed release inventories.
+authorization=/var/lib/phoenix/authorization/operational.sqlite
+research=/var/lib/phoenix/research/research.sqlite
+registry=/var/lib/phoenix-paper-supervisor/accounts.sqlite
+if [[ -e "$state/operational.sqlite" || -e "$state/learning_loop.sqlite" ]]; then
+    echo "Preserve the legacy shared ledger and complete the reviewed private-state migration first." >&2
+    exit 78
+fi
+if [[ -e "$authorization" || -e "$research" || -e "${research%/*}/learning_loop.sqlite" || -e "$registry" ]]; then
+    expected="/etc/phoenix/compatibility/$sha.json"
+    [[ -f "$release/recovery_cutover.py" && -f "$expected" ]] || exit 78
+    (cd "$release" && "$release/venv/bin/python" -m recovery_cutover compatibility \
+        "$authorization" "$research" "$registry" "$expected")
 fi
 previous=$(readlink "$root/current" || true)
 [[ "$previous" != "$release" ]] || exit 0

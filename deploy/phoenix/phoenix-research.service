@@ -8,9 +8,10 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=phoenix-research
-Group=phoenix-state
+Group=phoenix-research
 WorkingDirectory=/opt/phoenix/current
-Environment=PAPER_DB=/var/lib/phoenix/state/operational.sqlite
+Environment=PHOENIX_RESEARCH_DB=/var/lib/phoenix/research/research.sqlite
+Environment=PHOENIX_SUPERVISOR_DB=/var/lib/phoenix/authorization/operational.sqlite
 Environment=PYTHON_DOTENV_DISABLED=1
 Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 EnvironmentFile=/opt/phoenix/current/revision.env
@@ -19,6 +20,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=yes
+InaccessiblePaths=/var/lib/phoenix/authorization /var/lib/phoenix-paper-supervisor
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
@@ -27,15 +29,15 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 LockPersonality=yes
 LogNamespace=phoenix
-ExecStart=/opt/phoenix/current/venv/bin/python -m main research
-ReadWritePaths=/var/lib/phoenix/state
-UMask=0007
+ExecStart=/opt/phoenix/current/venv/bin/python -m recovery_service research
+ReadWritePaths=/var/lib/phoenix/research /var/lib/phoenix/telemetry/research
+UMask=0077
 Restart=on-failure
 RestartSec=30s
 RestartPreventExitStatus=77 78
 TimeoutStopSec=25s
 EnvironmentFile=-/etc/phoenix/research-data.env
-UnsetEnvironment=PAPER_ENTRIES_ENABLED LLM_API_KEY LLM_FALLBACK_API_KEY
+UnsetEnvironment=PAPER_ENTRIES_ENABLED LLM_API_KEY LLM_FALLBACK_API_KEY ALPACA_API_KEY ALPACA_API_SECRET ALPACA_API_KEY_ID ALPACA_SECRET_KEY APCA_API_KEY_ID APCA_API_SECRET_KEY APCA_API_OAUTH_TOKEN ALPACA_OAUTH_TOKEN ALPACA_ACCESS_TOKEN PHOENIX_PAPER_ACCOUNT_ID
 MemoryHigh=288M
 MemoryMax=384M
 CPUWeight=50

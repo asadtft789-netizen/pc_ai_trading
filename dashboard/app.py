@@ -28,7 +28,7 @@ app.mount('/static', StaticFiles(directory=str(ROOT / 'static')), name='static')
 def view(route, arg=None):
     try:
         return read_view(route, arg)
-    except (sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
         raise HTTPException(503, 'Paper database unavailable') from None
 
 @app.get('/assets/plotly.js')

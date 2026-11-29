@@ -1,6 +1,6 @@
 # Disposable Ubuntu runtime acceptance
 
-Status is unverified. Run only on an authorized fresh Ubuntu 24.04 VM with systemd as PID 1, delegated cgroup v2 CPU, memory and pids controllers, root access, Python 3.12 with venv, Git, SQLite, and util-linux. Use two reviewed full revisions that include the canonical tools and share an explicitly supported operational **and** learning schema. One must be the pinned integration candidate. Capture the two SHAs, VM identity, package lock and outputs. Use disposable data and no broker, model, monitoring or storage credentials. No production databases or network paths are needed.
+Status is unverified. Run only on an authorized fresh Ubuntu 24.04 VM with systemd as PID 1, delegated cgroup v2 CPU, memory and pids controllers, root access, Python 3.12 with venv, Git, SQLite, and util-linux. Use two reviewed full revisions that include the canonical tools and share an explicitly supported operational **and** learning schema. One must be the pinned integration candidate. Capture the two SHAs, VM identity, package lock and outputs. Use disposable data and no broker, model, monitoring or storage credentials. No production databases or network paths are needed. Prepare disposable, role-bound schema 4 evidence using the reviewed application fixtures and canonical file identities. A fresh start with no ready recovery record is expected to block. Exercise the [offline private-store cutover](RESTORE_CUTOVER.md) on those synthetic stores before the live-service tests. Copy the independently approved compatibility inventory for each target release to `/etc/phoenix/compatibility/<FULL_SHA>.json`.
 
 ## Confirm the environment and stage both releases
 
@@ -22,6 +22,7 @@ previous=REPLACE_WITH_FULL_COMPATIBLE_SHA
 candidate=REPLACE_WITH_FULL_INTEGRATED_SHA
 cd "$checkout"
 sudo bash deploy/phoenix/verify-state-isolation.sh --fixture
+sudo bash deploy/phoenix/test-private-layout.sh --disposable
 sudo bash deploy/phoenix/phoenix-control stage "$checkout" "$previous"
 sudo bash deploy/phoenix/phoenix-control stage "$checkout" "$candidate"
 sudo bash deploy/phoenix/phoenix-control install-units "$candidate"
@@ -70,11 +71,11 @@ fi
 test "$(systemctl show phoenix-acceptance-memory.service -p Result --value)" = oom-kill
 ```
 
-When Agent 2's real separation is integrated and the authorization database and display snapshot exist, run the installed check. Use the final agreed paths if they differ.
+With the bound supervisor database and committed routing projection present, run the installed check. If there is no committed route, verify the dashboard reports unknown and use the scoped synthetic projection fixture to exercise filesystem permissions.
 
 ```sh
 sudo bash deploy/phoenix/verify-state-isolation.sh --installed --disposable \
-    /var/lib/phoenix/authorization/authorization.sqlite /var/lib/phoenix/research \
+    /var/lib/phoenix/authorization/operational.sqlite /var/lib/phoenix/research \
     /etc/phoenix/supervisor.env /var/lib/phoenix/telemetry/routing/status.json
 pid=$(systemctl show phoenix-supervise.service -p MainPID --value)
 sudo runuser -u phoenix-research -- test ! -r "/proc/$pid/environ"
@@ -87,7 +88,7 @@ test "$after" != "$before"
 sudo systemctl is-active phoenix-research.service
 ```
 
-Record any permission failure as a release blocker. The unmodified shared state layout is expected to fail the authorization-directory check. Review journal events and distinguish the intentionally unavailable broker from a process crash. Verify binding identities, registry records, receipt cursors and absence of any credential or external request in the acceptance artifacts.
+Record any permission failure as a release blocker. Review journal events and distinguish the intentionally unavailable broker from a process crash. Verify binding identities, registry records, receipt cursors and absence of any credential or external request in the acceptance artifacts.
 
 ## Rehearse rollback and database compatibility
 
@@ -98,29 +99,32 @@ if sudo phoenix-control rollback "$previous"; then exit 1; fi
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$candidate"
 sudo systemctl stop phoenix-backup.timer phoenix-monitor.timer phoenix-backup.service phoenix-monitor.service \
     phoenix-dashboard.service phoenix-research.service phoenix-supervise.service
-state=/var/lib/phoenix/state
-before=$(sudo sha256sum "$state/operational.sqlite" "$state/learning_loop.sqlite")
+state=(/var/lib/phoenix/authorization/operational.sqlite
+       /var/lib/phoenix/research/research.sqlite
+       /var/lib/phoenix/research/learning_loop.sqlite
+       /var/lib/phoenix-paper-supervisor/accounts.sqlite)
+before=$(sudo sha256sum "${state[@]}")
 sudo phoenix-control rollback "$previous"
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$previous"
-test "$(sudo sha256sum "$state/operational.sqlite" "$state/learning_loop.sqlite")" = "$before"
+test "$(sudo sha256sum "${state[@]}")" = "$before"
 sudo phoenix-control activate "$candidate"
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$candidate"
 ```
 
-Use the final integrated store paths if Agent 2 splits state. On a second copy of the disposable VM, with all writers stopped and the candidate selected, exercise incompatible schema refusal and verify a restore into a new directory.
+Repeat the check on a second disposable copy with the candidate active and all writers stopped. Capture a verified four-store archive before injecting the incompatible shape. Substitute the current candidate revision for `$candidate`.
 
-```sh
+```bash
+cd /opt/phoenix/current
+python=/opt/phoenix/current/venv/bin/python
 recovery=$(sudo mktemp -d /var/tmp/phoenix-acceptance.XXXXXX)
-sudo env PHOENIX_REVISION="$candidate" /opt/phoenix/current/venv/bin/python \
-    /opt/phoenix/current/backup_sets.py backup "$state/operational.sqlite" "$recovery" "$recovery/status.json"
-name=$(sudo python3.12 -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot"])' "$recovery/status.json")
-sudo sqlite3 "$state/operational.sqlite" 'PRAGMA user_version=999999;'
+sudo "$python" -m recovery_cutover snapshot "${state[0]}" "${state[1]}" "${state[3]}" \
+    "$recovery/pre-fault" "$candidate"
+sudo sqlite3 "${state[2]}" 'CREATE TABLE incompatible_learning_fixture(id INTEGER);'
 if sudo phoenix-control rollback "$previous"; then exit 1; fi
 test "$(readlink -f /opt/phoenix/current)" = "/opt/phoenix/releases/$candidate"
-sudo /opt/phoenix/current/venv/bin/python /opt/phoenix/current/backup_sets.py \
-    restore "$recovery/$name" "$recovery/restored"
-sudo sqlite3 "$recovery/restored/operational.sqlite" 'PRAGMA user_version; PRAGMA integrity_check;'
-sudo sqlite3 "$recovery/restored/learning_loop.sqlite" 'PRAGMA integrity_check;'
+sudo "$python" -m recovery_cutover restore-isolated "$recovery/pre-fault" "$recovery/readable"
+sudo sqlite3 "$recovery/readable/supervisor.sqlite" 'PRAGMA integrity_check;'
+sudo sqlite3 "$recovery/readable/learning_loop.sqlite" 'PRAGMA integrity_check;'
 ```
 
-Compare both schemas, store binding identifiers, learning receipts, experiment ledger digests, budgets, and the certificate-consumption fence with the pre-fault inventory. Require explicit learning-schema compatibility evidence because the current selector checks only the operational version. Record runtime acceptance separately from the elapsed-time soak.
+Compare all schema hashes, store IDs, account and learning bindings, learning receipts, experiment ledger digests, budgets, and certificate consumption fences with the pre-fault inventory. Perform the positive recovery generation drill using the [offline cutover procedure](RESTORE_CUTOVER.md). Record actual runtime, resource limits, restart, forward/rollback and recovery evidence separately from the elapsed-time soak.

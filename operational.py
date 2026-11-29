@@ -86,29 +86,46 @@ def status(database, backup_file):
     if backup.get("offsite") not in ("verified", "unconfigured"):
         alerts.append("offsite_backup_unhealthy")
     try:
-        with db(database) as connection:
-            schema = connection.execute("PRAGMA user_version").fetchone()[0]
-            if get(connection, "schema") != "hourly-paper-1":
-                raise ValueError("invalid database family")
-            supervisor = freshness(get(connection, "supervise_heartbeat"), 45)
-            research = freshness(get(connection, "research_heartbeat"), 3900)
-            sync = freshness(get(connection, "sync_at"), 45)
-            progress = json.loads(get(connection, "learning_progress", "{}"))
-            uncertain = connection.execute("""SELECT count(*) FROM intents
-                WHERE state IN ('reserved','dispatching','submission_unknown','reconciliation_required','unknown')""").fetchone()[0]
-            if supervisor != "current" or sync != "current" or get(connection, "snapshot") != "ok":
+        if os.getenv("PHOENIX_DASHBOARD_PROJECTION"):
+            from dashboard.posted_view import read
+            health = read(database, "health")
+            readings["database_bytes"] = {}
+            database_health = {"state": "projected", "schema": health["schema_version"],
+                               "supervisor": health["supervisor_liveness"],
+                               "research": health["research_liveness"],
+                               "reconciliation": health["reconciliation_freshness"]}
+            if health["reconciliation_freshness"] != "current" or health["snapshot"] != "ok":
                 alerts.append("broker_reconciliation_unhealthy")
-            if research != "current" or progress.get("state") == "recovery_required":
+            if health["research_liveness"] != "current":
                 alerts.append("research_unhealthy")
-            if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
-                alerts.append("learning_inputs_incomplete")
-            if uncertain:
+            if health["uncertain_orders"]:
                 alerts.append("uncertain_orders")
-            if connection.execute("SELECT 1 FROM lots WHERE CAST(qty AS REAL)>0 LIMIT 1").fetchone():
+            if health["broker_observation"].get("positions"):
                 alerts.append("position_protection_unverified")
-            database_health = {"state": "readable", "schema": schema, "supervisor": supervisor,
-                               "research": research, "reconciliation": sync}
-    except (OSError, ValueError, sqlite3.Error, AttributeError):
+        else:
+            with db(database) as connection:
+                schema = connection.execute("PRAGMA user_version").fetchone()[0]
+                if get(connection, "schema") != "hourly-paper-1":
+                    raise ValueError("invalid database family")
+                supervisor = freshness(get(connection, "supervise_heartbeat"), 45)
+                research = freshness(get(connection, "research_heartbeat"), 3900)
+                sync = freshness(get(connection, "sync_at"), 45)
+                progress = json.loads(get(connection, "learning_progress", "{}"))
+                uncertain = connection.execute("""SELECT count(*) FROM intents
+                    WHERE state IN ('reserved','dispatching','submission_unknown','reconciliation_required','unknown')""").fetchone()[0]
+                if supervisor != "current" or sync != "current" or get(connection, "snapshot") != "ok":
+                    alerts.append("broker_reconciliation_unhealthy")
+                if research != "current" or progress.get("state") == "recovery_required":
+                    alerts.append("research_unhealthy")
+                if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
+                    alerts.append("learning_inputs_incomplete")
+                if uncertain:
+                    alerts.append("uncertain_orders")
+                if connection.execute("SELECT 1 FROM lots WHERE CAST(qty AS REAL)>0 LIMIT 1").fetchone():
+                    alerts.append("position_protection_unverified")
+                database_health = {"state": "readable", "schema": schema, "supervisor": supervisor,
+                                   "research": research, "reconciliation": sync}
+    except (OSError, ValueError, sqlite3.Error, AttributeError, KeyError, TypeError):
         alerts.append("database_unavailable")
         database_health = {"state": "unavailable"}
     return {"at": now(), "resources": readings, "database": database_health,

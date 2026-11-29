@@ -193,6 +193,18 @@ def run_role(args, s, path):
             with db(path, True) as c:
                 put(c, args.role + '_heartbeat', now())
                 put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+            attempt = os.getenv('PHOENIX_RECOVERY_ATTEMPT')
+            if attempt:
+                try:
+                    from dashboard.posted_view import publish, publish_research
+                    revision = os.getenv('PHOENIX_REVISION')
+                    if args.role == 'supervise':
+                        publish(path, '/var/lib/phoenix/telemetry/dashboard/view.json',
+                                '/var/lib/phoenix/telemetry/routing/status.json', revision, attempt)
+                    else:
+                        publish_research(path, '/var/lib/phoenix/telemetry/research/view.json', revision, attempt)
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
+                    log.error("display_projection_unavailable (%s)", type(error).__name__)
             consecutive_errors = 0
         except Exception as e:
             consecutive_errors += 1
