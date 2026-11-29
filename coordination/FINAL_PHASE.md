@@ -76,3 +76,5 @@ The two operational ledgers contain exact outboxes, inboxes, receipts, provenanc
 | BLOCKED | Operational release | Requires actual disposable systemd/cgroup and rollback evidence, off-host restore, private dashboard and alert evidence, real 48-hour qualification, then separately authorized broker capability and paper assessment. |
 
 The current exporter sends confirmed fills, fees and terminal observed cancellation remainders. A late confirmation replaces the prior estimate in the canonical accounting projection. An inconsistent second confirmed fee stays blocked pending explicit provider correction provenance and the canonical accounting rule.
+
+The tested successor-reissue head is `fa3b3c322dbd041f906fbf5ea6a9bbfcaba1dbd6` with 331 application passes and no skips. The exporter regenerates unsettled facts from the prior immutable outbox under the successor binding. Research proposals must be newly attributable to current features and authority.

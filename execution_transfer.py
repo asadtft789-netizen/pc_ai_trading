@@ -145,6 +145,28 @@ def pending(c, channel):
         yield needed(c, 'transfer_outbox', identity)
 
 
+def reissue_pending(c, successor, *, published_at):
+    """Carry unsettled confirmed facts into the admitted successor channel."""
+    require(successor.kind == 'execution_fact', 'only authoritative execution facts may be reissued')
+    _role(c, successor, 'source')
+    binding = successor.binding()
+    rows = c.execute("""SELECT outbox.id FROM experiment_records outbox
+        WHERE outbox.kind='transfer_outbox' AND id NOT LIKE ? AND NOT EXISTS (
+          SELECT 1 FROM experiment_records WHERE kind='transfer_ack' AND id=outbox.id)
+        ORDER BY outbox.rowid""", (successor.identity + '/%',)).fetchall()
+    for (identity,) in rows:
+        event = needed(c, 'transfer_outbox', identity)['body']
+        previous = event['channel']
+        if any(previous[k] != binding[k] for k in ('version', 'kind', 'source', 'destination', 'account', 'policy')):
+            continue
+        before = previous['owner_generation'], previous['recovery_generation']
+        after = binding['owner_generation'], binding['recovery_generation']
+        require(all(old <= new for old, new in zip(before, after)) and before != after,
+                'transfer authority regressed')
+        stage(c, successor, fact=event['fact'], event_at=event['at'], published_at=published_at,
+              routing_generation=event['routing_generation'], payload=event['payload'])
+
+
 def receive(c, channel, packet, apply, *, checked_at):
     """Apply an event and its acknowledgment in the receiver's transaction."""
     _role(c, channel, 'destination')
