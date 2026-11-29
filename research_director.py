@@ -3,7 +3,7 @@ import hashlib
 import json
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,6 +12,7 @@ import pandas as pd
 import adaptive_research as adaptive_memory
 import adaptive_exam
 import adaptive_features
+import research_diagnostics
 
 from experiment_store import ExperimentIntegrityError, append, needed
 from historical_validation import development_equity_panel, protected_equity_sessions
@@ -41,7 +42,7 @@ def implementation():
     for name in ('research_director', 'research_memory', 'research_proposal', 'research_lab',
                  'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
                  'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store',
-                 'adaptive_research', 'adaptive_features', 'adaptive_exam'):
+                 'adaptive_research', 'adaptive_features', 'adaptive_exam', 'research_diagnostics', 'legacy_research'):
         checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
     checksum.update(adaptive_features.implementation().encode())
     return checksum.hexdigest()
@@ -239,6 +240,7 @@ def _initial(c, batch, origin, scope, observation, report, deadline, input_id, p
     unused = set(range(5))
     slots = []
     if protocol is not None:
+        diagnostics = research_diagnostics.questions(c, origin, scope, protocol)
         recent = adaptive_memory.records(c, adaptive_memory.RECEIPT, origin=origin, scope=scope, limit=64)
         yield_by_action = adaptive_memory.meta(c, origin, scope)
     for ordinal in range(5):
@@ -261,8 +263,14 @@ def _initial(c, batch, origin, scope, observation, report, deadline, input_id, p
             options = adaptive_memory.study_options(c, recent, lane, protocol,
                                                     discovery=True, question=question) if passed else [
                                                         adaptive_memory.Option('screen', lane)]
+            if passed:
+                options = [replace(option, question=option.question + research_diagnostics.weight(
+                    diagnostics, question, lane, option.action)) for option in options]
             decision, factors = adaptive_memory.pick(options, yield_by_action, mode)
             experiment, parent = decision.action, decision.parent
+            if passed:
+                question = research_diagnostics.for_action(diagnostics, question, lane, experiment)
+                context['question'] = question
             sources = adaptive_memory.motivation(c, origin, scope, question)
             citations = [row['id'] for row in sources]
             if parent:
@@ -352,7 +360,7 @@ def _next(c, batch, origin, scope, deadline, input_id):
                  context, chosen['priority'], deadline)
 
 
-def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed):
+def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed, protocol):
     if not passed:
         return _next(c, batch, origin, scope, deadline, input_id)
     if c.execute("""SELECT 1 FROM director_proposals p JOIN research_candidate_slots s ON s.id=p.slot
@@ -367,6 +375,7 @@ def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed):
     ordinal = 6 if late else 5
     mode = _mode(c, origin)
     lessons, questions = _context(c, origin, scope)
+    diagnostics = research_diagnostics.questions(c, origin, scope, protocol)
     candidates = {}
     options = []
     for row in c.execute("""SELECT p.lane,p.variant,r.job,r.evidence,r.direction,j.request,l.supporting,l.challenging
@@ -399,7 +408,8 @@ def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed):
             # is still a valid parent for a targeted single-change comparison.
             options.append(adaptive_memory.Option(action, row['lane'], row['job'],
                 novelty=4 if action == 'feature_competing' else 3 if action == 'feature_discovery' else 1,
-                question=adaptive_memory.question_weight(action, related, request['candidate_id']),
+                question=adaptive_memory.question_weight(action, related, request['candidate_id'])
+                + research_diagnostics.weight(diagnostics, related, row['lane'], action),
                 failures=_unsuccessful(c, origin, scope, input_id, row['lane']),
                 uncertainty=5 if contrary and action == 'competing'
                 else 5 if action == 'feature_competing' and row['direction'] != 'unknown'
@@ -422,6 +432,7 @@ def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed):
         return _plan(c, batch, ordinal, origin, choice.lane, 0, mode, experiment, None,
                      context, factors['score'], deadline)
     row, question = candidates[choice.parent]
+    question = research_diagnostics.for_action(diagnostics, question, choice.lane, choice.action)
     sources = adaptive_memory.motivation(c, origin, scope, question)
     context = dict(lessons=lessons, question=question, parent_evidence=row['evidence'],
                    rationale='compare one declared change with a frozen parent on matched events',
@@ -607,7 +618,7 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
             _receive(c)
             follow = None
             if job is None:
-                follow = (_next_adaptive(c, batch, origin, scope, deadline, input_id, report['adaptive']['ok'])
+                follow = (_next_adaptive(c, batch, origin, scope, deadline, input_id, report['adaptive']['ok'], protocol)
                           if adaptive else _next(c, batch, origin, scope, deadline, input_id))
         if follow:
             _materialize(path, follow, batch, origin, scope, observation, protocol, deadline, provider)

@@ -96,3 +96,43 @@ The synthetic director selected an expression comparing volume against its prior
 ### Verification
 
 The pinned base passed 343 application tests in 46.423 seconds. At the verified V2 application head all **376 tests** passed in 58.906 seconds with `python offline_suite.py` on Linux CPython 3.12.14. The focused adaptive suite passed nine tests. The integrated producer delivery suite also exercised Agent 2's restart, missing evidence, stale-receipt, partial fill and cancellation regressions. Pip dependency checks passed against the existing locked environment.
+
+## V2.1 legacy research diagnostics · 2026-11-29
+
+Base `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb`, branch `phoenix/v2-1-learning`. The old archive counts came from the operator audit. The private Oracle archive was not accessed from this workspace.
+
+### Operator runbook
+
+Use a consistent, standalone SQLite backup of the old `hourly-paper-1` database. If available, obtain a separate consistent backup of the old learning file. Use a private working directory, outside the running service and Git checkout. The importer opens snapshots read-only and rejects adjacent WAL, SHM and journal files. A private archive contains raw strategy, rule and reflection text. Restrict distribution to the aggregate report.
+
+```sh
+python -m legacy_research import /private/hourly-paper-backup.sqlite /private/legacy-diagnostics.json \
+  --learning /private/legacy-learning-backup.sqlite
+python -m legacy_research report /private/legacy-diagnostics.json
+```
+
+Omit `--learning` when that backup is unavailable. Its state remains unknown. An empty supplied sidecar is distinguished from an omitted, nonempty or unrecognized one. The archive includes the full snapshot SHA-256, original row timestamps and separate hashes for candidate definitions, trial metrics, rules and reflections. The accepted rule column is `rules.text`. The importer counts decisions and fills without copying their records. It caps each source at 64 MiB, imports at most 20,000 rows per selected table and caps the output at 32 MiB. Output is private and published atomically. An identical retry at the same path succeeds. A different archive needs its own new path.
+
+Optional staging adds only typed diagnostic questions to an existing, explicitly research-role database under its writer admission. Use a detached research ledger for this procedure. The importer itself does not open a research database.
+
+```sh
+python -m legacy_research stage /private/legacy-diagnostics.json /private/research.sqlite \
+  --origin historical --scope trend_up
+python -m research_report /private/research.sqlite --origin historical --scope trend_up
+```
+
+The research report is available after the first committed research tick. A staged scope describes where to investigate next. The raw history stays in the diagnostic archive classified as unvalidated, dependent and potentially corrupted. No rule, strategy, lesson, spend or release receipt is produced by import or staging. Run the historical stage only with independently approved development data and use `--origin synthetic` for fixtures.
+
+### Diagnostics and learning
+
+The report distinguishes fewer than 20 recorded trades, explicitly unavailable inputs, repeated source/guard/regime/cut/phase cells, measured negative metrics, mixed signs in a repeated cell, other run failures, and a gap in decision attribution or durable learning. Categories can overlap. Zero recorded fills and an empty sidecar establish what the snapshot contains. They cannot identify the root cause of inactivity. Legacy positive or negative metrics carry no performance weight.
+
+The adaptive director can use each typed question to rank a matching registered study. It keeps at most one question per finding available for a scope and excludes panels overlapping a previous registration for that finding. Older opposing results can still select a competing hypothesis on a disjoint panel after they leave the recent planner view. Reported conclusions remain tentative, contested or unresolved. The existing five proposal lanes, exploration allocation, heavy worker and daily variant budget apply.
+
+The historical-shaped synthetic fixture reproduced 78 retired candidates with 12 distinct source/guard pairs, 156 trials, 156 reflections, 78 unvalidated rules, and 184 unassigned decisions with zero fills and an empty learning file. A quarantined repetition question led the director to register a numerical feature gate on synthetic data. Its exploratory receipt cited fresh evidence and then led to a matched opposite-gate comparison. The experiment used no champion or broker fills. A separate actual Agent 2 replay with an unavailable feature generated an entry-attribution question with zero fills and no simulated win or loss.
+
+### Agent 2 integration
+
+For a newly scheduled quote replay, call `adaptive_episodes.pull_replay(research, replay_store, experiment_id, origin, scope, expected_archive=archive_id)` on each delivery, with the archive identity frozen by the schedule. Existing unscheduled V2 deliveries retain their entry point. A scheduled stream commits the archive pin with its effects and cursor, and raw fixture packets cannot enter it. Agent 2's producer and V2 endpoint retain their existing meanings. Scheduler ownership remains with Agent 2. [Coordination](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17#issuecomment-7255404172)
+
+F16 remains held. The release list stays empty and the actual Alpaca gateway remains GET-only.

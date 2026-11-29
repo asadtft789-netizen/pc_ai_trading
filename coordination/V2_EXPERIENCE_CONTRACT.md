@@ -60,3 +60,14 @@ The seven-poll partial-cancel fixture produced one buy and two protective sell f
 Alpaca stays GET-only. F16 remains active and `RELEASED_PROTOCOLS` remains empty. Independent market replay, calibrated execution assumptions and statistical release remain held.
 
 The [portable research runbook](../deploy/phoenix/PORTABLE_RESEARCH.md) starts a confined synthetic research callback, archives its stores and serves a local read-only projection. It is a separate lab workflow from the retained quote replay endpoint. It earns no installed qualification or 48-hour soak evidence.
+
+## V2.1 scheduled delivery
+
+For newly scheduled deliveries, freeze the producer experiment ID, provenance, research scope and approved retained archive identity. Pass all four to the existing verified reader, including the archive pin on every retry.
+
+```python
+pull_replay(research_path, replay_path, experiment_id, origin, scope,
+            expected_archive=approved_archive_id)
+```
+
+The CLI uses `--expected-archive`. Research commits the pin, evidence, learning effects and receipts together. The receiver checks the existing producer manifest and verifies receipt order, attribution and monetary consistency. It refuses raw-row delivery to a pinned stream and refuses retroactive pinning of an existing unpinned stream. The pin refers to the schedule's independently selected archive identity. The receiver still relies on the producer and archive admission for market-source authenticity. Legacy diagnostic imports never supply episode evidence.

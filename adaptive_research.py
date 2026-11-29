@@ -124,7 +124,8 @@ def register(c, request):
         _link(c, 'motivated_by', experiment, ('evidence', source), origin, scope)
     decision = request['context'].get('question')
     if decision:
-        _link(c, 'addresses', experiment, ('question', decision['id']), origin, scope)
+        kind = 'legacy_diagnostic_question' if decision.get('domain') == 'legacy_diagnostic' else 'question'
+        _link(c, 'addresses', experiment, (kind, decision['id']), origin, scope)
     return ident
 
 
@@ -243,6 +244,17 @@ def motivation(c, origin, scope, question=None):
     return [dict(row) for row in rows]
 
 
+def _claim_history(c, ident, window):
+    """Keep older counterexamples visible when the recent planning window rolls forward."""
+    return c.execute("""SELECT max(direction='supports') AND max(direction='challenges'),
+        max(coalesce(julianday(start)<=julianday(?) AND julianday(end)>=julianday(?),1)),
+        min(3,sum(direction='unknown')) FROM (
+            SELECT json_extract(body,'$.direction') AS direction,
+                   json_extract(body,'$.window[0]') AS start, json_extract(body,'$.window[1]') AS end
+            FROM experiment_records WHERE kind=? AND json_extract(body,'$.hypothesis_id')=?
+        )""", (window[1], window[0], RECEIPT, ident)).fetchone()
+
+
 def study_options(c, history, lane, protocol, *, discovery, question=None):
     """Use measured history to retest a specific policy instead of cycling a fixed grid."""
     window = [protocol['start'], protocol['end']]
@@ -261,18 +273,19 @@ def study_options(c, history, lane, protocol, *, discovery, question=None):
             by_parent[key] = (ident, row, parent)
     # Evaluate at most a handful of distinct parents. This enumerates tests, not generated variants.
     for ident, row, parent in list(by_parent.values())[:4]:
-        comparable = [r for _, r in history if r['hypothesis_id'] == row['hypothesis_id']]
-        conflicted = any(r['direction'] not in ('unknown', row['direction']) for r in comparable)
-        overlap = any(not disjoint(window, r['window']) for r in comparable)
-        failures = min(3, sum(r['direction'] == 'unknown' for r in comparable))
-        actions = ['competing' if conflicted else 'refinement']
+        conflicted, overlap, failures = _claim_history(c, row['hypothesis_id'], window)
+        # Reopen a head-to-head question on fresh observations. Reusing an overlapping
+        # panel can explain sensitivity, but cannot resolve a contradiction.
+        actions = ['competing' if conflicted else 'refinement'] if not overlap else []
         if discovery and lane == 1:
             actions.append('feature_discovery')
         for action in actions:
             if action != 'feature_discovery' and not optimizable(parent['spec'], action):
                 continue
-            options.append(Option(action, lane, parent=ident, novelty=2, question=(5 if conflicted else 1) + question_weight(action, question, row['candidate_id']),
-                                  uncertainty=4 if conflicted else 2, failures=failures, overlap=overlap))
+            opposing = action == 'competing'
+            options.append(Option(action, lane, parent=ident, novelty=2,
+                                  question=(5 if opposing else 1) + question_weight(action, question, row['candidate_id']),
+                                  uncertainty=4 if opposing else 2, failures=failures or 0, overlap=bool(overlap)))
     # Keep a discovery slot possible on cold start. The predicate is only generated after admission.
     if discovery and lane == 1 and len(options) == 1:
         options.append(Option('feature_discovery', lane, novelty=3, question=2, uncertainty=2))

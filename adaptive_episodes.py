@@ -12,6 +12,7 @@ from research_memory import install_memory, record_question, remember
 STREAM = 'adaptive_episode_stream'
 RECEIPT = 'adaptive_episode_receipt'
 IDENTITY = 'adaptive_episode_identity'
+SCHEDULED = 'adaptive_scheduled_replay/v1'
 
 
 def _need(value, reason):
@@ -122,7 +123,11 @@ def _check_pair(c, experiment, identity, body):
 
 
 def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None):
-    """Commit a bounded replay page atomically, with content and sequence checks."""
+    """Admit contract fixtures. Scheduled streams require the producer reader."""
+    return _receive_rows(path, experiment, origin, scope, rows, dependence_group=dependence_group)
+
+
+def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, scheduled_archive=None):
     if not _is_sha(experiment) or origin not in ('synthetic', 'retained_development'):
         raise ValueError('invalid experimental replay binding')
     if not isinstance(rows, (list, tuple)) or len(rows) > 100:
@@ -134,8 +139,15 @@ def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None
 
     with db(path, True) as c:
         _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
+        existing = read(c, STREAM, experiment)
+        scheduled = read(c, SCHEDULED, experiment)
+        if scheduled_archive is None:
+            _need(scheduled is None, 'scheduled stream requires pinned producer replay intake')
+        else:
+            _need(existing is None or scheduled is not None, 'cannot schedule a previously unpinned replay stream')
+            append(c, SCHEDULED, experiment, dict(origin=domain, archive=scheduled_archive,
+                                                  replay_origin=origin, scope=scope))
         if dependence_group is None:
-            existing = read(c, STREAM, experiment)
             dependence_group = existing['dependence_group'] if existing else experiment
         _need(_is_sha(dependence_group), 'invalid experimental dependence group')
         append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
@@ -180,8 +192,8 @@ def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None
     return dict(checkpoint=cursor, applied=applied)
 
 
-def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100):
-    """Read the published replay feed from a distinct disposable store."""
+def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, expected_archive=None):
+    """Read verified producer evidence. New schedules supply their retained archive pin."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError('invalid replay receipt limit')
     if Path(path).samefile(replay_store):
@@ -191,13 +203,14 @@ def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100):
     manifest = read_manifest(replay_store, experiment)
     _need(manifest.get('endpoint') == ENDPOINT and manifest.get('origin') == origin
           and manifest.get('claim') == 'experimental_simulation_only', 'replay origin or endpoint mismatch')
+    _need(expected_archive is None or expected_archive == manifest['archive'], 'scheduled replay archive mismatch')
 
     with db(path) as c:
         after = checkpoint(c, experiment)
-    return receive_rows(path, experiment, origin, scope,
-                        list(read_evidence(replay_store, experiment, after=after, limit=limit)),
-                        dependence_group=digest(['replay-archive/v2', manifest['archive']]))
-
+    return _receive_rows(path, experiment, origin, scope,
+                         list(read_evidence(replay_store, experiment, after=after, limit=limit)),
+                         dependence_group=digest(['replay-archive/v2', manifest['archive']]),
+                         scheduled_archive=expected_archive)
 
 
 def main():
@@ -209,8 +222,10 @@ def main():
     parser.add_argument('experiment')
     parser.add_argument('--origin', required=True, choices=('synthetic', 'retained_development'))
     parser.add_argument('--scope', required=True)
+    parser.add_argument('--expected-archive', help='archive identity from the replay schedule')
     args = parser.parse_args()
-    print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope)))
+    print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope,
+                                expected_archive=args.expected_archive)))
 
 
 if __name__ == '__main__':
