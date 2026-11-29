@@ -8,7 +8,7 @@ import json
 from paper_store import key, now
 
 
-ORIGINS = ('historical', 'paper', 'shadow', 'synthetic')
+ORIGINS = ('historical', 'paper', 'shadow', 'synthetic', 'retained_replay')
 KINDS = ('observation', 'experiment', 'win', 'loss', 'abstention', 'rejection', 'degradation')
 DIRECTIONS = ('supports', 'challenges', 'unknown')
 DEFAULT_UNCERTAINTY = 'Observational association. Independence, costs and generalization require retesting.'

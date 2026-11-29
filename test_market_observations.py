@@ -109,6 +109,25 @@ class Observations(unittest.TestCase):
                 with self.subTest(query=query), self.assertRaises(sqlite3.IntegrityError):
                     c.execute(query)
 
+    def test_replace_cannot_overwrite_raw_observation_or_receipt(self):
+        row = dict(open=10, high=12, low=8, close=11, volume=654, feed='fixture',
+                   received_at='2025-01-01T11:00:00Z')
+        with db(self.path, True) as c:
+            record_observation(c, 'AAPL', 't', row)
+        with db(self.path, True) as c:
+            for query in (
+                'INSERT OR REPLACE INTO bars SELECT symbol,t,o,h,l,c,1 FROM bars',
+                '''REPLACE INTO bar_versions SELECT symbol,t,content_hash,o,h,l,c,1,feed,interval_kind,
+                   interval_start,interval_end,'2025-01-01T12:00:00Z',original FROM bar_versions''',
+            ):
+                with self.subTest(query=query), self.assertRaisesRegex(sqlite3.IntegrityError,
+                                                                       'immutable market history'):
+                    c.execute(query)
+        with db(self.path) as c:
+            self.assertEqual(c.execute('SELECT v FROM bars').fetchone()[0], 654)
+            self.assertEqual(tuple(c.execute('SELECT v,received_at FROM usable_bars').fetchone()),
+                             (654, row['received_at']))
+
     def test_regimes_consume_same_data_independently_and_route_once(self):
         frame = enrich(raw_frame(28))
         train, test = frame.iloc[:21], frame.iloc[21:]

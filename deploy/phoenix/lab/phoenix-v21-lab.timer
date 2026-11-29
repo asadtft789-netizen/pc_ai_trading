@@ -1,0 +1,11 @@
+[Unit]
+Description=Phoenix V2.1 parallel research cadence
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=30min
+AccuracySec=10s
+Unit=phoenix-v21-lab.service
+
+[Install]
+WantedBy=timers.target

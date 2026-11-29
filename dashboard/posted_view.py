@@ -13,7 +13,7 @@ RESEARCH = ("strategy", "strategies", "regime", "rules", "symbols", "lessons")
 RESEARCH_HEALTH = ("research_liveness", "research", "learning_sequence", "learning_progress",
                    "research_scopes", "development_batches", "data_watermarks", "failures",
                    "research_health", "research_at", "research_format", "consumer_status",
-                   "outcome_receipts", "tick_status")
+                   "outcome_receipts", "tick_status", "learning_alerts")
 MAX_BYTES = 4 * 1024 * 1024
 
 
@@ -106,7 +106,7 @@ def read(path, route, arg=None):
         research = {"research_liveness": "unknown", "research_health": "unknown",
                     "research_at": None, "learning_sequence": None, "learning_progress": {},
                     "research_scopes": {}, "consumer_status": {}, "outcome_receipts": None,
-                    "tick_status": {"state": "unknown"}}
+                    "tick_status": {"state": "unknown"}, "learning_alerts": []}
         if research_file:
             try:
                 report = checked(research_file, 3900)["report"]

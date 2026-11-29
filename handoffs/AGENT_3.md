@@ -62,3 +62,81 @@ The final branch starts from the recorded coordination head `d80563be79834f99729
 ### Verification
 
 The recorded baseline passed 296 application tests. The final application head passed 319 out of 319 in 36.254 seconds with `python offline_suite.py` on Linux CPython 3.12.14. All 35 versions in `requirements-verified.txt` matched, and `pip check` passed. The final focused command was `python offline_suite.py test_posted_view test_research_outcomes test_research_contention test_research_campaign_handoff test_learning_admission` and passed 16 tests. A first transfer fixture failed because it changed the original event timestamp on reissue and passed an order object to the fake fill interface. A later fixture exposed the exact scientific-notation Decimal string used for a confirmed price. The final path preserves the original timestamp and accepts bounded exact decimal text. The suite uses synthetic data and mock providers. No Oracle operation, deployment, credential exposure, broker order or release action occurred.
+
+## V2 adaptive research intelligence · 2026-11-29
+
+This branch starts from `f3de74df13a4bb22f9c2ace0c81e5f6543eda9fd`. It retains Agent 1's expression engine and standalone discovery worker from `74be8cc56a8654b882d213edf6573174fbe98504` and Agent 2's experimental episode producer from `a7bdff0dc09fe5a948eb225d15fcb1597ff5148d`. The verified application head is `98ff2792b75e56db689dee96959644883d4c5d6a`.
+
+### Experiment selection and memory
+
+The research tick enables `phoenix-adaptive-planner/v2`. Five logical lanes consider cold screens, a precise refinement of a prior eligible policy, opposing predicates and mathematical feature gates. The planner records why it chose a study, including its question and evidence sources, anticipated uncertainty reduction, novelty, overlap, previous failures, observed worker time and measured information yield. The existing lane and exploration schedule is still charged through the existing reservation method. Discovery evaluates inside the same heavy worker and charges the same UTC 100-variant budget. The daemon does not invoke a separate Agent 1 search batch for these requests. There are no paid provider calls.
+
+Requests freeze the precise predicate change and an unchanged comparator before evaluation. The exploratory paired endpoint has its own version. The original next-open V1/V2 and frozen campaign meanings retain their existing endpoint definitions. Mathematical gate experiments remain exploratory and outside prospective nomination. The adapter uses Agent 1's expression language, content identity, units, bounded history and deterministic evaluator. It binds the evaluator source, requires original historical receipts by the scheduling deadline, preserves protected boundaries, and leaves later information unavailable. These automatic gates use same-instrument OHLCV. Agent 1's separate frozen-panel engine supports peer features.
+
+An immutable hypothesis stores its claim, scope, source identity, uncertainty and falsification conditions. Relationships connect observations, strategies, mathematical features, experiments, questions and evidence. Measured disagreements create explicit conflict links, and follow-up comparisons can put competing hypotheses on the same events. Operational failures, missing data and no meaningful difference leave uncertainty visible. The planner gives an informative rejection credit and excludes overlapping observations from independent information counts. These counts and heuristic priorities carry no statistical or causal interpretation.
+
+### Attributed episode intake
+
+`adaptive_episodes.pull_replay` reads a separate replay database through Agent 2's public manifest and evidence readers. It verifies the experiment, origin, immutable row identities, hashes, contiguous sequence and matched episode references, then commits research effects and receipts together. A repeated page is a no-op. An altered, missing or differently scoped stream fails closed. The caller supplies a fixed research scope for the tape. The producer manifest establishes synthetic or retained-development origin. A completed simulated loss, an unfilled attempt, an intentional abstention and missing decision evidence retain different classifications. A measured advantage of an entering arm over an abstaining arm raises a missed-opportunity question using the pair. It yields no extra win. This intake is an explicit offline command against retained experimental data.
+
+### Offline examples
+
+Use `requirements-verified.txt` and disposable SQLite databases. Run the complete synthetic demonstration with the actual director, Agent 1 expression evaluator and Agent 2 episode feed.
+
+```sh
+python offline_suite.py test_adaptive_research
+python -m adaptive_episodes RESEARCH.sqlite REPLAY.sqlite EXPERIMENT_SHA --origin synthetic --scope trend_up
+python -m research_report RESEARCH.sqlite --origin synthetic --scope trend_up
+```
+
+The uptake example uses the ID returned by `experience_replay.run_replay`. Repeat the command to process the next page of up to 100 rows. The report shows claims and uncertainty, evidence references, attributed decisions, unsuccessful tests, pending work and unresolved questions. It lists independent information yield, overlap, inconclusive attempts and the latest daily frozen-fixture examination. The examination uses isolated synthetic data and does not supply production lessons.
+
+The synthetic director selected an expression comparing volume against its prior rolling mean. The registered gate comparison supported its scoped hypothesis on that fixture, and the next study compared its opposite gate. On a disjoint panel Phoenix replaced an initial screen with a one-clause refinement citing the earlier evidence. In a separate actual V2 replay, attributed cost and fill receipts produced the exact simulated loss `-0.0309697625` USD. A paired positive-entry fixture produced a missed-opportunity question and one win. Market profitability, external data quality, installed resource usage and causal attribution remain unverified. F16 stays held, the statistical protocol allowlist stays empty and Alpaca remains GET-only.
+
+### Verification
+
+The pinned base passed 343 application tests in 46.423 seconds. At the verified V2 application head all **376 tests** passed in 58.906 seconds with `python offline_suite.py` on Linux CPython 3.12.14. The focused adaptive suite passed nine tests. The integrated producer delivery suite also exercised Agent 2's restart, missing evidence, stale-receipt, partial fill and cancellation regressions. Pip dependency checks passed against the existing locked environment.
+
+## V2.1 legacy research diagnostics · 2026-11-29
+
+Base `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb`, branch `phoenix/v2-1-learning`. The old archive counts came from the operator audit. The private Oracle archive was not accessed from this workspace.
+
+### Operator runbook
+
+Use a consistent, standalone SQLite backup of the old `hourly-paper-1` database. If available, obtain a separate consistent backup of the old learning file. Use a private working directory, outside the running service and Git checkout. The importer opens snapshots read-only and rejects adjacent WAL, SHM and journal files. A private archive contains raw strategy, rule and reflection text. Restrict distribution to the aggregate report.
+
+```sh
+python -m legacy_research import /private/hourly-paper-backup.sqlite /private/legacy-diagnostics.json \
+  --learning /private/legacy-learning-backup.sqlite
+python -m legacy_research report /private/legacy-diagnostics.json
+```
+
+Omit `--learning` when that backup is unavailable. Its state remains unknown. An empty supplied sidecar is distinguished from an omitted, nonempty or unrecognized one. The archive includes the full snapshot SHA-256, original row timestamps and separate hashes for candidate definitions, trial metrics, rules and reflections. The accepted rule column is `rules.text`. The importer counts decisions and fills without copying their records. It caps each source at 64 MiB, imports at most 20,000 rows per selected table and caps the output at 32 MiB. Output is private and published atomically. An identical retry at the same path succeeds. A different archive needs its own new path.
+
+Optional staging adds only typed diagnostic questions to an existing, explicitly research-role database under its writer admission. Use a detached research ledger for this procedure. The importer itself does not open a research database.
+
+```sh
+python -m legacy_research stage /private/legacy-diagnostics.json /private/research.sqlite \
+  --origin historical --scope trend_up
+python -m research_report /private/research.sqlite --origin historical --scope trend_up
+```
+
+The research report is available after the first committed research tick. A staged scope describes where to investigate next. The raw history stays in the diagnostic archive classified as unvalidated, dependent and potentially corrupted. No rule, strategy, lesson, spend or release receipt is produced by import or staging. Run the historical stage only with independently approved development data and use `--origin synthetic` for fixtures.
+
+### Diagnostics and learning
+
+The report distinguishes fewer than 20 recorded trades, explicitly unavailable inputs, repeated source/guard/regime/cut/phase cells, measured negative metrics, mixed signs in a repeated cell, other run failures, and a gap in decision attribution or durable learning. Categories can overlap. Zero recorded fills and an empty sidecar establish what the snapshot contains. They cannot identify the root cause of inactivity. Legacy positive or negative metrics carry no performance weight.
+
+The adaptive director can use each typed question to rank a matching registered study. It keeps at most one question per finding available for a scope and excludes panels overlapping a previous registration for that finding. Older opposing results can still select a competing hypothesis on a disjoint panel after they leave the recent planner view. Reported conclusions remain tentative, contested or unresolved. The existing five proposal lanes, exploration allocation, heavy worker and daily variant budget apply.
+
+The historical-shaped synthetic fixture reproduced 78 retired candidates with 12 distinct source/guard pairs, 156 trials, 156 reflections, 78 unvalidated rules, and 184 unassigned decisions with zero fills and an empty learning file. A quarantined repetition question led the director to register a numerical feature gate on synthetic data. Its exploratory receipt cited fresh evidence and then led to a matched opposite-gate comparison. The experiment used no champion or broker fills. A separate actual Agent 2 replay with an unavailable feature generated an entry-attribution question with zero fills and no simulated win or loss.
+
+### Agent 2 integration
+
+The [integrated scheduler](../coordination/V2_1_REPLAY.md) binds both retained and synthetic runs to the independent catalog. It rebuilds the journal before receipt admission under the shared worker fence. Use `pull_replay(..., catalog=approved_catalog, expected_archive=archive_id)` to resume a known scheduled stream by hand. The approved archive pin, verified effects and cursor commit together. Older unpinned streams remain available for audit. This interface has one learning path and the independent offline auditor is read-only.
+
+F16 remains held. The release list stays empty and the actual Alpaca gateway remains GET-only.
+
+## Final autonomous learning closeout
+
+The [final learning handoff](FINAL_LEARNING_CLOSEOUT.md) records the integrated discovery-to-verified-replay exercise, the report defects reproduced on `2d827d8`, the measured competing latency follow-up and the operator procedure for pinning, importing and reconciling the detached Oracle archive.

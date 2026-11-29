@@ -93,16 +93,21 @@ def require_research_environment():
 class DataIngestor:
     """Handles fetching market data and identifying market regimes."""
 
-    def __init__(self, settings: Settings, memory: MemoryManager, observation_path=None):
+    def __init__(self, settings: Settings, memory: MemoryManager, observation_path=None, *,
+                 equity_inbox=None, admission=None):
         from alpaca.data.historical import CryptoHistoricalDataClient
         self.settings = settings
         self.memory = memory
         self.observation_path = observation_path
+        self.equity_inbox = equity_inbox
+        self.admission = admission
+        if equity_inbox is not None and (observation_path is None or admission is None):
+            raise ValueError("equity intake requires a research ledger and resource admission")
         self.diagnostics = []
         require_research_environment()
         if settings.alpaca.api_key or settings.alpaca.api_secret:
             raise ValueError('broker credentials are forbidden in research settings')
-        self.crypto_client = CryptoHistoricalDataClient()
+        self.crypto_client = None if equity_inbox else CryptoHistoricalDataClient()
 
     def fetch_bars(
         self, symbols: List[str], timeframe: TimeFrame, start: datetime, end: datetime
@@ -114,6 +119,8 @@ class DataIngestor:
 
         dfs = []
 
+        if getattr(self, 'equity_inbox', None) is not None:
+            raise EquityFeedUnavailable("configured inbox uses approved cached market observations")
         if equities:
             raise EquityFeedUnavailable('fresh equity observations require an independent data-only feed')
 
@@ -196,8 +203,19 @@ class DataIngestor:
             raise ValueError('as_of requires an explicit offset')
         end = end.tz_convert('UTC')
         start = (end - pd.Timedelta(days=train_days + test_days + 5)).normalize()
-        cache = self._cached_intervals(start, end)
         self.diagnostics = []
+        inbox = getattr(self, 'equity_inbox', None)
+        if inbox is not None:
+            status = inbox.poll(self.observation_path, self.admission, clock=end.timestamp)
+            self.diagnostics.append({'equity_data_only': status})
+        cache = self._cached_intervals(start, end)
+        if inbox is not None:
+            if cache.empty:
+                return pd.DataFrame(), pd.DataFrame()
+            frame = enrich(cache)
+            cut = end - pd.Timedelta(days=test_days)
+            times = frame.index.get_level_values('timestamp')
+            return frame.loc[times <= cut], frame.loc[times > cut]
         parts = []
         equities = list(dict.fromkeys([*self.settings.universe.equities, 'SPY', 'QQQ']))
         for symbols, equity in ((equities, True), (self.settings.universe.cryptos, False)):

@@ -59,3 +59,62 @@ PR #16 at `296c9103d8e40a242a494ad0ca2ec432851bcd5b` fast-forwarded the candidat
 Application head `107c146c37bc7f49e2285a331fe6fc21de13d176` adds refusal when systemd needs a daemon reload or a required timer is inactive. All 343 pinned application tests passed locally in 30.839 seconds without skips, including the expanded soak regression. Pip check passed. The pinned dependency audit reported no known vulnerabilities and Gitleaks v8.24.3 found no leaks in the source tree and integration commit range. Local Bash and JavaScript syntax passed. The local static systemd parser could not run because this Debian container has a read-only runtime filesystem and disallows the required socket credential option. Hosted Ubuntu supplies that static check. The lockfile SHA-256 is `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4`.
 
 The PR #12 head is the operator pin. [The engineering acceptance matrix](coordination/FINAL_PHASE.md#final-closeout) distinguishes software evidence, the repaired qualification gap and blocked runtime and statistical gates. The installed runtime, rollback, off-host authority and external release steps remain pending. The first closeout hosted run also skipped the encrypted local fixture because the runner lacked rclone. CI now installs the Ubuntu rclone fixture dependency and records its version. The pinned PR links the resulting hosted run.
+
+## Phoenix V2 portable research
+
+Base `f3de74df13a4bb22f9c2ace0c81e5f6543eda9fd`. The portable source fingerprint for the measurements was `c13313d9fbea9a6fb46e700fb80969c6254104d0a949e5683d67f2a6e4119c51`. CPython 3.12.14 used the unchanged `requirements-verified.txt` pin with SHA-256 `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4`. Pip check passed.
+
+Two sequential, new Linux sessions completed all 13 synthetic ticks, using affinity limited to two CPUs, one numerical-library thread and a 384 MiB address-space limit. The development container cgroup had a 16 GiB memory cap. The table records a single run per profile.
+
+| Measure | Repeated full ingestion | Delta ingestion |
+|---|---:|---:|
+| Observation rows given to the writer | 17,628 | 1,482 |
+| Observation phase CPU seconds | 1.091 | 0.146 |
+| Director CPU seconds | 11.777 | 11.409 |
+| Learning sidecar CPU seconds | 0.652 | 0.640 |
+| Experience consumer CPU seconds | 0.093 | 0.084 |
+| Whole-process elapsed seconds | 16.513 | 15.128 |
+| Peak worker RSS | 90,152 KiB | 90,064 KiB |
+| Final logical SQLite bytes | 3,624,960 | 3,624,960 |
+| Retained feature panel bytes | 514,373 | 514,373 |
+| Terminal experiment jobs | 90 | 90 |
+| Jobs per minute from whole-process wall | 327 | 357 |
+| Learning receipts | 84 | 84 |
+
+The committed job IDs, requests, outcomes and evidence identities matched across profiles. Each run recorded 8 supporting, 38 challenging and 44 inconclusive exploratory outcomes. These measurements describe the synthetic worker in isolation. Small-host co-tenancy and production performance remain unverified.
+
+The initial paired export regression found that `sqlite3.Row` values were passed to the tuple-based SQLite integrity verifier. The portable inventory now verifies each store through a read-only SQLite connection with tuple rows. Focused coverage exercised a real killed worker, restart with frozen identities, reserved but unmaterialized proposal continuation, paired export and restore, rejection of a wrong manifest pin or changed sidecar bytes, competing-writer rejection and the read-only loopback projection. See the [portable research procedure](deploy/phoenix/PORTABLE_RESEARCH.md).
+
+The first full run found a dashboard startup race. The readiness announcement preceded the listen socket, and the client could connect too early. The server now announces the OS-assigned loopback port only after binding. The focused suites are `python offline_suite.py test_portable_research test_research_director test_research_resilience`. The complete regression command is `python offline_suite.py`.
+
+Installed synthetic callback runtime is blocked. The available development host was Debian 13 with PID 1 `tail`. No authorized systemd-capable Ubuntu VM was available. The isolated transient-unit procedure is supplied for an approved disposable Ubuntu host. These synthetic ticks earn no elapsed 48-hour installed qualification.
+
+## Phoenix V2 combined candidate
+
+The combined portable restore fixture first rejected the adaptive planner's valid synthetic records. The integration now admits the five exact adaptive record kinds only when their immutable bodies carry synthetic origin. Protected records, unknown kinds and historical records still reject export. The interrupted-worker regression exports and restores the actual adaptive records and resumes the original session. A separate regression interrupts adaptive reservation materialization and verifies that the same slot identities return on restart.
+
+The named V2 replay and learning fixtures include the independent first-admission probes, a resumed canonical tape, separately timed discovery feature receipts, and identical legacy next-open replay results for all five endpoint variants tested. The test commands and simulated measurements are in the [V2 protocol](coordination/V2_EXPERIENCE_CONTRACT.md). The exact combined test and CI runs are linked from [draft PR #17](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17).
+
+## Phoenix V2.1 scheduled experience
+
+The successor applies two source/journal comparisons to protect first learning. A coherent fabricated gain passed the arithmetic probe but failed exact regeneration, including when the detached terminal proof was rewritten. Other fixtures exercised the real research callback from autonomous discovery through verified receipts, a durable latency investigation without a champion, worker contention, the existing UTC budget, source pin mismatch, bars-only rejection and protection added after execution. The independent 40% target-coverage probe now abstains before charging a slot. See the [V2.1 protocol](coordination/V2_1_REPLAY.md) and the pinned candidate results in [PR #17](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17).
+
+## Phoenix V2.1 parallel runtime
+
+Started from `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb` and tested on CPython 3.12.14 with the unchanged `requirements-verified.txt` SHA-256 `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4`. Pip check, JavaScript syntax and the runbook's Bash syntax checks passed.
+
+The complete integrated V2.1 synthetic fixture at solver source fingerprint `040e15103d65289eeccd64eba0341537c177f5dcd8292714192d88c3d58c5815` completed 13 ticks with one-CPU affinity and a 384 MiB address-space ceiling. Process elapsed time was 13.415 seconds, measured research tick CPU was 11.701 seconds, peak worker RSS was 91,036 KiB, and final SQLite storage was 4,689,920 bytes. It recorded 91 terminal experiments and 84 learning receipts. The adaptive database included 55 hypotheses, 91 plans, 91 results and 973 relationship records. The independent-manifest verifier and restore preserved checkpoint, outcomes, learning receipt count and source identity. Debian development cgroup capacity was 16 GiB. The one-CPU/address limit measurement establishes worker performance on that runner. It supplies no Oracle co-tenancy or 256 MiB systemd-cgroup result.
+
+Focused command was `python offline_suite.py test_v21_runtime test_posted_view test_portable_research test_research_resilience`. The tests cover a live WAL and retained copy, credential-free process output, pinned legacy migration, memory pause before work, five-minute recovery, nested cgroup headroom, host CPU admission, projected alerts and restoration. The benchmark first exposed a missing import in the completed-tick signal. It was fixed and the full-tape and archive checks were repeated.
+
+The developer runtime had Debian PID 1 `tail`. Local systemd static parser attempts were blocked by read-only `/run` and sandbox socket restrictions. The hosted workflow checks the parallel unit definitions with executable stubs. Actual installed Ubuntu service/cgroup behavior, legacy reconciliation on Oracle, phone access, independent off-host restore and a genuine elapsed soak require operator evidence. The [V2.1 runbook](deploy/phoenix/V2_1_RUNTIME.md) contains the separate procedures.
+
+## Final runtime closeout
+
+Started at the integrated `2d827d8ece7b35aff657aa4329bef9d15f4091f6`. The baseline scheduler, admission, projection and archive command passed 45 tests. Three focused reproductions then showed that the projection omitted scheduled replay and cross-market discovery, that portable archives rejected typed quarantined diagnostic questions, and that the managed backup published success despite a replay sidecar outside its four-store boundary. The fixes now report blocked or retrying consumers apart from heartbeat, preserve only validated synthetic diagnostic references and refuse incomplete managed backup and terminal authority. Registered replay work also blocks an incomplete terminal seal when the separate sidecar is absent. A fresh, replay-disabled managed set retains the original four-store verified path.
+
+Use `python offline_suite.py test_replay_scheduler test_discovery_scheduler test_v21_replay_admission test_v21_runtime test_posted_view test_legacy_archive test_legacy_research test_portable_research test_recovery_cutover` for focused verification. The diagnostic archive remains independently retained. It grants neither activation nor recovery authority.
+
+Measured on Debian 13 with one-CPU affinity, single numerical threads and 384 MiB address space. The pinned CPython 3.12.14 environment passes pip check and retains the dependency digest `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4`. The 13-tick portable source fingerprint `5cc475f532da59774711e4a3348d8d1261a3e53c78f594ce1087ebed862d2658` took 12.443 seconds wall, 10.904 seconds of measured research CPU and 91,388 KiB peak RSS. It produced 87 terminal jobs, 84 learning receipts and used 4,608,000 logical SQLite bytes. Three separate scheduler scenarios, including the actual discovery-to-receipt callback and interrupted resume, took 1.921 seconds wall, 1.806 seconds of process CPU and 93,832 KiB peak RSS under the same limits. The development cgroup allowed 16 GiB. The measurements supply no Oracle co-tenancy or actual systemd/cgroup enforcement evidence.
+
+Installed Ubuntu, actual legacy account/host status, Android access, independent off-host restore, fresh data intake and the genuine 48-hour soak remain external. The managed equity adapter and complete replay authority archive remain deployment gates. See the [final runtime handover and checklist](deploy/phoenix/FINAL_RUNTIME_HANDOVER.md).

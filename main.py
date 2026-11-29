@@ -1,5 +1,6 @@
 """Two independent processes: hourly research and a short-cadence paper supervisor."""
 import argparse
+from contextlib import nullcontext
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from config import Settings
-from paper_store import init, db, put, now, retain_wal_files
+from paper_store import init, db, get, put, now, retain_wal_files
 from paper_order_policy import WriterBusy, writer_lock
 from executor import PAPER
 from learning_runtime import LearningRecoveryRequired, observe_new_bars
@@ -24,25 +25,35 @@ ROOT = Path(__file__).resolve().parent
 
 
 def research_tick(path, settings, ingest, mutator, admission=None, *,
-                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None):
+                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None,
+                  observation_batch=None, measure_phase=nullcontext, replay_poll=None):
     from research import ingest_observations, review
     from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
     from research_experience import sync_experience
+    if (getattr(ingest, 'equity_inbox', None) is not None and ingest.equity_inbox.origin == "synthetic"
+            and research_origin != "synthetic"):
+        raise ValueError("synthetic equity input requires a synthetic research tick")
     train, test = ingest.get_train_test_split()
     with db(path, True) as c:
         put(c, 'ingestion_diagnostics', json.dumps(ingest.diagnostics))
     results = {}
     by_time = {}
-    if not train.empty or not test.empty:
-        ingest_observations(path, train, test)
+    if observation_batch is None:
+        observation_batch = train, test
+    elif research_origin != 'synthetic':
+        raise ValueError('observation overrides require an explicitly synthetic research tick')
+    if any(not part.empty for part in observation_batch):
+        with measure_phase('observations'):
+            ingest_observations(path, *observation_batch)
     if outcome_intake is not None:
         results['supervisor_outcomes'] = run_consumer(path, 'supervisor_outcomes', lambda: outcome_intake(path))
         if results['supervisor_outcomes'].get('state') == 'store_unavailable':
             return dict(results, tick=unavailable('consumer_store'))
     # A sidecar recovery incident must not suppress other research consumers.
     try:
-        results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
+        with measure_phase('learning'):
+            results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         if isinstance(exc, sqlite3.Error):
             if sqlite_contended(exc):
@@ -58,6 +69,12 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         labels, summary = point_in_time_regimes(frame)
         equity = ~labels.index.get_level_values('symbol').str.contains('/', regex=False)
         by_time = {t.isoformat(): label for t, label in labels[equity].groupby(level='timestamp').first().items()}
+        if by_time:
+            from research_signals import observe
+            cut = max(by_time)
+            symbols = frame.xs(pd.Timestamp(cut), level='timestamp').index
+            with db(path, True) as c:
+                observe(c, cut, by_time[cut], (symbol for symbol in symbols if '/' not in symbol))
         for scope in REGIMES:
             regime = dict(summary, label=scope, observed_regime=summary['label'], observed_by_time=by_time)
             if admission is not None and not admission.eligible():
@@ -74,20 +91,30 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     else:
         results['ingestion'] = 'insufficient_history'
     from campaign_evidence import expire_campaigns
+    scheduled_replay = (('experimental_replay', lambda: replay_poll(path)),) if replay_poll else ()
     consumers = (
+        *scheduled_replay,
         ('closed_campaigns', lambda: expire_campaigns(path)),
         ('experience', lambda: sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)),
         ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
-                                    provider=proposal_provider, admission=admission)),
+                                    provider=proposal_provider, admission=admission, adaptive=True)),
     )
+    if research_origin == 'historical':
+        from discovery_scheduler import discovery_tick
+        consumers += (('cross_market_discovery', lambda: discovery_tick(path, settings, train, admission=admission)),)
     for name, consume in consumers:
-        results[name] = run_consumer(path, name, consume)
+        with measure_phase(name):
+            results[name] = run_consumer(path, name, consume)
         if isinstance(results[name], dict) and results[name].get('state') == 'store_unavailable':
             results['tick'] = unavailable('consumer_store')
             return results
     try:
         with db(path, True) as c:
             put(c, 'research_scope_status', json.dumps(results))
+            if by_time:
+                cut = max(by_time)
+                if cut > get(c, 'research_completed_review_tick', ''):
+                    put(c, 'research_completed_review_tick', cut)
     except sqlite3.OperationalError as error:
         if not sqlite_contended(error):
             raise
@@ -193,11 +220,15 @@ def run_role(args, s, path):
     log.addHandler(handler)
     logging.getLogger().addHandler(logging.NullHandler())
     if args.role == 'research':
+        from replay_scheduler import configured as configured_replay
+        if configured_replay() is not None:
+            raise ValueError("managed replay requires a complete reviewed recovery contract; use the isolated pilot")
         from data_ingestor import DataIngestor
         from llm_mutator import LLMMutator
-        ingest = DataIngestor(s, None, observation_path=path)
+        from equity_intake import configured as configured_equity
         from research_admission import MemoryAdmission
         admission = MemoryAdmission(path)
+        ingest = DataIngestor(s, None, observation_path=path, equity_inbox=configured_equity(), admission=admission)
         mut = LLMMutator(s)
         from transfer_service import configured_research
         transfer = configured_research()

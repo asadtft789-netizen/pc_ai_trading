@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 from paper_store import db, get, now
+from research_signals import ALERTS
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -78,7 +79,8 @@ def research_alerts(liveness, progress, consumers, tick=None):
         alerts.append("research_unhealthy")
     if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
         alerts.append("learning_inputs_incomplete")
-    if any(report.get("state") in ("retry_pending", "retry_wait", "store_unavailable") or report.get("failures", 0)
+    if any(report.get("state") in ("retry_pending", "retry_wait", "store_unavailable", "blocked", "failed")
+           or report.get("failures", 0)
            for report in consumers.values()):
         alerts.append("research_consumer_unhealthy")
     return alerts
@@ -111,6 +113,7 @@ def status(database, backup_file):
                 alerts.append("broker_reconciliation_unhealthy")
             alerts.extend(research_alerts(health["research_liveness"], health.get("learning_progress", {}),
                                           health.get("consumer_status", {}), health.get("tick_status")))
+            alerts.extend(sorted(ALERTS.intersection(health.get("learning_alerts", []))))
             if health["uncertain_orders"]:
                 alerts.append("uncertain_orders")
             if health["broker_observation"].get("positions"):
@@ -131,6 +134,10 @@ def status(database, backup_file):
                 consumers = {k: json.loads(v) for k, v in connection.execute(
                     "SELECT k,v FROM meta WHERE k GLOB 'research_consumer/*'")}
                 alerts.extend(research_alerts(research, progress, consumers))
+                from research_signals import evaluate
+                alerts.extend(evaluate(connection, progress, {key.split('/')[-1]: value for key, value in
+                                                               consumers.items()},
+                                       json.loads(get(connection, "research_scope_status", "{}"))))
                 if uncertain:
                     alerts.append("uncertain_orders")
                 if connection.execute("SELECT 1 FROM lots WHERE CAST(qty AS REAL)>0 LIMIT 1").fetchone():

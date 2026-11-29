@@ -18,6 +18,7 @@ from uuid import uuid4
 from backup_sets import NAME, digest, keep_names
 from paper_store import now
 from operational import write_status
+from replay_layout import BATCH as REPLAY_BATCH, replay_store_path
 from sqlite_snapshot import copy_connection, copy_verified, verify
 from statistical_recovery import experiment_state_digest
 import transfer_archive
@@ -26,6 +27,20 @@ from learning_loop import digest as record_digest
 FILES = ("supervisor.sqlite", "research.sqlite", "learning_loop.sqlite", "accounts.sqlite")
 from recovery_admission import CONTROL, advancing_fence
 HEX = re.compile(r"[0-9a-f]{64}")
+
+
+class ReplayArchiveUnavailable(ValueError):
+    """The existing authority format cannot preserve a scheduled replay ledger."""
+
+
+def check_replay_coverage(path, connection=None):
+    replay = replay_store_path(path)
+    if any(os.path.lexists(str(replay) + suffix) for suffix in ("", "-wal", "-shm", "-journal")):
+        raise ReplayArchiveUnavailable("managed backup lacks replay sidecar coverage")
+    if connection is not None and connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='research_jobs'").fetchone():
+        if connection.execute("SELECT 1 FROM research_jobs WHERE batch=? LIMIT 1", (REPLAY_BATCH,)).fetchone():
+            raise ReplayArchiveUnavailable("managed backup lacks registered replay coverage")
 
 
 def require(condition, message):
@@ -48,6 +63,8 @@ def inspect(stores, supervisor_path, *, sealed=False):
     schemas, metadata, experiments, order_coverage = {}, {}, {}, {}
     for name, path in stores.items():
         with closing(sqlite3.connect(uri(path, sealed=sealed), uri=True)) as connection:
+            if name == FILES[1]:
+                check_replay_coverage(path, connection)
             verify(connection)
             schemas[name] = schema(connection)
             if name in FILES[:2]:
@@ -169,6 +186,7 @@ def live_transfer(stores):
 def snapshot(stores, destination, revision):
     """Seal a store set with all writers stopped. Never replace existing files."""
     require(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, "exact source revision required")
+    check_replay_coverage(stores[FILES[1]])
     needed = sum(path.stat().st_size + (wal.stat().st_size if (wal := Path(str(path) + "-wal")).exists() else 0)
                  for path in stores.values())
     require(shutil.disk_usage(destination.parent).free >= 2 * needed + (1 << 30), "insufficient backup space")
@@ -488,6 +506,7 @@ def online_snapshot(control, live, destination, revision):
     require(shutil.disk_usage(destination.parent).free >= 2 * needed + (1 << 30), "insufficient backup space")
     with open_lease(control, exclusive=False), tempfile.TemporaryDirectory(
             dir=destination.parent, prefix=".online-") as folder:
+        check_replay_coverage(live[FILES[1]])
         gate = status(control)
         identities = file_identities(live)
         require(gate["state"] == "ready" and gate.get("files") == identities,
@@ -530,6 +549,7 @@ def online_snapshot(control, live, destination, revision):
         require(file_identities(live) == identities, "live store file replaced during backup")
         require(transfer_archive.inventory(live_transfer(live)) == packets,
                 "transfer publications changed during online capture")
+        check_replay_coverage(live[FILES[1]])
         pin = seal_bundle(live, staging, revision, artifacts, packets, online=True)
         load_bundle(staging, pin)
         staging.rename(destination)
@@ -570,6 +590,8 @@ def scheduled(control, live, root, output, revision):
             report.update(state="verified", verified_at=now(), snapshot=destination.name,
                           manifest_sha256=pin)
             prune_scheduled(root, clock)
+    except ReplayArchiveUnavailable:
+        report["reason"] = "replay_archive_coverage_missing"
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         report["reason"] = "recovery_busy" if isinstance(exc, BlockingIOError) else type(exc).__name__
     write_status(output, report)

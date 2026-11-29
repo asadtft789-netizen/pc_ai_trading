@@ -5,6 +5,10 @@ from paper_store import db, key, now
 def import_rules(path, legacy):
     with db(legacy) as c:
         rows = c.execute('select id,rule_text from rules order by id').fetchall()
+    return retain_unattributed(path, rows)
+
+
+def retain_unattributed(path, rows):
     with db(path, True) as c:
         for r in rows:
             rid = key('legacy', r[0], r[1])

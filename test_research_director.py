@@ -154,6 +154,20 @@ class DirectorCycleTests(unittest.TestCase):
                                 for q in open_questions(c, "synthetic", "trend_up")))
         self.assertEqual(self.run_director(), cycle)
 
+    def test_restart_resumes_reserved_proposals_without_resetting_identity(self):
+        with patch('research_director._materialize', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.run_director()
+        with db(self.path) as c:
+            prior = dict(c.execute('SELECT slot,ordinal FROM director_proposals'))
+            self.assertEqual(len(prior), 5)
+        with patch('research_director.run_exam', side_effect=AssertionError('exam already persisted')):
+            result = self.run_director()
+        self.assertEqual(result['jobs'], {'completed': 7})
+        with db(self.path) as c:
+            self.assertEqual(dict(c.execute('SELECT slot,ordinal FROM director_proposals WHERE ordinal<5')), prior)
+            self.assertEqual(c.execute('SELECT count(*) FROM director_receipts').fetchone()[0], 7)
+
     def test_registry_excludes_reserved_dates_before_observation_and_features(self):
         session, = equity_sessions(date(2025, 11, 28), date(2025, 11, 29))
         times = pd.to_datetime(session.cuts, unit="s", utc=True)

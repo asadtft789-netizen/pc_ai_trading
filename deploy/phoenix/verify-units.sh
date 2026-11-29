@@ -4,8 +4,8 @@ set -euo pipefail
 units=$(realpath "$(dirname "$0")")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for input in "$units"/*.service "$units"/*.timer; do
-    sed -e 's#^ExecStart=/opt/phoenix/current/venv/bin/python #ExecStart=/usr/bin/true #' \
+for input in "$units"/*.service "$units"/*.timer "$units"/lab/*.service "$units"/lab/*.timer; do
+    sed -E 's#^ExecStart=/opt/phoenix(-v2-lab)?/current/venv/bin/python .*#ExecStart=/usr/bin/true#' \
         "$input" > "$work/${input##*/}"
 done
 systemd-analyze verify "$work"/*.service "$work"/*.timer

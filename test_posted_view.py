@@ -92,16 +92,34 @@ class PostedViewTests(unittest.TestCase):
                 self.assertEqual(read(packet, "health")["research_liveness"], "unknown")
                 self.assertIsNone(read(packet, "hourly")[0]["lessons"])
                 research.write_bytes(current)
-                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete", "learning_data_damaged",
                                  "research_consumer_unhealthy"} <= set(status(packet, backup)["alerts"]))
                 with db(learner, True) as connection:
                     put(connection, "learning_progress", '{"state":"completed"}')
                     put(connection, "research_consumer/director", '{"state":"completed","failures":0}')
                 publish_research(learner, research, revision, "confirmed")
-                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete", "learning_data_damaged",
                                  "research_consumer_unhealthy"}.isdisjoint(status(packet, backup)["alerts"]))
                 publish_research(learner, research, revision, "confirmed",
                                  live={"director": {"state": "store_unavailable", "status_persisted": False},
                                        "tick": {"state": "store_unavailable"}})
                 self.assertIn("research_consumer_unhealthy", status(packet, backup)["alerts"])
                 self.assertEqual(read(packet, "health")["research_liveness"], "current")
+                # A consumer can finish its call and still have rejected provenance.
+                with db(learner, True) as connection:
+                    put(connection, "research_scope_status", json.dumps({
+                        "experimental_replay": {"state": "blocked", "reason": "fixture_pin"},
+                        "cross_market_discovery": {"state": "waiting", "reason": "fixture_inputs"},
+                    }))
+                    put(connection, "research_consumer/experimental_replay", '{"state":"completed"}')
+                publish_research(learner, research, revision, "confirmed")
+                health = read(packet, "health")
+                self.assertEqual(health["research_liveness"], "current")
+                self.assertEqual(health["consumer_status"]["experimental_replay"]["state"], "blocked")
+                self.assertEqual(health["research_scopes"]["cross_market_discovery"]["state"], "waiting")
+                self.assertIn("research_consumer_unhealthy", status(packet, backup)["alerts"])
+                publish_research(learner, research, revision, "confirmed", live={
+                    "experimental_replay": {"state": "idle"},
+                    "cross_market_discovery": {"state": "retry_pending", "failures": 1},
+                })
+                self.assertEqual(read(packet, "health")["research_health"], "consumer_retry")
