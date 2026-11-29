@@ -101,3 +101,7 @@ The [V2 discovery validation handoff](V2_DISCOVERY_VALIDATION.md) pins the new p
 ## V2.1 validation continuation
 
 The [V2.1 validation and operator handoff](V2_1_VALIDATION.md) records the retained replay admission boundary, the Oracle screening diagnosis, matched adequacy reporting and the independent owner integration checks.
+
+## Final V2.1 scientific acceptance
+
+The [pinned scientific closeout](FINAL_SCIENTIFIC_ACCEPTANCE_V2_1.md) records integrated boundary checks, the operator benchmark commands and the separate research and release verdicts.

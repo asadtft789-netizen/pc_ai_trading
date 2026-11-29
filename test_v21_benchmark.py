@@ -10,8 +10,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import development_benchmark
+import discovery_validation
 from development_benchmark import VERSION, run_benchmark
 from discovery_adequacy import _interval_diagnostics, trade_adequacy
 from discovery_exam import DESIGN, MODELS, exam_inputs
@@ -93,6 +95,22 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(other["adequacy"]["search"]["overlapping_prior_trials"], 6)
         with db(self.ledger) as c:
             self.assertEqual(read(c, "v21_benchmark_result", other["identity"]), other)
+
+    def test_engine_revision_registers_a_distinct_immutable_benchmark(self):
+        first = self.run_plan()
+        implementation = discovery_validation._implementation()
+        newer = {**implementation, "numpy": "fixture-runtime-revision"}
+        with patch.object(discovery_validation, "_implementation", return_value=newer):
+            second = self.run_plan()
+            self.assertEqual(self.run_plan(), second)
+        self.assertNotEqual(first["identity"], second["identity"])
+        self.assertNotEqual(first["study"]["identity"], second["study"]["identity"])
+        self.assertEqual(first["study"]["inputs"], second["study"]["inputs"])
+        self.assertEqual(second["adequacy"]["search"]["overlapping_prior_trials"], 6)
+        with db(self.ledger) as c:
+            stored = read(c, "v21_benchmark_plan", second["identity"])
+            self.assertEqual(stored["implementation"]["predictive_engine"], newer)
+            self.assertEqual(read(c, "v21_benchmark_result", first["identity"]), first)
 
     def test_consumed_dependency_denied_before_file_open(self):
         with db(self.ledger, True) as c:
