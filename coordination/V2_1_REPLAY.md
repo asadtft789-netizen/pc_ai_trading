@@ -36,6 +36,17 @@ Evidence uses `historical` for existing proxy results, `synthetic` for fixtures,
 
 Use the [independent operator audit](../handoffs/V2_1_VALIDATION.md) for a previously retained replay. It has read-only research access. The scheduler is the only V2.1 path that writes replay learning receipts.
 
+## Reviewed V2.1 inputs
+
+| Area | Pinned input |
+| --- | --- |
+| Legacy archive and cross-market discovery | PR #22 at `896ca374e2f81276c5c49a83f6ca1758274d2770` |
+| Independent verification, benchmark and diagnostics | PR #23 at `4c11f6f6ab972066486d020969bf457b176ac408` |
+| Adaptive learning and legacy quarantine | PR #24 at `d24586e2cf8d101adfa254684bb858eee94722d6` |
+| Portable runtime and separate operator qualification | PR #25 at `b2dded690ed9488dc5f5e376c9289c5390eade1e` |
+
+The [parallel runtime runbook](../deploy/phoenix/V2_1_RUNTIME.md) keeps the disposable lab separate from the installed authority path. Synthetic fixture measurements and static unit validation supply no credit toward installed or elapsed qualification.
+
 ## Reproduction and gates
 
 ```sh

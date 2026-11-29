@@ -98,6 +98,7 @@ The named V2 replay and learning fixtures include the independent first-admissio
 ## Phoenix V2.1 scheduled experience
 
 The successor applies two source/journal comparisons to protect first learning. A coherent fabricated gain passed the arithmetic probe but failed exact regeneration, including when the detached terminal proof was rewritten. Other fixtures exercised the real research callback from autonomous discovery through verified receipts, a durable latency investigation without a champion, worker contention, the existing UTC budget, source pin mismatch, bars-only rejection and protection added after execution. The independent 40% target-coverage probe now abstains before charging a slot. See the [V2.1 protocol](coordination/V2_1_REPLAY.md) and the pinned candidate results in [PR #17](https://github.com/asadtft789-netizen/pc_ai_trading/pull/17).
+
 ## Phoenix V2.1 parallel runtime
 
 Started from `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb` and tested on CPython 3.12.14 with the unchanged `requirements-verified.txt` SHA-256 `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4`. Pip check, JavaScript syntax and the runbook's Bash syntax checks passed.
