@@ -90,6 +90,9 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
                                     provider=proposal_provider, admission=admission, adaptive=True)),
     )
+    if research_origin == 'historical':
+        from discovery_scheduler import discovery_tick
+        consumers += (('cross_market_discovery', lambda: discovery_tick(path, settings, train, admission=admission)),)
     for name, consume in consumers:
         with measure_phase(name):
             results[name] = run_consumer(path, name, consume)

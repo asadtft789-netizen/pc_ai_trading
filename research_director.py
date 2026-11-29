@@ -12,6 +12,7 @@ import pandas as pd
 import adaptive_research as adaptive_memory
 import adaptive_exam
 import adaptive_features
+from behavior_revision import seen_revision
 
 from experiment_store import ExperimentIntegrityError, append, needed
 from historical_validation import development_equity_panel, protected_equity_sessions
@@ -41,7 +42,7 @@ def implementation():
     for name in ('research_director', 'research_memory', 'research_proposal', 'research_lab',
                  'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
                  'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store',
-                 'adaptive_research', 'adaptive_features', 'adaptive_exam'):
+                 'adaptive_research', 'adaptive_features', 'adaptive_exam', 'behavior_revision'):
         checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
     checksum.update(adaptive_features.implementation().encode())
     return checksum.hexdigest()
@@ -502,7 +503,7 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             WHERE batch=? AND experiment=? AND behavior=?""", (batch, plan['experiment'], behavior)).fetchone()
         c.execute('UPDATE director_proposals SET candidate=?,provenance=? WHERE slot=?',
                   (candidate, encode(dict(provenance, duplicate_of=duplicate[0] if duplicate else None)), slot))
-        if duplicate or (protocol.get('planner') and adaptive_memory.seen_policy(c, request)):
+        if duplicate or (protocol.get('planner') and seen_revision(c, request)):
             close_candidate(c, slot, 'duplicate')
             return
         c.execute('UPDATE director_proposals SET behavior=? WHERE slot=?', (behavior, slot))
@@ -590,9 +591,14 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                 return c.execute("""SELECT 1 FROM research_jobs WHERE state='completed'
                     AND id<>? AND json_extract(request,'$.input_id')=?
                     AND json_extract(request,'$.scope')=?
+                    AND json_extract(request,'$.origin')=?
+                    AND json_extract(request,'$.protocol.endpoint')=?
+                    AND json_extract(request,'$.protocol.risk')=?
                     AND json_extract(result,'$.decision_signature')=?
                     AND json_extract(result,'$.reason')!='duplicate_decisions' LIMIT 1""",
-                    (request['registration_id'], input_id, scope, signature)).fetchone() is not None
+                    (request['registration_id'], input_id, scope, request['origin'],
+                     encode(request['protocol']['endpoint']), encode(request['protocol']['risk']),
+                     signature)).fetchone() is not None
 
         expression = adaptive_features.values(request['discovered_feature'], panel, origin) \
             if 'discovered_feature' in request else None
