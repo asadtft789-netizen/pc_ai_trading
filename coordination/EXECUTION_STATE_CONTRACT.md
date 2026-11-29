@@ -1,0 +1,19 @@
+# WP4 service and recovery contract
+
+## Stores and authority
+
+The supervisor and its optional preflight use `PHOENIX_SUPERVISOR_DB=/var/lib/phoenix/authorization/operational.sqlite`. Research uses `PHOENIX_RESEARCH_DB=/var/lib/phoenix/research/research.sqlite`. Provision disjoint non-root service UIDs and mode 0700 owner-only parent directories with files and SQLite sidecars mode 0600. The CLI validates each private path before it opens a database. `PAPER_DB` remains the offline check and import path. Service units, authorized backup access and the permission drill belong to Agent 5. The existing observation units require wiring to these paths before use.
+
+Both stores use schema 4 and the `hourly-paper-1` family. Schema shape distinguishes the accounting and execution forms of schema 3. Preserve the stable `operational_store_id` and the service `state_role` binding. Research owns estimates, proposals, observations and its bound learning sidecar. The supervisor owns account binding, broker order state, immutable execution terms and transition history, canonical accounting, approval receipts, pending activation and active routing. A research database is never attached to the supervisor's SQLite connection. Existing research tick clock, origin, and checkpoint behavior are unchanged. A cross-service quote and decision feed for installed services remains a separate integration dependency.
+
+## Evidence and routing
+
+A proposal carries only a lowercase SHA-256 certificate reference. The offline supervisor may read the matching `approved-evidence/<sha>.json` under its private store directory. A trusted independent provisioner places the certificate, campaign, decision and verification in that artifact after checking their original data, independent replay and calibration. Research has no write access there. Missing approval artifacts, unsafe file modes or symlinks, a digest mismatch, a certificate with invalid or stale evidence, or an active F16 hold block admission with no committed records.
+
+The supervisor verifies Agent 4's ledger, manifest, report and release rules on the connection that writes the routing generation and consumption receipt. A pending request binds to the full routing manifest, next XNYS opening and current host writer generation. A new owner invalidates earlier pending work. A successful activation atomically updates the route and consumes the certificate. The real release allowlist remains empty. The GET-only adapter has no activation or order authority.
+
+The read-only projection contract is Agent 5's format 1 `/var/lib/phoenix/telemetry/routing/status.json` with release revision, UTC as-of time, routes and generation. Derive it from the authoritative committed route and matching `supervisor_activation` evidence. Filesystem publication must use atomic rename in a supervisor-owned directory. Dashboard readers use the file for display. No route publication or service rewiring is performed by this milestone.
+
+## Recovery
+
+Back up both operational stores, research's bound learning sidecar and the host account fence registry. Include store IDs, schema, bound account hash, approved artifact digests, host and ledger generations, order and fill coverage, and last activation receipts in the manifest. Preserve the pre-migration SQLite backup. A common WAL snapshot only proves coverage through its own commit. Before enabling protected writes after restore, compare to the surviving authoritative ledger or authenticated external records covering every later order, fill, fee, allocation latch, certificate consumption, campaign charge and holdout consumption. Missing coverage keeps protected writes closed. Keep the canonical path and fence registry binding intact pending reconciliation. Never rewind the routing generation or clear a risk halt as part of migration.
