@@ -52,6 +52,22 @@ class ObservationAuthority(unittest.TestCase):
         self.assertEqual(RELEASED_PROTOCOLS, frozenset())
         self.assertFalse(released({"protocol": "development-paper-fixture"}))
 
+    def test_foreign_broker_account_is_refused_before_instrument_or_order_reads(self):
+        defaults = Settings.load()
+        settings = replace(defaults, alpaca=replace(defaults.alpaca, expected_account_id="expected-fixture",
+                           expected_asset_ids=(("AAPL", "fixture-asset"),), api_key="test", api_secret="test"))
+        requests = []
+
+        def wire(request, timeout):
+            self.assertEqual(request.get_method(), "GET")
+            requests.append(request.full_url)
+            return BytesIO(json.dumps({"id": "foreign-fixture"}).encode())
+
+        with patch("paper_gateway.build_opener", return_value=SimpleNamespace(open=wire)):
+            with self.assertRaises(ValueError):
+                observe_account(settings, ["AAPL"])
+        self.assertEqual(requests, [PAPER_ORIGIN + "/v2/account"])
+
     def test_actual_cli_rejects_shared_research_and_supervisor_state(self):
         with TemporaryDirectory() as tmp:
             state = str(Path(tmp) / "operational.sqlite")

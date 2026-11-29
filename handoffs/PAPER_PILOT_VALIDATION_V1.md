@@ -72,3 +72,13 @@ PYTHONPATH=../pilot-agent2-current:. python handoffs/paper_pilot_writer_review.p
 ```
 
 These standalone rejection probes fail on the named checkpoints and stay separate from the application test pass count.
+
+## Combined quote-observation checkpoint
+
+Agent 2 published `8dfcdaaef2922fb872b69d974ea0167476a114af` (tree `13db2e3189cfb75a1ba972a511adfb8a79b047cf`) with the collector and earlier statistical handoffs integrated. The actual `supervisor_quote_poll.validate_poll` returned observation-only for the fresh four-equity fixture. It refused foreign feed and generation pins and independently rejected the stale event times after the quality flags were changed to `observed`. The archive verification finding still reproduced on this revision. This consumer checks normalized observation digests and clocks. It does not claim independent provider authenticity, bind an execution permit or authorize routing. The separate read-only account probe also rejected a foreign account on the initial GET.
+
+```sh
+# Point at the detached combined checkout for the cross-owner consumer.
+PYTHONPATH=../pilot-agent2-integrated:. python handoffs/paper_pilot_source_review.py -v
+PYTHONPATH=../pilot-agent2-integrated:. python handoffs/paper_pilot_authority_review.py -v
+```
