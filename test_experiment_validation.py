@@ -597,8 +597,13 @@ class Tournament(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"equivalent"):
             self.start()
         self.kw["challengers"].pop()
-        _,m,cand = self.start()
-        self.assertEqual(m["scenarios"][cand]["neighbor/fast_ema/20"],{"fast_ema":20})
+        with db(self.path) as c:
+            budget_before = c.execute("SELECT count(*) FROM experiment_records WHERE kind='budget'").fetchone()[0]
+        with self.assertRaisesRegex(ValueError, "legacy parameters require a supported deterministic evaluator"):
+            self.start()
+        with db(self.path) as c:
+            self.assertEqual(c.execute(
+                "SELECT count(*) FROM experiment_records WHERE kind='budget'").fetchone()[0], budget_before)
 
 
 class IndependentChecks(unittest.TestCase):

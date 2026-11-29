@@ -180,6 +180,9 @@ def register(path, *, first, dataset, common, incumbent, baseline, challengers, 
                             "delay": {"eligible_quotes": common["delay_quotes"]},
                             "gap": {"adverse_atr": common["gap_atr"]},
                             **(numeric_neighbors(spec) if numerical(spec) else neighbors(spec["parameters"]))}
+    # Historical probe rows describe behavior but cannot supply an executable
+    # interpretation of untyped parameters. Existing registrations retain their receipts.
+    require(not use_probes, "legacy parameters require a supported deterministic evaluator")
     require(len(family) <= 12, "registered family exceeds twelve comparisons")
     frozen = dict(**shared, candidates=candidates, arms=arms, family=family, scenarios=scenarios)
     identity = digest(frozen)

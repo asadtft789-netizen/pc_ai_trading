@@ -9,7 +9,7 @@ from campaign_strategy import campaign_spec
 from experiment_store import read
 from frozen_campaign_protocol import ORIGINAL_RULES, supports_frozen_measurement
 from paper_store import db
-from portfolio_lineage import ObservedValue, read_sealed_inputs, retain_correction
+from portfolio_lineage import ObservedValue, read_replay_inputs, read_sealed_inputs, retain_correction
 from research_spec import StrategySpec
 import test_portfolio_lineage as lineage_fixtures
 import test_experiment_validation as fixtures
@@ -49,6 +49,14 @@ class BoundNumericalAndRetention(unittest.TestCase):
         self.assertTrue(any(not panel["scenarios"][candidate][key]["episodes"]
                             for key in scenarios if key.startswith("neighbor/spec/")))
         self.assertEqual(read_sealed_inputs(fixture.path, campaign, day)["receipt"]["panel"], panel)
+        # No signal from any numerical scenario on the following session.
+        idle = fixture.market[fixture.d2]
+        idle = replace(idle, features=tuple(replace(feature, numeric=(("rsi14", D(55)),))
+                                           for feature in idle.features))
+        extended = fixture.record(fixture.d2, identity=campaign, market={day: ready, fixture.d2: idle})
+        second = extended["portfolios"][candidate]
+        self.assertEqual(second["episodes"], [])
+        self.assertTrue(all(value == primary["marks"][-1][1] for _, value in second["marks"]))
 
     def test_unknown_strategy_and_unresolved_policy_spend_no_budget(self):
         fixture = self.bound
@@ -82,7 +90,15 @@ class BoundNumericalAndRetention(unittest.TestCase):
         self.assertEqual(correction, retain_correction(fixture.path, fixture.identity, day, **args))
         with db(fixture.path) as conn:
             self.assertEqual(read(conn, "portfolio_source_correction", correction)["correction"]["value"]["bid"], "99.90")
+        with self.assertRaisesRegex(ValueError, "conflicting portfolio_source_correction"):
+            retain_correction(fixture.path, fixture.identity, day,
+                              **{**args, "correction": replace(revised, value={"bid": "90"})})
         self.assertEqual(original, read_sealed_inputs(fixture.path, fixture.identity, day))
+        fixture.record(fixture.d2)
+        export = read_replay_inputs(fixture.path, fixture.identity, fixture.d2)
+        self.assertEqual(export["segments"][0], original)
+        self.assertEqual(len(export["segments"]), 2)
+        self.assertEqual(export["artifacts"]["producer"]["version"], export["version"])
         self.assertEqual(first, fixture.record(day))
 
 
