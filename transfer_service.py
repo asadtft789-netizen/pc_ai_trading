@@ -113,7 +113,9 @@ class ResearchMailbox:
 
     def poll(self, path, *, origin='paper', checked_at=None):
         from execution_transfer import valid_packet
-        from research_outcomes import receive_outcome
+        from experiment_store import read
+        from paper_confirmation import PaperEvidenceRejected, configured
+        from research_outcomes import OutcomeFactError, receive_outcome, retain_paper_revocations
         for item in packets(self.paths['decision_ack_in'], self.decisions):
             if valid_packet(self.decisions, item, acknowledgments=True):
                 with db(path, True) as c:
@@ -123,11 +125,27 @@ class ResearchMailbox:
         for item in frames:
             publish(self.paths['decision_out'], item, mode=0o640)
         received = 0
-        for item in packets(self.paths['execution_in'], self.execution):
-            if valid_packet(self.execution, item):
-                ack = receive_outcome(path, self.execution, item, origin=origin, checked_at=checked_at)
-                publish(self.paths['execution_ack_out'], ack, mode=0o640)
-                received += 1
+        try:
+            confirmation = configured() if origin == 'paper' else None
+            retain_paper_revocations(path, self.execution, confirmation)
+            for item in packets(self.paths['execution_in'], self.execution):
+                if valid_packet(self.execution, item):
+                    body = item['body']
+                    with db(path) as c:
+                        previous = read(c, 'transfer_inbox',
+                                        f"{self.execution.identity}/{body['sequence']:020d}")
+                    if previous and previous['event'] == digest(body):
+                        ack_file = self.paths['execution_ack_out'] / (digest(previous['ack']) + '.json')
+                        if ack_file.exists() and _read_private_or_mail(ack_file, MAX_WIRE) == previous['ack']:
+                            continue
+                    ack = receive_outcome(path, self.execution, item, origin=origin, checked_at=checked_at,
+                                          confirmation=confirmation)
+                    publish(self.paths['execution_ack_out'], ack, mode=0o640)
+                    received += 1
+                    if received == 32:
+                        break
+        except (PaperEvidenceRejected, OutcomeFactError) as exc:
+            return {'state': 'blocked', 'reason': str(exc), 'acknowledged': received}
         return {'acknowledged': received}
 
 

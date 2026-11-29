@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from experiment_store import append, read
-from paper_store import db, key, now
+from paper_store import db, get, key, now
 from research_memory import install_memory, record_question, remember
 
 
@@ -316,12 +316,18 @@ def sync_experience(path, *, origin=None, limit=16, as_of=None):
     counts = {}
     with db(path, True) as c:
         _install(c)
+        private_research = origin is None and get(c, 'state_role') == 'research'
         for name, consume, domain in (('episodes', _learn_episode, 'paper'), ('decisions', _learn_decision, 'paper'),
                                       ('batches', _learn_batch, 'historical'), ('validations', _learn_rejection, 'historical')):
             counts[name] = 0
+            # Private paper outcomes come only from the verified supervisor channel.
+            if private_research and name == 'episodes':
+                continue
+            if private_research and name == 'decisions':
+                domain = 'historical'
             for _ in range(limit):
                 if not consume(c, origin or domain, end.isoformat()):
                     break
                 counts[name] += 1
-        counts['degradation'] = _monitor_drift(c, origin or 'paper', end)
+        counts['degradation'] = 0 if private_research else _monitor_drift(c, origin or 'paper', end)
     return counts

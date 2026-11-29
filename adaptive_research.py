@@ -222,6 +222,8 @@ def question_weight(action, question, candidate=None):
     favored = {
         'contradiction': {'competing', 'feature_competing'},
         'failure_investigation': {'refinement', 'policy_delay'},
+        'outcome_retest': {'refinement', 'competing'},
+        'fee_sensitivity': {'competing', 'policy_delay'},
         'missed_opportunity': {'competing', 'policy_delay'},
         'abstention_counterfactual': {'competing', 'guard_ablation'},
         'volatility_association': {'feature_discovery', 'refinement'},
@@ -241,7 +243,12 @@ def motivation(c, origin, scope, question=None):
         ORDER BY (subject=?) DESC,rowid DESC LIMIT 8""",
                      (scope, *(*origins, None, None)[:3], (question or {}).get('subject', ''),
                       (question or {}).get('subject', ''))).fetchall()
-    return [dict(row) for row in rows]
+    from paper_store import get
+    from research_outcomes import paper_evidence_subject
+
+    private = get(c, 'state_role') == 'research'
+    return [dict(row) for row in rows if not private or row['origin'] != 'paper'
+            or paper_evidence_subject(c, row['id'], scope)]
 
 
 def _claim_history(c, ident, window):

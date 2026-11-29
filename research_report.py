@@ -9,6 +9,8 @@ from replay_scheduler import BATCH, DELIVERED, INVESTIGATE, RETRY
 from replay_dependence import describe
 from research_diagnostics import questions as diagnostic_questions
 from research_memory import ORIGINS, open_questions
+from research_outcomes import paper_progress, paper_question_is_active
+from research_status import report as research_health
 
 
 REASONS = {
@@ -93,6 +95,8 @@ def snapshot(c, origin, scope):
         if row and row['state'] in ('queued', 'running', 'retry'):
             pending.append(dict(plan, state=row['state']))
     questions = open_questions(c, origin, scope, 6) if 'research_questions' in tables else []
+    if origin == 'paper':
+        questions = [question for question in questions if paper_question_is_active(c, question['id'], scope)]
     diagnostics = diagnostic_questions(c, origin, scope) if 'experiment_records' in tables else []
     episodes = []
     observations = 0
@@ -121,6 +125,8 @@ def snapshot(c, origin, scope):
                 questions=questions, diagnostics=diagnostics,
                 replay_experiments=_replays(c, origin, scope) if 'research_jobs' in tables else [],
                 study_yield=meta(c, origin, scope) if 'experiment_records' in tables else {},
+                paper=paper_progress(c, scope) if origin == 'paper' and 'experiment_records' in tables else None,
+                health=research_health(c) if 'experiment_records' in tables else {},
                 latest_exam=exam[0][1] if exam else None)
 
 
@@ -149,6 +155,36 @@ def render(report):
             lines.append(f"- Replay {job['job']}: {job['dependence']['relation']}.")
             if job['dependence'].get('other_overlap') and job['dependence']['relation'] != 'potentially overlapping inputs':
                 lines.append("  Additional experiments share source-session dates.")
+    if report['paper'] is not None:
+        lines.extend(["", "## Independently corroborated paper experience"])
+        for outcome in report['paper']['outcomes']:
+            if outcome['revoked']:
+                lines.append(f"- Revoked source for {outcome['strategy']}. Prior revision {outcome['id']} retained for audit.")
+                continue
+            label = 'contested' if outcome['contested'] else outcome['outcome'].replace('_', ' ')
+            net = (outcome['net_usd'] + ' USD' if outcome['net_usd'] is not None else 'unknown')
+            estimate = (outcome['estimated_fees_usd'] + ' USD' if outcome['estimated_fees_usd'] is not None else 'unavailable')
+            lines.append(f"- {label.capitalize()} for {outcome['strategy']}. Gross {outcome['gross_usd']} USD, net {net}. "
+                         f"Known confirmed fees {outcome['known_fees_usd']} USD, {outcome['unresolved_fees']} unresolved. "
+                         f"Total fee estimate {estimate}. Evidence {outcome['evidence']}, revision {outcome['id']}.")
+        for event in report['paper']['facts']:
+            info = event['facts']
+            reason = info.get('reason')
+            if event['kind'] == 'cancel':
+                reason = f"{info['remaining_quantity']} unfilled"
+            elif event['kind'] == 'fee':
+                reason = f"{info['amount_usd']} USD" + (f", supersedes {info['corrects']}" if info['corrects'] else "")
+            detail = f" ({reason})" if reason else ""
+            status = 'Revoked' if event['revoked'] else 'Verified'
+            lines.append(f"- {status} {event['kind']}{detail} on {event['facts']['symbol']}. "
+                         f"Event {event['provenance']['event_at']}, source receipt {event['provenance']['source_received_at']}, "
+                         f"research receipt {event['provenance']['receipt_at']}. "
+                         f"Receipt {event['receipt']}.")
+        if not (report['paper']['facts'] or report['paper']['outcomes']):
+            lines.append("- No independently corroborated paper observations in this scope.")
+        elif not report['paper']['outcomes'] and any(event['kind'] == 'fill' for event in report['paper']['facts']):
+            lines.append("- Verified fills are present. Complete lot coverage and net remain unavailable.")
+        lines.append("- Attribution is observational. Abstentions and unresolved execution have no measured return.")
     if report['attributed_episodes']:
         lines.extend(["", "## Attributed simulated decisions"])
         for evidence in report['attributed_episodes']:
@@ -197,6 +233,13 @@ def render(report):
         for question in report['diagnostics']:
             lines.append(f"- {question['retest']} Archive {question['archive_sha256']}.")
     lines.extend(["", "## Research process"])
+    if report['origin'] == 'synthetic':
+        lines.append("- This scope contains fixture evidence. Its completion does not establish fresh market research.")
+    for name, consumer in report['health'].get('consumer_status', {}).items():
+        if consumer['state'] in ('blocked', 'failed', 'retry_pending', 'retry_wait', 'store_unavailable'):
+            lines.append(f"- {name} is {consumer['state']} ({consumer.get('reason') or 'reason unavailable'}).")
+    if report['health'].get('research_at'):
+        lines.append(f"- Last stored research status {report['health']['research_at']}.")
     for action, row in report['study_yield'].items():
         if row['attempts']:
             lines.append(f"- {action} — {row['attempts']} attempts, {row['useful']} new informative windows, "
