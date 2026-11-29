@@ -95,6 +95,6 @@ python offline_suite.py
 
 The provider-shaped fixtures are synthetic and transport is deterministic. The successful source-to-research path retains original response bytes, performs bounded decoding, publishes the existing inbox format and uses the unchanged research intake. A 150-tick synthetic capture produced 150 polls and 432 normalized minutes from 163 fixture calls. Development-runner peak RSS was 82,936 KiB including fixture imports, and the SQLite journal reached 1,417,216 bytes. This measured fixture took 2.140 seconds and does not measure installed or network behavior.
 
-An early retention fixture advanced its receipt past the verifier's real clock and triggered the intended chronology refusal. The fixture now uses a completed historical early-close date. One focused invocation named an absent test module; the corrected command is the one above.
+An early retention fixture advanced its receipt past the verifier's real clock and triggered the chronology refusal. The fixture now uses a completed historical early-close date. A late quote-filter change shadowed the archive pin during verification. Focused tests reproduced the error and the quote cohort now uses a distinct variable. One focused invocation named an absent test module. The corrected command is the one above.
 
 Actual authorized market data, installed identity and network verification, off-host custody, continuous host resource usage and independent reviewer acceptance require operator evidence. No provider or Oracle connection was used in development.

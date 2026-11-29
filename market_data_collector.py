@@ -671,9 +671,9 @@ def verify_journal(path, expected):
                     WHERE m.poll=? AND o.lane='quotes' AND o.symbol=m.symbol""", (row["id"],))
                 actual = {item["symbol"]: (item["event"], item["fields"]) for item in members
                           if item["acquired"] <= row["acquired"]}
-                expected = {sym: (event.value, encode(fields)) for sym, event, fields, _ in decoded
-                            if _in_session(session, event)}
-                if actual != expected:
+                expected_members = {sym: (event.value, encode(fields)) for sym, event, fields, _ in decoded
+                                    if _in_session(session, event)}
+                if actual != expected_members:
                     raise ValueError("quote poll differs from retained provider payload")
                 counts["quote_polls"] = counts.get("quote_polls", 0) + 1
         counts["inbox_packets"] = _verify_packets(c, binding)
