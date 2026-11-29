@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from config import Settings
-from paper_store import init, db, put, now, retain_wal_files
+from paper_store import init, db, get, put, now, retain_wal_files
 from paper_order_policy import WriterBusy, writer_lock
 from executor import PAPER
 from learning_runtime import LearningRecoveryRequired, observe_new_bars
@@ -66,6 +66,12 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         labels, summary = point_in_time_regimes(frame)
         equity = ~labels.index.get_level_values('symbol').str.contains('/', regex=False)
         by_time = {t.isoformat(): label for t, label in labels[equity].groupby(level='timestamp').first().items()}
+        if by_time:
+            from research_signals import observe
+            cut = max(by_time)
+            symbols = frame.xs(pd.Timestamp(cut), level='timestamp').index
+            with db(path, True) as c:
+                observe(c, cut, by_time[cut], (symbol for symbol in symbols if '/' not in symbol))
         for scope in REGIMES:
             regime = dict(summary, label=scope, observed_regime=summary['label'], observed_by_time=by_time)
             if admission is not None and not admission.eligible():
@@ -102,6 +108,10 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     try:
         with db(path, True) as c:
             put(c, 'research_scope_status', json.dumps(results))
+            if by_time:
+                cut = max(by_time)
+                if cut > get(c, 'research_completed_review_tick', ''):
+                    put(c, 'research_completed_review_tick', cut)
     except sqlite3.OperationalError as error:
         if not sqlite_contended(error):
             raise

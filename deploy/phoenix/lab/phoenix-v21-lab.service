@@ -1,0 +1,35 @@
+[Unit]
+Description=Phoenix V2.1 parallel synthetic research tick
+ConditionPathExists=/srv/phoenix-v2-lab/session/session.json
+
+[Service]
+Type=oneshot
+User=phoenix-v21-lab
+Group=phoenix-v21-lab
+WorkingDirectory=/opt/phoenix-v2-lab/current
+ExecStart=/opt/phoenix-v2-lab/current/venv/bin/python -s /opt/phoenix-v2-lab/current/portable_research.py run /srv/phoenix-v2-lab/session --disposable --small-host --max-address-mib 384 --steps 1 --wait-memory
+SuccessExitStatus=75
+TimeoutStartSec=10min
+TimeoutStopSec=100
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/srv/phoenix-v2-lab/session
+InaccessiblePaths=-/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/var/backups/phoenix -/etc/phoenix
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+Nice=15
+CPUQuota=35%
+CPUWeight=10
+IOWeight=10
+MemoryHigh=160M
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=16
+OOMPolicy=stop

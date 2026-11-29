@@ -1,5 +1,6 @@
 """Serve one local, read-only research projection without opening SQLite."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,16 @@ def serve(root, port):
                     status = checked_json(root / "status.json")
                     if status.get("format") != "phoenix-portable-research-view/v1" or status.get("origin") != "synthetic":
                         raise ValueError("not a synthetic research view")
+                    try:
+                        admission = checked_json(root / "admission.json")
+                        if admission.get("format") == 1 and admission.get("session") == status.get("session"):
+                            age = (datetime.now(timezone.utc) - datetime.fromisoformat(admission["at"])).total_seconds()
+                            state = admission["state"]
+                            if state == "running" and not -2 <= age < 600:
+                                state = "observation_stale"
+                            status["admission"] = {"state": state, "reason": admission.get("reason"), "at": admission["at"]}
+                    except (OSError, KeyError, AttributeError, ValueError, TypeError):
+                        pass
                 except (OSError, AttributeError, ValueError):
                     self.send_bytes(503, "application/json", b'{"state":"waiting_for_projection"}')
                 else:

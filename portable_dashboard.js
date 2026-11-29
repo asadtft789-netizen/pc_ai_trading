@@ -35,6 +35,18 @@ async function load() {
     const memory = view.resources;
     status.className = "";
     status.textContent = `Fixture tick ${view.checkpoint} of ${view.steps} · ${view.learning_sequence} learning receipts · Learning ${view.learning_health}`;
+    const alertLabels = {
+      learning_memory_empty: "Learning memory is empty after usable observations",
+      learning_consumer_stalled: "A required research consumer has stalled",
+      learning_candidates_repeated: "Candidate behavior repeats across recent batches",
+      learning_data_damaged: "Data is missing, quarantined or damaged",
+      learning_regime_inactive: "The observed regime has an outstanding review",
+    };
+    const alerts = (view.learning_alerts ?? []).map(code => [alertLabels[code] ?? code]);
+    if (view.admission && view.admission.state !== "running") {
+      alerts.unshift(["Research worker: " + view.admission.state, view.admission.reason]);
+    }
+    list("alerts", alerts, "No learning alerts in the last saved projection.");
     stats("outcomes", [
       ["Terminal experiments", view.counts.terminal_jobs], ["Supports on this fixture", view.outcomes.supports ?? 0],
       ["Challenges on this fixture", view.outcomes.challenges ?? 0], ["Inconclusive", view.outcomes.unknown ?? 0],

@@ -43,6 +43,7 @@ def build(c, manifest, feature_summary=None, live=None):
         "counts": counts(c), "outcomes": outcomes, "experiments": jobs, "hypotheses": questions,
         "features": features, "feature_coverage": feature_summary or last.get("features", {}),
         "learning_health": progress["research_health"], "learning_progress": progress["learning_progress"],
+        "learning_alerts": progress["learning_alerts"],
         "learning_sequence": progress["learning_sequence"], "consumers": progress["consumer_status"],
         "disposition": "exploratory", "statistical_release": "F16 hold",
     }

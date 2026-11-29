@@ -2,6 +2,7 @@
 import json
 
 from paper_store import get
+from research_signals import evaluate
 
 CONSUMERS = ('closed_campaigns', 'experience', 'director', 'supervisor_outcomes')
 SCOPES = ('trend_up', 'trend_down', 'range_quiet', 'vol_expansion', 'director', 'ingestion')
@@ -42,5 +43,6 @@ def report(connection, live=None):
                 research_at=get(connection, 'research_at'),
                 learning_sequence=int(get(connection, 'learning_consumed_seq', '0')),
                 learning_progress=learning, consumer_status=consumers,
+                learning_alerts=evaluate(connection, learning, consumers, scopes),
                 outcome_receipts=dict(accepted=accepted, mirrored=mirrored, pending=accepted-mirrored),
                 tick_status=live.get('tick', {'state': 'unknown'}))

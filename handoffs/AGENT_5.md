@@ -66,3 +66,7 @@ The targeted command was `python offline_suite.py handoffs.agent5_learning_accep
 ## V2 portable research
 
 The V2 draft begins at `f3de74df13a4bb22f9c2ace0c81e5f6543eda9fd`. It uses an independent synthetic research session and archive layout. Its actual research callback, archived memory, restart behavior and isolated dashboard can be exercised without provider credentials. The [portable procedure](../deploy/phoenix/PORTABLE_RESEARCH.md) includes temporary Linux and existing Codespaces instructions, an authorized Ubuntu fixture drill and a verified archive handoff. The [test record](../TEST_RESULTS.md#phoenix-v2-portable-research) includes pinned dependency and resource evidence. A Codespace or synthetic run supplies no service or elapsed qualification. Production recovery still uses the independent stopped-authority contract.
+
+## V2.1 parallel lab
+
+Use the [V2.1 operator runbook](../deploy/phoenix/V2_1_RUNTIME.md) for read-only inventory, pinned low-priority staging, health signals, copy-only legacy import, research archive verification, Android access and later authorized qualification. Start from integrated commit `525f9cfb7e2efec5c9cc8faffb88c4d97c4ffeeb`. Oracle and the operator's existing private backup were untouched during development. The [test record](../TEST_RESULTS.md#phoenix-v21-parallel-runtime) distinguishes constrained local measurements from installed acceptance. F16 and the existing execution and recovery contracts remain in effect.

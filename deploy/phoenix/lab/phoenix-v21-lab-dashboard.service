@@ -1,0 +1,23 @@
+[Unit]
+Description=Phoenix V2.1 private research dashboard
+
+[Service]
+Type=simple
+User=phoenix-v21-lab
+Group=phoenix-v21-lab
+WorkingDirectory=/opt/phoenix-v2-lab/current
+ExecStart=/opt/phoenix-v2-lab/current/venv/bin/python -s /opt/phoenix-v2-lab/current/portable_research.py dashboard /srv/phoenix-v2-lab/session --disposable --port 8789
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/srv/phoenix-v2-lab/session/store -/srv/phoenix-v2-lab/imports -/srv/phoenix-v2-lab/archives -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/var/backups/phoenix -/etc/phoenix
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET
+UMask=0077
+MemoryMax=48M
+MemorySwapMax=0
+CPUQuota=10%
+TasksMax=6
