@@ -1,6 +1,6 @@
 """Offline cutover for a complete, independently pinned Phoenix store set."""
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -11,13 +11,14 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import sqlite3
 from uuid import uuid4
 
 from backup_sets import digest
 from paper_store import now
 from operational import write_status
-from sqlite_snapshot import copy_verified, verify
+from sqlite_snapshot import copy_connection, copy_verified, verify
 from statistical_recovery import experiment_state_digest
 from learning_loop import digest as record_digest
 
@@ -171,6 +172,11 @@ def snapshot(stores, destination, revision):
     for name, path in stores.items():
         copy_quiescent(path, outputs[name])
     artifacts = capture_artifacts(stores[FILES[0]].parent, destination)
+    return seal_bundle(stores, destination, revision, artifacts)
+
+
+def seal_bundle(stores, destination, revision, artifacts):
+    outputs = stores_in(destination)
     manifest = {"format": 2, "revision": revision, "artifacts": artifacts,
                 "state": inspect(outputs, stores[FILES[0]].resolve(), sealed=True),
                 "files": {name: digest(path) for name, path in outputs.items()}}
@@ -439,17 +445,71 @@ def admit(control, generation):
             "protected writes blocked pending verified restore cutover")
 
 
+def online_snapshot(control, live, destination, revision):
+    """Optimistically pin a common boundary without taking the writers' lease.
+
+    Independent SQLite monitor handles detect commits across the entire pin
+    interval. Only WAL readers may stay pinned while a large copy runs.
+    """
+    require(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, "exact source revision required")
+    require(not destination.exists(), "backup destination already exists")
+    needed = sum(path.stat().st_size for path in live.values())
+    require(shutil.disk_usage(destination.parent).free >= 2 * needed + (1 << 30), "insufficient backup space")
+    with open_lease(control, exclusive=False), tempfile.TemporaryDirectory(
+            dir=destination.parent, prefix=".online-") as folder:
+        gate = status(control)
+        identities = file_identities(live)
+        require(gate["state"] == "ready" and gate.get("files") == identities,
+                "online backup requires the admitted store set")
+        staging = Path(folder) / "snapshot"
+        staging.mkdir(mode=0o700)
+        artifacts = capture_artifacts(live[FILES[0]].parent, staging)
+        outputs = stores_in(staging)
+        with ExitStack() as stack:
+            observers = {name: stack.enter_context(closing(sqlite3.connect(uri(path), uri=True, timeout=0)))
+                         for name, path in live.items()}
+            versions = {name: c.execute("PRAGMA data_version").fetchone()[0] for name, c in observers.items()}
+            pinned = {}
+            deadline = time.monotonic() + 0.25
+            for name, path in live.items():
+                reader = stack.enter_context(closing(sqlite3.connect(uri(path), uri=True, timeout=0)))
+                journal = reader.execute("PRAGMA journal_mode").fetchone()[0]
+                reader.execute("BEGIN")
+                reader.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+                if journal == "wal":
+                    pinned[name] = reader
+                else:
+                    # Bound time with any reader that could delay a writer commit.
+                    if reader.execute("PRAGMA page_count").fetchone()[0] > 2048:
+                        raise ValueError("large online backup source must use WAL")
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0, "online backup pin deadline exceeded")
+                    copy_connection(reader, outputs[name], timeout=remaining, sleep=0, validate=False, unpin=True)
+            require(time.monotonic() <= deadline, "online backup pin deadline exceeded")
+            require(all(c.execute("PRAGMA data_version").fetchone()[0] == versions[name]
+                        for name, c in observers.items()), "a store changed while pinning the backup")
+            require(file_identities(live) == identities, "live store file replaced while pinning")
+            for name, reader in pinned.items():
+                copy_connection(reader, outputs[name], unpin=True)
+        require(artifact_digests(live[FILES[0]].parent) == artifacts,
+                "approved evidence changed during online capture")
+        require(file_identities(live) == identities, "live store file replaced during backup")
+        pin = seal_bundle(live, staging, revision, artifacts)
+        load_bundle(staging, pin)
+        staging.rename(destination)
+        fsync_dir(destination.parent)
+        return pin
+
+
 def scheduled(control, live, root, output, revision):
     report = {"state": "failed", "attempted_at": now(), "offsite": "unconfigured"}
     try:
-        with open_lease(control, exclusive=True):
-            require(status(control)["state"] in {"blocked", "ready"}, "cutover is in progress")
-            destination = root / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-            pin = snapshot(live, destination, revision)
-            report.update(state="verified", verified_at=now(), snapshot=destination.name,
-                          manifest_sha256=pin)
+        destination = root / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        pin = online_snapshot(control, live, destination, revision)
+        report.update(state="verified", verified_at=now(), snapshot=destination.name,
+                      manifest_sha256=pin)
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
-        report["reason"] = "writers_running" if isinstance(exc, BlockingIOError) else type(exc).__name__
+        report["reason"] = "recovery_busy" if isinstance(exc, BlockingIOError) else type(exc).__name__
     write_status(output, report)
     return int(report["state"] != "verified")
 

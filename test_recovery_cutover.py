@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -185,6 +187,56 @@ class RecoveryCutover(unittest.TestCase):
                                  "committed")
         finally:
             work.chmod(0o700)
+
+    def test_scheduled_backup_coexists_with_running_service_lease(self):
+        gate = {"state": "ready", "files": recovery.file_identities(self.stores)}
+        recovery.record(self.control, gate)
+        output = self.root / "backup-status.json"
+        with recovery.open_lease(self.control, exclusive=False):
+            self.assertEqual(recovery.scheduled(self.control, self.stores, self.root, output, "a" * 40), 0)
+        report = json.loads(output.read_text())
+        self.assertEqual(report["state"], "verified")
+        recovery.load_bundle(self.root / report["snapshot"], report["manifest_sha256"])
+
+    def test_online_backup_defers_on_commit_during_common_boundary(self):
+        recovery.record(self.control, {"state": "ready", "files": recovery.file_identities(self.stores)})
+        copy = recovery.copy_connection
+        interrupted = False
+
+        def commit(reader, target, **options):
+            nonlocal interrupted
+            if not interrupted:
+                interrupted = True
+                with db(self.supervisor, True) as connection:
+                    put(connection, "new_commit", "fixture")
+            return copy(reader, target, **options)
+
+        with patch("recovery_cutover.copy_connection", side_effect=commit):
+            with self.assertRaisesRegex(ValueError, "changed while pinning"):
+                recovery.online_snapshot(self.control, self.stores, self.stage, "a" * 40)
+        self.assertFalse(self.stage.exists())
+
+    @unittest.skipUnless(shutil.which("rclone"), "local encrypted transport requires rclone")
+    def test_local_encrypted_transport_requires_pin_and_restores_only_in_isolation(self):
+        from recovery_transport import fetch, send
+
+        config = self.root / "rclone.conf"
+        remote = self.root / "encrypted"
+        password = subprocess.check_output(["rclone", "obscure", "disposable-test-only"], text=True).strip()
+        config.write_text(f"[fixture]\ntype = crypt\nremote = {remote}\npassword = {password}\n")
+        config.chmod(0o600)
+        extra = self.stale / "unexpected.txt"
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, "unexpected transport contents"):
+            send(self.stale, "fixture:archive", config, self.stale_pin)
+        extra.unlink()
+        send(self.stale, "fixture:archive", config, self.stale_pin)
+        with self.assertRaisesRegex(ValueError, "coverage pin"):
+            fetch("fixture:archive", config, self.stale.name, self.stage, "b" * 64)
+        self.assertFalse(self.stage.exists())
+        fetch("fixture:archive", config, self.stale.name, self.stage, self.stale_pin)
+        self.assertEqual(recovery.load_bundle(self.stage)["state"], recovery.load_bundle(self.stale)["state"])
+        self.assertFalse((self.control / "status.json").exists())
 
     def test_missing_or_corrupted_authoritative_coverage_never_admits(self):
         recovery.begin(self.control, self.stores)
