@@ -536,6 +536,31 @@ class Tournament(unittest.TestCase):
         self.assertEqual(expire_campaigns(self.path,clock=lambda:m["calendar"][-1][2]+90000),[cid])
         self.assertEqual(expire_campaigns(self.path,clock=lambda:m["calendar"][-1][2]+90001),[])
 
+    def test_expiry_rolls_back_partial_certificate_then_retries_once(self):
+        from unittest.mock import patch
+        from campaign_evidence import append, expire_campaigns
+        from research_consumers import ResearchRetry, run_consumer
+
+        cid, m, _ = self.start()
+        deadline = m["calendar"][-1][2] + 90000
+        def expire():
+            return expire_campaigns(self.path, clock=lambda: deadline)
+        def interrupted(c, kind, identity, body):
+            append(c, kind, identity, body)
+            if kind == "certificate":
+                raise ResearchRetry("injected after certificate")
+        with patch("campaign_evidence.append", side_effect=interrupted):
+            result = run_consumer(self.path, "closed_campaigns", expire, clock=lambda: deadline)
+        self.assertEqual(result["state"], "retry_pending")
+        with db(self.path) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind IN "
+                                       "('decision', 'certificate')").fetchone()[0], 0)
+        self.assertEqual(run_consumer(self.path, "closed_campaigns", expire,
+                                      clock=lambda: result["retry_at"]), [cid])
+        self.assertEqual(expire(), [])
+        with db(self.path) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='certificate'").fetchone()[0], 1)
+
     def test_replay_mismatch_and_receipt_retry(self):
         cid,m,cand = self.start()
         panels = self.fill(cid,m,cand)
