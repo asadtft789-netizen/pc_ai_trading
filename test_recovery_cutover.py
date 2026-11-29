@@ -13,7 +13,7 @@ import recovery_cutover as recovery
 from recovery_admission import require_installed_writer
 from campaign_registry import register
 from experiment_store import append, needed
-from execution_transfer import Channel, acknowledge, pending, receive, stage
+from execution_transfer import Channel, acknowledge, pending, receive, reissue_pending, stage
 from historical_validation import inspect_holdout
 from learning_loop import Ledger, digest
 from learning_runtime import bind_store
@@ -214,7 +214,10 @@ class RecoveryCutover(unittest.TestCase):
                 intake(initial, second)
             with db(self.supervisor, True) as c, self.assertRaisesRegex(ValueError, 'fence'):
                 acknowledge(c, initial, lost_ack)
-            replayed = enqueue(successor, 2)
+            with db(self.supervisor, True) as c:
+                reissue_pending(c, successor, published_at=now())
+                replayed, = pending(c, successor)
+            self.assertEqual(replayed['body']['fact'], second['body']['fact'])
             ack = intake(successor, replayed)
             with db(self.supervisor, True) as c:
                 acknowledge(c, successor, ack)

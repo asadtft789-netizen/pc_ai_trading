@@ -276,14 +276,17 @@ class StrategyExecutor:
             return (rows, False)
 
     def _export_confirmed(self):
+        from execution_transfer import reissue_pending
         from supervisor_transfers import export_facts
         with db(self.path, True) as c:
             if not self._fence_current(c):
                 raise ValueError('execution export may only run under the supervisor fence')
             # Include late fees and facts that predate an interrupted transfer.
             # A new recovery channel starts its own cursor; fact IDs stay stable.
+            checked = self._now()
+            reissue_pending(c, self.execution_channel, published_at=checked)
             fills = c.execute('SELECT id FROM fills ORDER BY at,id').fetchall()
-            export_facts(c, self.execution_channel, fills, self._now(), self.policy)
+            export_facts(c, self.execution_channel, fills, checked, self.policy)
 
     def _entry_evidence(self, symbol, decision):
         quote = self._recent_quote(symbol, entry=True)
