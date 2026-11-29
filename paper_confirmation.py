@@ -84,6 +84,11 @@ class PaperConfirmation:
             payload = event['payload']
             _check(EVIDENCE.get(payload['type']) == claim['evidence_type'],
                    'unsupported independent paper evidence type')
+            if payload['type'] == 'fee':
+                # The original supervisor fee receipt has no basis field.
+                # An explicit incompatible label cannot be overridden by a claim.
+                _check(payload.get('fee_basis', 'confirmed') == 'confirmed',
+                       'a fee estimate cannot confirm settled costs')
             fills = claim['closed_fill_ids']
             _check(fills is None or (payload['type'] == 'fill' and payload['side'] == 'sell'
                    and isinstance(fills, list) and 2 <= len(fills) <= 256

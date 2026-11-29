@@ -146,6 +146,16 @@ class PaperLearningTests(unittest.TestCase):
         self.assertEqual(self.count(PAPER_CONFIRMATION), 1)
         self.assertEqual(self.count(PAPER_REVISION), 0)
 
+    def test_explicit_fee_estimate_cannot_be_reclassified_as_confirmed(self):
+        fill = self.fill('buy-one', 'buy', '100', 0)
+        self.consume(fill)
+        payload = dict(fill['body']['payload'], type='fee', fee='0.001', fee_basis='estimated')
+        estimate = self.packet(payload, 10)
+        with self.assertRaisesRegex(PaperEvidenceRejected, 'fee estimate'):
+            self.consume(estimate)
+        self.assertEqual(self.count('supervisor_outcome_fee'), 0)
+        self.assertEqual(self.count('transfer_inbox'), 1)
+
     def test_late_arrival_closure_and_fee_corrections_have_one_dependence_group(self):
         # Transport sequence follows arrival, while independent closure orders actual fills.
         sell = self.fill('sell-one', 'sell', '102', 5, close=['buy-one', 'sell-one'])
