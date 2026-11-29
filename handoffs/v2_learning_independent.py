@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from adaptive_episodes import pull_replay, receive_rows
+from adaptive_episodes import RECEIPT, pull_replay, receive_rows
 from discovery_claims import audit_episode, audit_pair
 from experiment_store import ExperimentIntegrityError
 from experience_replay import read_evidence, read_manifest, run_replay
@@ -105,6 +105,27 @@ class PublishedLearningReplay(unittest.TestCase):
             self.assertIn("Overlapping windows are dependent.", report)
             self.assertIn("failure_investigation", report)
             self.assertIn("paired_contrast", report)
+
+    def test_real_first_delivery_rejects_wrong_scope_and_rehashed_pair_claims(self):
+        from test_replay_scheduler import overwrite, scheduled_fixture
+
+        observations = tape(tick(1, "99.80", "99.90", cut=True, feature=True), tick(2, "99.80", "99.90"),
+                            tick(3), tick(4, "94", "94.10"), tick(5, "94", "94.10"))
+        changes = ({"left_minus_right_usd": "0.50"}, {"claim": "Causal gains at 99% confidence."})
+        for i, fields in enumerate(changes):
+            with self.subTest(fields=fields):
+                ledger = init(self.root / f"first-delivery-{i}.sqlite", role="research")
+                catalog, identity, store = scheduled_fixture(ledger, observations, COSTS, name=f"fixture-{i}")
+                with self.assertRaisesRegex(ValueError, "origin or endpoint mismatch"):
+                    pull_replay(ledger, store, identity, "synthetic", "trend_down", catalog=catalog)
+                packet = next(row for row in read_evidence(store, identity) if row["body"]["kind"] == "paired/v2")
+                rehash(packet, **fields)
+                overwrite(store, [packet])
+                with self.assertRaisesRegex(ValueError, "independent pre-learning"):
+                    pull_replay(ledger, store, identity, "synthetic", SCOPE, catalog=catalog)
+                with db(ledger) as c:
+                    applied, = c.execute("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)).fetchone()
+                    self.assertEqual(applied, 0)
 
     def test_independent_attribution_rejects_rehashed_new_net_and_wrong_decisions(self):
         manifest = read_manifest(self.replay, self.identity)
