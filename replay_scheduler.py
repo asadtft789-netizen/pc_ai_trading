@@ -42,11 +42,14 @@ def _base_request(catalog, entry, arm, selection, parent=None):
     rules = replay_rules(entry["assumptions"])
     if parent is not None:
         rules = replace(rules, order_delay_ticks=1 if rules.order_delay_ticks == 300 else rules.order_delay_ticks + 1)
-    return {"producer": VERSION, "catalog": catalog.pin, "archive": entry["archive"], "tape": entry["tape"],
+    request = {"producer": VERSION, "catalog": catalog.pin, "archive": entry["archive"], "tape": entry["tape"],
             "origin": KINDS[entry["kind"]], "scope": entry["scope"], "selection": selection,
             "arms": [asdict(arm), {"name": "cash", "strategy": None}],
             "assumptions": canonical(asdict(rules)), "parent": parent,
             "scenario": "entry_latency_sensitivity" if parent else "baseline"}
+    if "paper_question" in entry:
+        request["paper_question"] = entry["paper_question"]
+    return request
 
 
 def _select_feature(path, entry):
@@ -228,6 +231,15 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
         if end == len(proof["rows"]):
             append(c, DELIVERED, identity, {"state": "delivered", "verification": digest(proof),
                                             "experiment": experiment, "rows": end})
+            if "paper_question" in request:
+                from adaptive_research import _link
+
+                origin = "synthetic" if request["origin"] == "synthetic" else "retained_replay"
+                question = request["paper_question"]
+                _link(c, "motivated_by", ("experiment", experiment), ("evidence", question["evidence"]),
+                      origin, request["scope"])
+                _link(c, "addresses", ("experiment", experiment), ("question", question["question"]),
+                      origin, request["scope"])
             if request["parent"] is None and proof["investigations"]:
                 append(c, INVESTIGATE, identity, {"origin": request["origin"], "archive": entry["archive"],
                                                  "experiment": experiment, "reasons": proof["investigations"],

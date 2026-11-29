@@ -71,11 +71,17 @@ class Catalog:
         result = {}
         for item in body["entries"]:
             check(isinstance(item, dict)
-                  and set(item) == {"archive", "kind", "tape", "scope", "dependencies", "training_panel",
+                  and set(item) - {"paper_question"} == {"archive", "kind", "tape", "scope", "dependencies", "training_panel",
                                     "later_panel", "assumptions"}
                   and content_id(item["archive"]) and item["archive"] not in result
                   and item["kind"] in KINDS and content_id(item["tape"]) and item["scope"] in SCOPES,
                   "invalid or repeated replay archive approval")
+            if "paper_question" in item:
+                reference = item["paper_question"]
+                check(isinstance(reference, dict) and set(reference) == {"question", "evidence"}
+                      and isinstance(reference["question"], str) and 0 < len(reference["question"]) <= 180
+                      and isinstance(reference["evidence"], str) and 0 < len(reference["evidence"]) <= 180,
+                      "invalid paper research question reference")
             panels = (item["training_panel"], item["later_panel"])
             check(panels == (None, None) or all(content_id(panel) for panel in panels) and panels[0] != panels[1],
                   "discovery needs distinct approved training and later panels")
@@ -159,6 +165,12 @@ def _eligible_tape(tape, entry):
 def guard(c, entry):
     """Recheck protected periods on the caller's ledger transaction."""
     check(get(c, "state_role") == "research", "replay scheduling requires a private research ledger")
+    if "paper_question" in entry:
+        from research_outcomes import verify_question_reference
+
+        check(c.execute("SELECT 1 FROM sqlite_schema WHERE name='research_questions'").fetchone()
+              and verify_question_reference(c, entry["paper_question"], entry["scope"]),
+              "paper question has no independently verified evidence in this scope")
     deps = {tuple(value) for value in entry["dependencies"]}
     if deps:
         try:
