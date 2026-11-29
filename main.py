@@ -108,7 +108,16 @@ def main():
         s = Settings.load(str(ROOT / '.env'))
     if s.alpaca.base_url.rstrip('/') != PAPER:
         raise SystemExit('Not a paper endpoint. No trading client was created.')
-    path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
+    if args.role in ('research', 'supervise', 'preflight'):
+        from role_state import private_state_path
+        os.umask(0o077)
+        try:
+            path = private_state_path(args.role)
+        except (OSError, ValueError) as exc:
+            p.error(f'isolated service state unavailable ({type(exc).__name__}): configure the private role database')
+        path = init(path)
+    else:
+        path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
     if args.role == 'check':
         print('Paper configuration and isolated schema ready; no broker contacted.')
         return

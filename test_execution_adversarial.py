@@ -87,10 +87,12 @@ class ResearchCredentials(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / '.env').touch(mode=0o600)
+            (root / 'research.env').touch(mode=0o600)
             (root / '.env').write_text('ALPACA_API_SECRET=fixture-only\n')
             (root / 'research.env').write_text('MAX_DAILY_LOSS_USD=0.3\n')
-            with patch.object(main, 'ROOT', root), patch('sys.argv', ['main.py', 'research', '--once']), \
-                    patch.dict(os.environ, {'PYTHON_DOTENV_DISABLED': '0'}), \
+            with patch('os.umask'), patch.object(main, 'ROOT', root), patch('sys.argv', ['main.py', 'research', '--once']), \
+                    patch.dict(os.environ, {'PYTHON_DOTENV_DISABLED': '0', 'PHOENIX_RESEARCH_DB': str(root / 'research.sqlite')}), \
                     patch.object(Settings, 'load', side_effect=capture), \
                     patch.object(main, 'init', side_effect=InterruptedError), self.assertRaises(InterruptedError):
                 main.main()
