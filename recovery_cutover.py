@@ -245,7 +245,13 @@ def same_rows(before, after, *, protected=False, generation_advance=False, name=
                                         ("order_transitions", "*", ""), ("execution_limits", "*", ""),
                                         ("fills", "*", ""), ("portfolio_fees", "*", "")))
             elif name == FILES[2]:
-                comparisons = [("ll_receipts", "*", "")]
+                comparisons = [(table, "*", "") for table in (
+                    "ll_receipts", "ll_events", "ll_rules", "ll_bars", "ll_obs",
+                    "ll_solutions", "ll_reserved_days")]
+                if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='ll_quote_polls'").fetchone():
+                    comparisons.append(("ll_quote_polls", "*", ""))
+                comparisons.extend((("ll_trials", "id,first,at,frozen", ""),
+                                    ("ll_meta", "*", "WHERE k GLOB 'note:*'")))
             else:
                 return
         else:

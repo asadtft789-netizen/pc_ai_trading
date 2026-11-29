@@ -286,6 +286,24 @@ class RecoveryCutover(unittest.TestCase):
             recovery.compatible(recovery.inspect(self.stores, self.supervisor), self.expected)
         self.assert_blocked()
 
+    def test_terminal_seal_cannot_omit_earlier_learning_history(self):
+        learning = self.stores["learning_loop.sqlite"]
+        with closing(Ledger(learning)) as ledger:
+            ledger.note("retained", "lesson", {"observed": True})
+        self.stale = self.root / "with-lesson"
+        recovery.snapshot(self.stores, self.stale, "a" * 40)
+        with closing(sqlite3.connect(learning)) as connection, connection:
+            trigger = connection.execute("SELECT sql FROM sqlite_schema WHERE name='ll_events_DELETE'").fetchone()[0]
+            connection.execute("DROP TRIGGER ll_events_DELETE")
+            connection.execute("DELETE FROM ll_events WHERE kind='lesson'")
+            connection.execute(trigger)
+        pin = self.later_authority()
+        self.assertEqual(recovery.load_bundle(self.authority, pin)["state"]["learning_sequence"], 0)
+        with self.assertRaisesRegex(ValueError, "omitted earlier evidence"):
+            self.prepare(pin)
+        self.assert_blocked()
+        self.assertFalse(self.stage.exists())
+
     def test_interrupted_install_retries_once_without_overwriting(self):
         pin = self.later_authority()
         self.prepare(pin)
