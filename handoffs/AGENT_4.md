@@ -97,3 +97,7 @@ The [pinned acceptance matrix](FINAL_STATISTICAL_REVIEW.md) records the final-ca
 ## V2 exploratory discovery
 
 The [V2 discovery validation handoff](V2_DISCOVERY_VALIDATION.md) pins the new predictive benchmark, synthetic examination, independent feature, episode and learning regressions and integration prerequisites. The planted signal was recovered. Noise variants also beat the baselines by chance, and the reversal degraded confidence and economic sensitivity. The independent attribution checks rejected changes that Agent 3's direct first-admission API accepted. Independent market and statistical release evidence remain outstanding.
+
+## V2.1 validation continuation
+
+The [V2.1 validation and operator handoff](V2_1_VALIDATION.md) records the retained replay admission boundary, the Oracle screening diagnosis, matched adequacy reporting and the independent owner integration checks.
