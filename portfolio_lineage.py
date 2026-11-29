@@ -20,7 +20,7 @@ from strategy_worker import FEATURES, compile_strategy
 
 ARTIFACT = "portfolio_artifact"
 SEGMENT = "portfolio_input_segment"
-VERSION_TAG = "portfolio-lineage-v1"
+VERSION_TAG = "portfolio-lineage-v2"
 HOUR = timedelta(hours=1)
 PRECISION = 28
 
@@ -141,11 +141,30 @@ class SessionObservations:
 def _stamp(stamp, observed, deadline):
     require(isinstance(stamp, SourceStamp) and all(isinstance(t, datetime) and t.utcoffset() is not None
             for t in (stamp.observed_at, stamp.available_at, observed, deadline))
-            and isinstance(stamp.source, str) and bool(stamp.source)
-            and type(stamp.sequence) is int and stamp.sequence >= 0 and stamp.quality == "verified"
+            and isinstance(stamp.source, str) and 0 < len(stamp.source) <= 128
+            and type(stamp.sequence) is int and 0 <= stamp.sequence < 2**63 and stamp.quality == "verified"
             and stamp.observed_at == observed <= stamp.available_at <= deadline,
             "missing, invalid or unavailable source observation")
 
+
+
+class SessionSources:
+    """One sequence namespace per registered session, event kind and source stream."""
+    def __init__(self):
+        self.highest = {}
+        self.observed = {}
+
+    def accept(self, kind, stamp, value):
+        namespace = (kind, stamp.source)
+        key = (*namespace, stamp.sequence)
+        identity = _canonical([asdict(stamp), value])
+        if key in self.observed:
+            require(self.observed[key] == identity, f"changed {kind} observation identity")
+            return False
+        require(stamp.sequence > self.highest.get(namespace, -1), f"out-of-order {kind} source observation")
+        self.highest[namespace] = stamp.sequence
+        self.observed[key] = identity
+        return True
 
 def _evaluators(manifest):
     result = {}
@@ -166,24 +185,16 @@ def _evaluators(manifest):
 def _collect(raw, opened, close, universe, evaluators, accepted_at):
     opening, closing = (datetime.fromtimestamp(t, timezone.utc) for t in (opened, close))
     frames = []
-    sequence = {}
-    captured = {}
+    sources = SessionSources()
     for poll in raw.polls:
         require(poll.at.utcoffset() is not None and opening <= poll.at <= closing
                 and (not frames or frames[-1].at < poll.at), "invalid quote poll ordering")
         quotes = []
         for quote, stamp in poll.observations:
             _stamp(stamp, quote.at, poll.at)
-            key = (stamp.source, stamp.sequence)
-            identity = (quote.symbol, quote.at, quote.bid, quote.ask, stamp)
-            if key in captured:
-                require(captured[key] == identity, "changed quote observation identity")
-            else:
-                require(stamp.sequence > sequence.get(stamp.source, -1), "out-of-order source observation")
-                sequence[stamp.source] = stamp.sequence
-                captured[key] = identity
             require(quote_ok(quote, poll.at, entry=False) and type(quote.entry_ok) is bool,
                     "missing or stale quote observation")
+            sources.accept("quote", stamp, asdict(quote))
             quotes.append(quote)
         require({q.symbol for q in quotes} == universe, "missing quote cohort")
         frames.append(MarketFrame(poll.at, opening, closing, quotes=quotes))
@@ -199,6 +210,8 @@ def _collect(raw, opened, close, universe, evaluators, accepted_at):
         stamp = feature.stamp
         cut, decided = stamp.observed_at, feature.decided_at
         _stamp(stamp, cut, decided)
+        if not sources.accept("feature", stamp, asdict(feature)):
+            continue
         require((feature.symbol, cut) in required and stamp.available_at - cut <= timedelta(seconds=120)
                 and decided - stamp.available_at <= timedelta(seconds=30)
                 and len(feature.flags) == len(FEATURES) and all(type(v) is bool for v in feature.flags)
@@ -218,10 +231,12 @@ def _collect(raw, opened, close, universe, evaluators, accepted_at):
         _stamp(value.stamp, event, accepted_at)
         require(isinstance(value.value, Decimal) and value.value.is_finite() and value.value > 0,
                 "invalid benchmark observation")
+        sources.accept("benchmark", value.stamp, value.value)
     regimes = []
     for effective, value in raw.regimes:
         _stamp(value.stamp, value.stamp.observed_at, effective)
         require(effective.microsecond == 0, "regime effective time must be a whole second")
+        sources.accept("regime", value.stamp, [effective, value.value])
         regimes.append((int(effective.timestamp()), value.value))
     return SessionTape(tuple(frames), decisions, tuple(regimes),
                        raw.benchmark_open.value, raw.benchmark_close.value)
