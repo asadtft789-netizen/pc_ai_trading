@@ -21,6 +21,7 @@ MAILBOX = {
     "execution-acks": ("execution_fact", "research.sqlite", True),
 }
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
+PENDING = re.compile(r"\.pending-[a-z0-9_]{8}")
 
 
 def require(condition, message):
@@ -29,7 +30,7 @@ def require(condition, message):
 
 
 def inventory(root):
-    """Read immutable, bounded packet bytes. A partial publication defers capture."""
+    """Read committed filenames, ignoring the publisher's pre-link staging files."""
     if not root.exists() and not root.is_symlink():
         return {}
     info = root.lstat()
@@ -41,13 +42,33 @@ def inventory(root):
         require(directory.name in MAILBOX and stat.S_ISDIR(info.st_mode)
                 and not info.st_mode & 0o027, "unknown or unsafe transfer mailbox")
         kind, _, acknowledgment = MAILBOX[directory.name]
-        for file in sorted(directory.iterdir()):
-            attributes = file.lstat()
-            require(re.fullmatch(r"[a-f0-9]{64}\.json", file.name)
-                    and stat.S_ISREG(attributes.st_mode) and attributes.st_nlink == 1
-                    and not attributes.st_mode & 0o037
-                    and attributes.st_size <= execution_transfer.MAX_WIRE, "unsafe or partial transfer packet")
-            raw = file.read_bytes()
+        entries = sorted(directory.iterdir())
+        staging_links = set()
+        for file in entries:
+            if not PENDING.fullmatch(file.name):
+                continue
+            try:
+                stage = file.lstat()
+            except FileNotFoundError:  # Native publication finished during the scan.
+                continue
+            require(stat.S_ISREG(stage.st_mode) and stage.st_uid == info.st_uid
+                    and stage.st_gid == info.st_gid and not stage.st_mode & 0o037,
+                    "unsafe transfer staging file")
+            staging_links.add((stage.st_dev, stage.st_ino))
+        for file in entries:
+            if PENDING.fullmatch(file.name):
+                continue
+            require(re.fullmatch(r"[a-f0-9]{64}\.json", file.name), "unknown transfer packet filename")
+            descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(descriptor, "rb") as stream:
+                attributes = os.fstat(stream.fileno())
+                native_stage = (attributes.st_dev, attributes.st_ino) in staging_links
+                require(stat.S_ISREG(attributes.st_mode)
+                        and (attributes.st_nlink == 1 or (attributes.st_nlink == 2 and native_stage))
+                        and not attributes.st_mode & 0o037 and attributes.st_size <= execution_transfer.MAX_WIRE,
+                        "unsafe or partial transfer packet")
+                raw = stream.read(execution_transfer.MAX_WIRE + 1)
+            require(len(raw) <= execution_transfer.MAX_WIRE, "oversized transfer packet")
             total += len(raw)
             require(total <= MAX_ARCHIVE_BYTES, "transfer archive exceeds bound")
             packet = json.loads(raw)
@@ -113,23 +134,3 @@ def capture(source, destination, *, installed=False):
             os.close(directory)
     require(inventory(destination) == packets, "transfer packet copy changed")
     return packets
-
-
-def publish_shared(directory, packet):
-    """Expose native immutable publication to the peer only after its fsync."""
-    details = directory.lstat()
-    require(directory.name in MAILBOX and stat.S_ISDIR(details.st_mode)
-            and details.st_mode & stat.S_ISGID and not details.st_mode & 0o027,
-            "unsafe installed transfer mailbox")
-    path = execution_transfer.publish(directory, packet)
-    # A retry of an interrupted publication may grant the same read permission.
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        saved = os.fstat(descriptor)
-        require(saved.st_gid == details.st_gid and saved.st_uid == details.st_uid and saved.st_nlink == 1,
-                "unexpected transfer packet ownership")
-        os.fchmod(descriptor, 0o640)
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-    return path

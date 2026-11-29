@@ -10,6 +10,7 @@ import tempfile
 from experiment_store import append, needed, read
 from learning_loop import digest
 from paper_store import get, stamp
+from portfolio_events import VERSION
 
 KINDS = {'decision': ('research', 'supervisor'), 'execution_fact': ('supervisor', 'research')}
 MAX_WIRE = 262144
@@ -31,6 +32,10 @@ def require(condition, message):
 
 def authenticate(key, domain, data):
     return hmac.digest(key, domain.encode('ascii') + b'\0' + canonical(data), 'sha256').hex()
+
+
+def policy_id(policy):
+    return digest([VERSION, {name: str(value) for name, value in asdict(policy).items()}])
 
 
 @dataclass(frozen=True)
@@ -66,7 +71,7 @@ def _role(c, channel, side):
     source = side == 'source'
     require(c.in_transaction and get(c, 'operational_store_id') ==
             (channel.source if source else channel.destination)
-            and get(c, 'state_role') == KINDS[channel.kind][not source],
+            and get(c, 'state_role') == KINDS[channel.kind][0 if source else 1],
             'incorrect transfer ledger or role')
     if get(c, 'state_role') == 'supervisor':
         require(get(c, 'writer_account_hash') == channel.account
@@ -90,6 +95,14 @@ def _verify(channel, domain, packet):
     return data
 
 
+def valid_packet(channel, packet, *, acknowledgments=False):
+    try:
+        _verify(channel, 'phoenix-ack/v1' if acknowledgments else 'phoenix-transfer/v1', packet)
+        return True
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def _position(c, kind, channel):
     prefix = channel.identity + '/'
     return c.execute('SELECT count(*) FROM experiment_records WHERE kind=? AND id LIKE ?',
@@ -109,7 +122,8 @@ def stage(c, channel, *, fact, event_at, published_at, routing_generation, paylo
             'routing_generation': routing_generation, 'payload': payload}
     if existing is not None:
         previous = needed(c, 'transfer_outbox', existing['id'])
-        require(all(previous['body'][k] == v for k, v in data.items()), 'changed source fact')
+        require(all(previous['body'][k] == data[k] for k in ('channel', 'fact', 'at', 'payload')),
+                'changed source fact')
         return previous
     data['published_at'] = published_at
     data['sequence'] = _position(c, 'transfer_outbox', channel) + 1
@@ -152,13 +166,14 @@ def receive(c, channel, packet, apply, *, checked_at):
     fact_body = digest([channel.account, channel.policy, data['at'], data['payload']])
     seen = read(c, 'transfer_applied_fact', fact_id)
     if seen is None:
-        apply(c, data)
-        append(c, 'transfer_applied_fact', fact_id, {'body': fact_body})
+        result = apply(c, data)
+        append(c, 'transfer_applied_fact', fact_id, {'body': fact_body, 'result': result})
     else:
         require(seen['body'] == fact_body, 'changed transferred fact')
+        result = seen.get('result')
     _role(c, channel, 'destination')
     ack = _sign(channel, 'phoenix-ack/v1', {
-        'channel': channel.binding(), 'sequence': seq, 'event': digest(data), 'at': checked_at,
+        'channel': channel.binding(), 'sequence': seq, 'event': digest(data), 'at': checked_at, 'result': result,
     })
     append(c, 'transfer_inbox', identity, {'event': digest(data), 'ack': ack})
     return ack
@@ -176,14 +191,15 @@ def acknowledge(c, channel, ack):
     append(c, 'transfer_ack', identity, ack)
 
 
-def publish(directory, packet):
+def publish(directory, packet, *, mode=0o600):
     """Fsync exact committed bytes, then publish atomically without replacement."""
     data = canonical(packet)
-    require(len(data) <= MAX_WIRE, 'transfer envelope too large')
+    require(len(data) <= MAX_WIRE and mode in (0o600, 0o640), 'invalid publication size or mode')
     target = Path(directory) / (digest(packet) + '.json')
     fd, temp = tempfile.mkstemp(prefix='.pending-', dir=target.parent)
     try:
         with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), mode)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())

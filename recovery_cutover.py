@@ -15,7 +15,7 @@ import time
 import sqlite3
 from uuid import uuid4
 
-from backup_sets import digest
+from backup_sets import NAME, digest, keep_names
 from paper_store import now
 from operational import write_status
 from sqlite_snapshot import copy_connection, copy_verified, verify
@@ -181,13 +181,15 @@ def snapshot(stores, destination, revision):
     return seal_bundle(stores, destination, revision, artifacts, packets)
 
 
-def seal_bundle(stores, destination, revision, artifacts, packets):
+def seal_bundle(stores, destination, revision, artifacts, packets, *, online=False):
     outputs = stores_in(destination)
     transfer_archive.validate_receipts(packets, outputs)
     manifest = {"format": 2, "revision": revision, "artifacts": artifacts,
                 "transfers": transfer_archive.hashes(packets),
                 "state": inspect(outputs, stores[FILES[0]].resolve(), sealed=True),
                 "files": {name: digest(path) for name, path in outputs.items()}}
+    if online:
+        manifest["boundary"] = "online"
     write_status(destination / "manifest.json", manifest)
     with (destination / "manifest.json").open("rb") as stream:
         os.fsync(stream.fileno())
@@ -528,24 +530,50 @@ def online_snapshot(control, live, destination, revision):
         require(file_identities(live) == identities, "live store file replaced during backup")
         require(transfer_archive.inventory(live_transfer(live)) == packets,
                 "transfer publications changed during online capture")
-        pin = seal_bundle(live, staging, revision, artifacts, packets)
+        pin = seal_bundle(live, staging, revision, artifacts, packets, online=True)
         load_bundle(staging, pin)
         staging.rename(destination)
         fsync_dir(destination.parent)
         return pin
 
 
+def prune_scheduled(root, clock):
+    """Expire only timer-produced archives after a new verified capture."""
+    candidates = []
+    for path in root.iterdir():
+        if not NAME.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
+            continue
+        manifest = path / "manifest.json"
+        if manifest.is_symlink() or not manifest.is_file():
+            continue
+        try:
+            stamp = datetime.strptime(path.name, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+            data = json.loads(manifest.read_bytes())
+            if stamp <= clock and data.get("format") == 2 and data.get("boundary") == "online":
+                candidates.append(path)
+        except (OSError, ValueError, AttributeError):
+            continue
+    keep = keep_names([path.name for path in candidates], clock, hourly=True)
+    for path in candidates:
+        if path.name not in keep:
+            shutil.rmtree(path)
+
+
 def scheduled(control, live, root, output, revision):
     report = {"state": "failed", "attempted_at": now(), "offsite": "unconfigured"}
     try:
-        destination = root / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        pin = online_snapshot(control, live, destination, revision)
-        report.update(state="verified", verified_at=now(), snapshot=destination.name,
-                      manifest_sha256=pin)
+        with (root / ".scheduled.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            clock = datetime.now(timezone.utc)
+            destination = root / clock.strftime("%Y%m%dT%H%M%S%fZ")
+            pin = online_snapshot(control, live, destination, revision)
+            report.update(state="verified", verified_at=now(), snapshot=destination.name,
+                          manifest_sha256=pin)
+            prune_scheduled(root, clock)
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         report["reason"] = "recovery_busy" if isinstance(exc, BlockingIOError) else type(exc).__name__
     write_status(output, report)
-    return int(report["state"] != "verified")
+    return int(report["state"] != "verified" or "reason" in report)
 
 
 def main():

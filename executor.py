@@ -31,11 +31,14 @@ def status(x):
 
 class StrategyExecutor:
 
-    def __init__(self, path, broker, settings, *, clock=None):
+    def __init__(self, path, broker, settings, *, clock=None, evidence_trust=None, execution_channel=None):
         self.path = path
         self.b = broker
         self.s = settings
+        self.evidence_trust = evidence_trust
+        self.execution_channel = execution_channel
         self._simulation_broker = None
+        self._transfer_supervisor = False
         self.risk = settings.risk
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.policy = ExecutionPolicy(capital=amt(self.risk.max_capital_usd, True),
@@ -76,12 +79,13 @@ class StrategyExecutor:
             return None
 
     @classmethod
-    def for_simulation(cls, path, broker, settings, *, clock=None):
+    def for_simulation(cls, path, broker, settings, *, clock=None, evidence_trust=None, execution_channel=None):
         """Explicit test-only dispatch. Normal construction always selects observation."""
         if (not isinstance(broker, OfflinePaperTransport) or isinstance(broker, AlpacaPaper)
                 or not settings.alpaca.is_paper or settings.alpaca.api_key or settings.alpaca.api_secret):
             raise ValueError("offline simulation requires an uncredentialed test transport")
-        executor = cls(path, broker, settings, clock=clock)
+        executor = cls(path, broker, settings, clock=clock, evidence_trust=evidence_trust,
+                       execution_channel=execution_channel)
         executor._simulation_broker = broker
         return executor
 
@@ -95,14 +99,26 @@ class StrategyExecutor:
     def close(self):
         self._fence.close()
 
+    def enable_transfer_supervision(self):
+        """Acquire account authority for observing and transferring confirmed facts."""
+        self._transfer_supervisor = True
+
     def _writer_operation(self):
-        if self._simulated_writer:
+        if self._simulated_writer or self._transfer_supervisor:
             return self._fence.operation()
         return writer_lock(self.path)
 
     def _fence_current(self, c):
         return (self.s.alpaca.expected_account_id == self._fence.account
                 and self._fence.current(c))
+
+    def receive_verified_features(self, observation, signature):
+        from supervisor_transfers import record_observation
+        return record_observation(self, observation, signature)
+
+    def receive_decision(self, channel, packet):
+        from supervisor_transfers import import_decision
+        return import_decision(self, channel, packet)
 
     def admit_activation_evidence(self, certificate):
         if not self._simulated_writer:
@@ -223,6 +239,7 @@ class StrategyExecutor:
                         bids[symbol] = quote[0]
                 self._broker_risk_halts(c, equity, self._now())
                 reconcile_account(c, self.risk, at, bids)
+
             if simulated_dispatch:
                 verified = verify_protection(self.path, self.b, account, rows)
                 for row in rows:
@@ -238,6 +255,14 @@ class StrategyExecutor:
                 put(c, 'sync_at', snapshot_started)
                 if full_scan:
                     put(c, 'full_scan_day', snapshot_started[:10])
+            if self.execution_channel is not None:
+                # Fills and fees are the durable source. A failed cross-service
+                # transfer must leave reconciliation and protection available.
+                try:
+                    self._export_confirmed()
+                except (OSError, ValueError, sqlite3.Error):
+                    import logging
+                    logging.getLogger('paper_daemon').warning('Execution facts await transfer')
             if market_quotes is not None:
                 market_quotes.update(quotes)
             return (rows, True)
@@ -249,6 +274,16 @@ class StrategyExecutor:
                 put(c, 'snapshot_attempt_at', self._now())
                 rows = [dict(r, reconciliation='unknown') for r in c.execute('select * from lots') if D(r['qty'])]
             return (rows, False)
+
+    def _export_confirmed(self):
+        from supervisor_transfers import export_facts
+        with db(self.path, True) as c:
+            if not self._fence_current(c):
+                raise ValueError('execution export may only run under the supervisor fence')
+            # Include late fees and facts that predate an interrupted transfer.
+            # A new recovery channel starts its own cursor; fact IDs stay stable.
+            fills = c.execute('SELECT id FROM fills ORDER BY at,id').fetchall()
+            export_facts(c, self.execution_channel, fills, self._now(), self.policy)
 
     def _entry_evidence(self, symbol, decision):
         quote = self._recent_quote(symbol, entry=True)
@@ -270,6 +305,19 @@ class StrategyExecutor:
         return entry_quantity(self.policy, equity, available, quote[0], quote[1], gap)
 
     def _decision_fact(self, c, symbol, decision, strategy):
+        if get(c, 'supervisor_routing'):
+            from supervisor_transfers import active_policy, current_decision
+            from supervisor_activation import _recovery, _routing
+            from execution_transfer import policy_id
+            fact = current_decision(c, symbol)
+            if (fact and fact['t'] == stamp(decision) and fact['strategy'] == strategy
+                    and fact['routing_generation'] == _routing(c)['generation']
+                    and fact['owner_generation'] == int(get(c, 'writer_generation'))
+                    and fact['recovery_generation'] == _recovery(c)
+                    and fact['policy'] == policy_id(self.policy)
+                    and active_policy(c, fact['regime'], strategy) is not None):
+                return fact
+            return None
         return c.execute("""select b.interval_start,b.interval_end,b.received_at,s.decided_at,d.*
             from usable_bars b join decision_snapshots s on s.symbol=b.symbol and s.t=b.t
             join decisions d on d.symbol=s.symbol and d.t=s.t and d.strategy=s.strategy
@@ -342,10 +390,11 @@ class StrategyExecutor:
         if side == 'sell':
             return any(r['id'] == lot and r['symbol'] == symbol and r['strategy'] == strategy
                        and amt(r['gap'], True) == gap and amt(r['qty']) >= qty for r in held)
-        if (side != 'buy' or held or get(c, 'supervisor_routing') or os.getenv('PAPER_ENTRIES_ENABLED') != 'YES'
+        if (side != 'buy' or held or os.getenv('PAPER_ENTRIES_ENABLED') != 'YES'
                 or symbol not in PAPER_EQUITIES or lot != key('lot', symbol, decision)
                 or symbol not in self.s.universe.equities or not evidence
-                or not entry_allowed(c, symbol, decision, strategy)):
+                or (not get(c, 'supervisor_routing') and not entry_allowed(c, symbol, decision, strategy))
+                or (get(c, 'supervisor_routing') and get(c, 'integrity_entries_paused', 'YES') != 'NO')):
             return False
         quote, capabilities = evidence
         if not fresh(quote, at=self.clock()):
@@ -379,10 +428,19 @@ class StrategyExecutor:
                     or original[0]['asset_id'] != caps.asset_id):
                 return None
             return caps.account, caps.asset_id, original[0]['manifest'], None
-        origin = c.execute("""select s.source,s.rule_ids,b.feature_version,b.content_hash,b.regime
-            from strategies s join decision_snapshots b on b.strategy=s.id
-            where s.id=? and b.lot=? and b.symbol=? and b.t=?""",
-            (strategy, lot, symbol, decision)).fetchone()
+        if get(c, 'supervisor_routing'):
+            from supervisor_transfers import active_policy
+            fact = self._decision_fact(c, symbol, decision, strategy)
+            spec = active_policy(c, fact['regime'], strategy) if fact else None
+            origin = (dict(source=spec.get('source', 'declarative'), spec=spec, regime=fact['regime'],
+                           content_hash=fact['content_hash'], feature_version=fact['feature_version'],
+                           route_generation=fact['routing_generation'])
+                      if spec else None)
+        else:
+            origin = c.execute("""select s.source,s.rule_ids,b.feature_version,b.content_hash,b.regime
+                from strategies s join decision_snapshots b on b.strategy=s.id
+                where s.id=? and b.lot=? and b.symbol=? and b.t=?""",
+                (strategy, lot, symbol, decision)).fetchone()
         if origin is None or not origin['source']:
             return None
         manifest = json.dumps(dict(origin, policy_version=VERSION, strategy=strategy,
@@ -403,7 +461,9 @@ class StrategyExecutor:
             # Read the broker and sidecar outside the operational write transaction.
             caps = self._order_capabilities(symbol)
             evidence = self._entry_evidence(symbol, decision) if side == 'buy' else None
-            halted = side == 'buy' and learning_halted(self.path)
+            with db(self.path) as c:
+                legacy = not get(c, 'supervisor_routing')
+            halted = side == 'buy' and legacy and learning_halted(self.path)
             with db(self.path, True) as c:
                 allowed = not halted and self._authorized(
                     c, cid, symbol, side, qty, lot, strategy, gap, decision, evidence, caps)
@@ -578,6 +638,10 @@ class StrategyExecutor:
             decisions = {r['symbol']: dict(r) for r in c.execute("""
                 select d.* from decisions d join watermarks w on w.symbol=d.symbol and w.t=d.t
                 order by d.symbol""")}
+            if get(c, 'supervisor_routing'):
+                from supervisor_transfers import current_decision
+                decisions = {symbol: fact for symbol in sorted(PAPER_EQUITIES)
+                             if (fact := current_decision(c, symbol))}
             account = get(c, 'account')
             halted = self._risk_halted(c)
             pending = c.execute(f"select 1 from intents where side='buy' and state not in {TERMINAL_SQL}").fetchone()

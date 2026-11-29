@@ -10,6 +10,7 @@ from pathlib import Path
 from campaign_evidence import verify_eligibility
 from campaign_registry import REGIMES
 from experiment_store import append, needed, read
+from evidence_provision import validate
 from learning_loop import digest
 from market_time import equity_sessions
 from paper_store import db, get, put, reuse_read_snapshot
@@ -30,7 +31,7 @@ def _certificate(path, c, cert_id, routing, checked):
             or any(v is not None and not _sha(v) for v in [routing['global'], *routing['scopes'].values()])
             or target not in {'global'} | scopes):
         raise ValueError('invalid supervisor routing')
-    parent = routing['scopes'].get(target) or routing['global']
+    parent = routing['scopes'].get(target) or routing['global'] or digest(None)
     if (cert['type'] != 'EvidenceCertificate/v1' or cert['scope'] != 'equity'
             or cert['evidence_class'] != 'prospective_shadow'
             or cert['status'] != 'eligible' or cert['reasons']
@@ -84,6 +85,15 @@ def _routing(c):
     })))
 
 
+def _recovery(c):
+    return int(os.environ.get('PHOENIX_RECOVERY_GENERATION', get(c, 'recovery_generation', '0')))
+
+
+def authority(c):
+    return {'account': get(c, 'writer_account_hash'), 'ledger': get(c, 'writer_ledger_identity'),
+            'writer_generation': int(get(c, 'writer_generation')), 'recovery_generation': _recovery(c)}
+
+
 def admit(executor, cert_id):
     """Import only an independently provisioned bundle. The request is a digest."""
     if not _sha(cert_id):
@@ -96,8 +106,8 @@ def admit(executor, cert_id):
         if get(c, 'activation_consumed_' + cert_id):
             return 'consumed'
         bundle = _approved_bundle(executor.path, cert_id)
-        if set(bundle) != {'certificate', 'campaign', 'decision', 'verification'}:
-            raise ValueError('invalid approval artifact shape')
+        receipt = validate(bundle, executor.evidence_trust, executor.policy,
+                           authority=authority(c), checked=int(executor.clock().timestamp()))
         cert = bundle['certificate']
         campaign = cert['campaign']
         if not _sha(campaign) or digest(cert) != cert_id:
@@ -106,7 +116,8 @@ def admit(executor, cert_id):
         for kind in ('campaign', 'decision', 'verification'):
             append(c, kind, campaign, bundle[kind])
         _certificate(executor.path, c, cert_id, _routing(c), executor.clock())
-        append(c, 'supervisor_admission', cert_id, {'bundle': digest(bundle), 'campaign': campaign})
+        append(c, 'supervisor_approved_bundle', cert_id, bundle)
+        append(c, 'supervisor_admission', cert_id, receipt)
         return 'admitted'
 
 
@@ -126,6 +137,7 @@ def advance(executor, cert_id):
         checked = executor.clock()
         pending = json.loads(get(c, 'pending_activation', 'null'))
         if pending and (pending.get('writer_generation') != get(c, 'writer_generation')
+                        or pending.get('recovery_generation') != _recovery(c)
                         or pending['routing'] != routing):
             put(c, 'pending_activation', 'null')
             return 'stale'
@@ -134,10 +146,11 @@ def advance(executor, cert_id):
             return 'expired'
         try:
             cert = _certificate(executor.path, c, cert_id, routing, checked)
-            if (approval['campaign'] != cert['campaign'] or approval['bundle'] != digest({
-                    'certificate': cert, **{kind: needed(c, kind, cert['campaign'])
-                    for kind in ('campaign', 'decision', 'verification')},
-            })):
+            bundle = needed(c, 'supervisor_approved_bundle', cert_id)
+            if (validate(bundle, executor.evidence_trust, executor.policy,
+                         authority=authority(c), checked=int(executor.clock().timestamp())) != approval
+                    or any(bundle[k] != needed(c, k, cert_id if k == 'certificate' else cert['campaign'])
+                           for k in ('certificate', 'campaign', 'decision', 'verification'))):
                 raise ValueError('approval no longer matches the ledger')
         except (ValueError, KeyError, TypeError, IndexError, OverflowError, sqlite3.Error):
             if pending and pending['certificate'] == cert_id:
@@ -149,25 +162,33 @@ def advance(executor, cert_id):
             if boundary is None:
                 return 'blocked'
             put(c, 'pending_activation', json.dumps({'certificate': cert_id, 'routing': routing,
-                'boundary': boundary, 'writer_generation': get(c, 'writer_generation')}))
+                'boundary': boundary, 'writer_generation': get(c, 'writer_generation'),
+                'recovery_generation': _recovery(c)}))
             return 'scheduled'
         if pending['certificate'] != cert_id:
             return 'blocked'
         if checked.timestamp() < pending['boundary']:
             return 'scheduled'
-        if not executor._fence_current(c) or not statistical_release.released(cert['protocol']):
+        final_time = executor.clock().timestamp()
+        if (not executor._fence_current(c) or not statistical_release.released(cert['protocol'])
+                or not 0 <= final_time - pending['boundary'] < 30
+                or not 0 <= final_time - cert['endpoint'] <= cert['protocol']['verification_seconds']
+                or any(final_time > item['body']['expires_at']
+                       for item in approval['proof']['body']['statements'].values())):
             return 'blocked'
         target = cert['routing']['target']
+        strategy_id = digest(bundle['campaign']['candidates'][cert['candidate']]['spec'])
         if target == 'global':
-            routing['global'] = cert['candidate']
+            routing['global'] = strategy_id
         else:
-            routing['scopes'][target] = cert['candidate']
+            routing['scopes'][target] = strategy_id
         routing['generation'] += 1
         put(c, 'supervisor_routing', json.dumps(routing, sort_keys=True))
+        put(c, 'active_certificate_' + target, cert_id)
         put(c, 'activation_consumed_' + cert_id, executor._now())
         append(c, 'supervisor_activation', cert_id, {
-            'routing': routing, 'at': executor._now(), 'writer_generation': get(c, 'writer_generation'),
-            'protocol': digest(cert['protocol']),
+            'routing': routing, 'strategy': strategy_id, 'at': executor._now(), 'writer_generation': get(c, 'writer_generation'),
+            'protocol': digest(cert['protocol']), 'recovery_generation': _recovery(c),
         })
         put(c, 'pending_activation', 'null')
         return 'activated'

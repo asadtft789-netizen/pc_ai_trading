@@ -64,23 +64,42 @@ The installed writer gate remains closed after these commands. Begin and seal th
 
 The four canonical mailboxes live under `/var/lib/phoenix/transfer`. Research owns `decisions` and `execution-acks`. The supervisor owns `execution-facts` and `decision-acks`. Only the `phoenix-transfer` role group can traverse the parent and read ready packets. Each service can write only its own mailboxes. Dashboard users are outside that group. The backup gets read-only mount access. The peer cannot rewrite an acknowledged filename or install an approval artifact.
 
-After the reviewed callbacks are available, supply systemd credentials from the root-only `/etc/phoenix/transfer` directory for both role units. Use separate binary keys in the two directions from the authorized provisioner, each at least 32 bytes. The two JSON bindings include Agent 2's fields except `kind` and `key`, which the loader supplies. Use the exact account and policy identities and current owner/recovery generations. On generation change obtain new reviewed bindings before sending or accepting more packets. A missing or incorrect credential keeps the subscribed direction unavailable. Never set keys in a shell command or in a service EnvironmentFile.
+When authorized, provision two JSON files owned by root and mode `0600` under `/etc/phoenix/transfer`. Use distinct keys of at least 32 bytes, encoded as hex and retained by the authorized provisioner. The stock units leave transfer callbacks dormant until the operator adds these drop-ins. Set only the credential path in the environment. Keep the keys in the credential files.
 
 ```ini
+# /etc/systemd/system/phoenix-supervise.service.d/20-transfer.conf
 [Service]
-LoadCredential=decision.key:/etc/phoenix/transfer/decision.key
-LoadCredential=decision.json:/etc/phoenix/transfer/decision.json
-LoadCredential=execution-fact.key:/etc/phoenix/transfer/execution-fact.key
-LoadCredential=execution-fact.json:/etc/phoenix/transfer/execution-fact.json
+LoadCredential=transfer.json:/etc/phoenix/transfer/supervisor.json
+Environment=PHOENIX_TRANSFER_CONFIG=%d/transfer.json
 ```
 
-The callbacks use `transfer_credentials.load_channels()` and `transfer_archive.publish_shared()`. Readers open sender-owned immutable packets and ignore a publisher's unfinished private temporary files. The native API persists receipts in the receiving transaction before publishing an acknowledgment. A managed backup captures the committed state even if publication was interrupted, and rejects a published packet without a receipt. Recovery archives, payloads, backups and logs never include the credential files.
+```ini
+# /etc/systemd/system/phoenix-research.service.d/20-transfer.conf
+[Service]
+LoadCredential=transfer.json:/etc/phoenix/transfer/research.json
+Environment=PHOENIX_RESEARCH_TRANSFER_CONFIG=%d/transfer.json
+```
+
+The supervisor file has `research_store`, `decision_key`, `execution_key`, `decision_in`, `decision_ack_out`, `execution_out`, and `execution_ack_in`. The worker derives its own store ID, account, policy and generations under the actual fence. The research file has `decisions` and `execution`, each with `kind`, `source`, `destination`, `account`, `policy`, `owner_generation`, `recovery_generation`, and the directional `key`. Its other fields are `decision_out`, `decision_ack_in`, `execution_in`, and `execution_ack_out`. The pair must be reciprocal and share the exact account hash, policy digest and admitted generations. Use the canonical paths in this table.
+
+| Publication | Supervisor field | Research field |
+|---|---|---|
+| `/var/lib/phoenix/transfer/decisions` | `decision_in` | `decision_out` |
+| `/var/lib/phoenix/transfer/decision-acks` | `decision_ack_out` | `decision_ack_in` |
+| `/var/lib/phoenix/transfer/execution-facts` | `execution_out` | `execution_in` |
+| `/var/lib/phoenix/transfer/execution-acks` | `execution_ack_in` | `execution_ack_out` |
+
+Use `systemctl daemon-reload` after editing drop-ins. During authorized first provisioning or generation change, leave the research transfer consumer disabled until an operator verifies the supervisor channel's account, live owner, recovery generation and policy against the intended binding. A supervisor restart can advance its owner generation. Reconcile pending receipts before reissuing under the new binding. Keep the supervisor's read-only reconciliation active. Automated installed generation re-provisioning requires separate joint review.
+
+The actual `transfer_service` callbacks publish with native mode `0640`. Receivers authenticate the channel and commit a local durable receipt before publishing an acknowledgment. A backup captures committed outboxes regardless of publication interruption and verifies published bytes against the committed receipt. The backup ignores native temporary filenames and never archives credential files.
 
 Check transfer-directory growth before backup. The archive limits the combined packet inventory to 8 MiB to fit the backup unit's memory limit. A larger inventory defers the backup. Retain published files until acknowledgment and independently verified terminal coverage, then archive eligible files under the reviewed retention procedure. Reissue unsettled facts after a generation change using their original stable fact identities and new trusted bindings.
 
 ## Scheduled snapshots and transport
 
 The backup timer uses a shared recovery lease. It does not stop any managed worker. Independent SQLite observer handles must see the same `data_version` across the common read-pin interval. WAL readers can retain the snapshot while copying, so ordinary writers can continue. A small rollback-journal store uses a 250 ms shared pin budget and an 8 MiB database-page cap. A changed observer version, file identity, approval inventory or unresolved binding defers publication. A larger rollback-journal store must use an independently approved WAL upgrade or the stopped procedure. The temporary archive is private and the final directory appears only after schema, binding, digest and SQLite checks. A scheduled archive does not serve as the authoritative terminal seal required for cutover.
+
+Following a successful capture, the timer retains hourly archives for 25 hours plus the newest archive for each of seven observed days and four observed ISO weeks. It expires only format 2 archives marked with an online boundary. Keep stopped terminal, migrated and incident archives under their separately approved retention plan. Remote retention remains separately administered at the authorized destination.
 
 Compare a backup's independently retained manifest SHA with the operator's trust record. Transfer is separate from the local root backup service. The encrypted remote and its configuration are operator-provisioned. Keep the crypt credentials and trusted pin separate from the remote archive. Use an admitted `rclone crypt` remote over authenticated, TLS-protected storage. The adapter rejects extra archive files and aliases, performs immutable upload and read-back, and checks the independently supplied pin again before an isolated restore.
 

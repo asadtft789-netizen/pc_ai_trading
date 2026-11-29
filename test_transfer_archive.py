@@ -12,7 +12,7 @@ from paper_store import db, get
 import recovery_cutover as recovery
 import test_recovery_cutover as fixtures
 import transfer_archive
-from transfer_credentials import load_channels
+from transfer_service import configured_research
 
 
 class TransferArchiveTests(unittest.TestCase):
@@ -44,12 +44,18 @@ class TransferArchiveTests(unittest.TestCase):
             packet = transport.stage(c, self.channel, fact=digest("fixture"),
                                      event_at=self.at, published_at=self.at,
                                      routing_generation=0, payload={"price": "1.0000000001"})
-        transfer_archive.publish_shared(self.wire / "execution-facts", packet)
+        transport.publish(self.wire / "execution-facts", packet, mode=0o640)
         with db(self.receiver, True) as c:
             ack = transport.receive(c, self.channel, packet, lambda *_: None, checked_at=self.at)
         # Interrupt before recording the acknowledgment on the sender. Both
         # committed sides and the published acknowledgment must survive.
-        transfer_archive.publish_shared(self.wire / "execution-acks", ack)
+        target = transport.publish(self.wire / "execution-acks", ack, mode=0o640)
+        # Model native publication interrupted after link and a second,
+        # unfinished publication interrupted before link.
+        os.link(target, target.parent / ".pending-afterabc")
+        pending = target.parent / ".pending-before02"
+        pending.write_text("partial unpublished bytes")
+        pending.chmod(0o600)
         return packet, ack
 
     def test_cutover_retains_publications_and_rejects_uncovered_bytes(self):
@@ -75,23 +81,32 @@ class TransferArchiveTests(unittest.TestCase):
         self.assertIn(transport.canonical(packet), retained.values())
         self.assertIn(transport.canonical(ack), retained.values())
         forged = {**packet, "mac": "0" * 64}
-        transfer_archive.publish_shared(self.wire / "execution-facts", forged)
+        transport.publish(self.wire / "execution-facts", forged, mode=0o640)
         recovery.begin(case.control, case.stores)
         with self.assertRaisesRegex(ValueError, "not covered by its receipt"):
             recovery.seal_terminal(case.control, case.stores, case.root / "refused", "a" * 40)
         self.assertEqual(recovery.status(case.control)["state"], "blocked")
 
     def test_provisioned_keys_must_be_separate_and_binding_round_trips(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": folder}):
-            credentials = Path(folder)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "transfer.json"
             fields = self.channel.binding()
             fields.pop("version")
-            fields.pop("kind")
-            reverse = {**fields, "source": fields["destination"], "destination": fields["source"]}
-            for name, sample in (("decision", reverse), ("execution-fact", fields)):
-                (credentials / f"{name}.json").write_text(json.dumps(sample))
-                (credentials / f"{name}.key").write_bytes(b"1" * 32)
-            with self.assertRaisesRegex(ValueError, "credential isolation"):
-                load_channels()
-            (credentials / "decision.key").write_bytes(b"2" * 32)
-            self.assertEqual(load_channels()["execution_fact"].identity, self.channel.identity)
+            fields["key"] = self.channel.key.hex()
+            reverse = {**fields, "kind": "decision", "source": fields["destination"],
+                       "destination": fields["source"]}
+            config = {"decisions": reverse, "execution": fields, "decision_out": str(self.wire / "decisions"),
+                      "decision_ack_in": str(self.wire / "decision-acks"),
+                      "execution_in": str(self.wire / "execution-facts"),
+                      "execution_ack_out": str(self.wire / "execution-acks")}
+            with patch.dict(os.environ, {"PHOENIX_RESEARCH_TRANSFER_CONFIG": str(path)}):
+                path.write_text(json.dumps(config))
+                path.chmod(0o640)
+                with self.assertRaisesRegex(ValueError, "invalid transfer file"):
+                    configured_research()
+                path.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "mismatched research mailbox channels"):
+                    configured_research()
+                reverse["key"] = (b"2" * 32).hex()
+                path.write_text(json.dumps(config))
+                self.assertEqual(configured_research().execution.identity, self.channel.identity)

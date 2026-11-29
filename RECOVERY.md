@@ -5,9 +5,9 @@ Create a unique destination outside the project checkout for each database. Run 
 
 Run python sqlite_snapshot.py restore SNAPSHOT NEW_PATH into isolated files. Verify integrity, receipt ownership, snapshots and all post-backup broker events before cutover. Keep old files. Compare confirmed events with the account and quarantine unexplained differences. Do not roll the ledger back over newer fills. Linux release restore time, hourly scheduling, encrypted off-host retention and outage alert delivery are outstanding.
 
-## Backup sets and restore drill
+## Legacy pair backups
 
-The hourly timer calls `python -m backup_sets backup DATABASE BACKUP_ROOT STATUS_FILE` using the release revision from `PHOENIX_REVISION`. Each pair uses the SQLite online backup API, checks integrity and foreign keys, records SHA-256 checksums and verifies an isolated restore before publication. The learning copy follows the operational copy. Binding identities must match and the learning receipt sequence must cover the operational checkpoint. The files are separate snapshots. Later sidecar receipts can be replayed through the existing recovery contract.
+For an existing legacy layout, the legacy command `python -m backup_sets backup DATABASE BACKUP_ROOT STATUS_FILE` captures a bound pair using the release revision from `PHOENIX_REVISION`. Each pair uses SQLite's backup API and checks integrity, foreign keys, checksums and receipt coverage before publication. Use the matching legacy revision when examining a legacy archive.
 
 Recover a local set into a new, private directory with `python -m backup_sets restore SNAPSHOT NEW_DIRECTORY`. With a configured encrypted rclone remote and separately stored recovery key, use `python -m backup_sets restore-remote SNAPSHOT_NAME NEW_DIRECTORY`. The uploader downloads for comparison and publishes a verification marker after the check. Local retention keeps approximately 25 hours of hourly sets plus the latest daily sets across seven observed days and the latest weekly sets across four observed ISO weeks. After an observed remote restore and policy review, run `python -m backup_sets prune-remote` in the dedicated remote prefix. This intentionally deletes old, complete remote sets. Apply the policy from an authorized maintenance path. Keep access to the backup decryption material separate from the backup destination.
 
@@ -21,4 +21,4 @@ Recover a local set into a new, private directory with `python -m backup_sets re
 
 ## Private-state authority
 
-Format 2 archives carry private-store identity and compatibility evidence. Scheduled archives may be taken online with a validated common SQLite boundary. Recovering protected writers still requires a new terminal seal from stopped, surviving authority. [Cutover](deploy/phoenix/RESTORE_CUTOVER.md) · [Online backups and encrypted transport](deploy/phoenix/OPERATIONS.md).
+The final hourly timer makes format 2 archives of all private stores online at a validated common SQLite boundary. To recover protected writers, seal the stopped, surviving authority for the current attempt. Preserve terminal rows and file identities, pending activation, consumed certificates, signed approvals, outboxes, inboxes, applied facts and acknowledgments. Keep unresolved facts and their stable IDs. Reissue under a trusted successor binding. An older mailbox or verified archive supplies no permission to approve a certificate, reset a receipt or reopen protected writes. [Cutover](deploy/phoenix/RESTORE_CUTOVER.md) · [Online backups and encrypted transport](deploy/phoenix/OPERATIONS.md).

@@ -123,3 +123,7 @@ Dependency lockfile SHA-256 `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7
 - The cross-version disposable registry check reproduced the legacy fingerprint issue without editing the stored manifest or receipts.
 
 **Integration verdict.** Ready for bounded software review with the tested accounting and F16 negative controls. Leave campaign production admission, activation and restore cutover blocked until the producer identity gaps, version compatibility, private evidence intake, service privilege separation and authenticated completeness integration are resolved. Statistical superiority remains unestablished.
+
+## Final-phase evidence and remaining release gates
+
+See the [final independent review](FINAL_STATISTICAL_REVIEW.md) for current source pins, the trusted provisioner interface and the requirement-by-requirement results. These supersede earlier observations about first-admission and frozen compatibility on the corrected portfolio continuation and missing verification in the current private supervisor. Keep the historical reproducers for the older pinned behavior.
