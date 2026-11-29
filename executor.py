@@ -67,6 +67,16 @@ class StrategyExecutor:
         return (self.s.alpaca.expected_account_id == self._fence.account
                 and self._fence.current(c))
 
+    def advance_activation(self, certificate):
+        """Only the fenced offline supervisor can consume promotion evidence."""
+        if not self._simulated_writer or not isinstance(certificate, str):
+            return 'blocked'
+        from supervisor_activation import advance
+        try:
+            return advance(self, certificate)
+        except (WriterBusy, ValueError, KeyError, TypeError):
+            return 'blocked'
+
     def reconcile_trades(self, open_trades=None, latest_prices=None):
         try:
             with self._writer_operation():
@@ -284,7 +294,7 @@ class StrategyExecutor:
         if side == 'sell':
             return any(r['id'] == lot and r['symbol'] == symbol and r['strategy'] == strategy
                        and amt(r['gap'], True) == gap and amt(r['qty']) >= qty for r in held)
-        if (side != 'buy' or held or os.getenv('PAPER_ENTRIES_ENABLED') != 'YES'
+        if (side != 'buy' or held or get(c, 'supervisor_routing') or os.getenv('PAPER_ENTRIES_ENABLED') != 'YES'
                 or symbol not in PAPER_EQUITIES or lot != key('lot', symbol, decision)
                 or symbol not in self.s.universe.equities or not evidence
                 or not entry_allowed(c, symbol, decision, strategy)):
