@@ -1,0 +1,394 @@
+"""Evidence-driven selection of development experiments. Runs only in the research role."""
+import hashlib
+import json
+import time
+from collections import Counter
+from dataclasses import asdict
+from functools import lru_cache
+from pathlib import Path
+
+import pandas as pd
+
+from experiment_store import append, needed
+from historical_validation import development_windows
+from hourly_features import enrich, feature_column
+from paper_store import db, get, key, put
+from regime_detector import point_in_time_regimes
+from phoenix_tournament import FOCUSES
+from research import REGIMES, _input_digest
+from research_exam import run_exam
+from research_jobs import (BATCH_SECONDS, close_candidate, install_jobs, job_record,
+                           recover_jobs, register_job, reserve_candidate, run_next, terminal_records)
+from research_lab import endpoint, evaluate_experiment
+from research_memory import (examine, install_memory, open_questions, priorities,
+                             record_question, remember, resolve_question, retrieve)
+from research_proposal import select_proposal
+from research_spec import NUMERIC_VERSION, PROBE_VERSION, StrategySpec, research_features
+from strategy_worker import validate_source
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+@lru_cache(maxsize=1)
+def implementation():
+    checksum = hashlib.sha256()
+    for name in ('research_director', 'research_memory', 'research_proposal', 'research_lab',
+                 'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
+                 'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store'):
+        checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
+    return checksum.hexdigest()
+
+
+def install(c):
+    install_memory(c)
+    install_jobs(c)
+    c.execute("""CREATE TABLE IF NOT EXISTS director_batches (
+        id TEXT PRIMARY KEY, origin TEXT NOT NULL, scope TEXT NOT NULL, deadline REAL NOT NULL,
+        observation TEXT NOT NULL REFERENCES research_evidence(id), exam TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS director_proposals (
+        slot TEXT PRIMARY KEY REFERENCES research_candidate_slots(id), batch TEXT NOT NULL,
+        ordinal INTEGER NOT NULL, lane INTEGER NOT NULL, mode TEXT NOT NULL, variant INTEGER NOT NULL,
+        experiment TEXT NOT NULL, parent TEXT, context TEXT NOT NULL, priority INTEGER NOT NULL,
+        behavior TEXT, candidate TEXT, provenance TEXT, UNIQUE(batch,ordinal),
+        UNIQUE(batch,experiment,behavior))""")
+    c.execute("""CREATE TABLE IF NOT EXISTS director_receipts (
+        job TEXT PRIMARY KEY REFERENCES research_jobs(id), evidence TEXT NOT NULL REFERENCES research_evidence(id),
+        batch TEXT NOT NULL, lane INTEGER NOT NULL, direction TEXT NOT NULL)""")
+
+
+def _window(path, train, routing, settings, origin):
+    symbols = sorted(set(settings.universe.equities) - {'SPY', 'QQQ'})
+    if train.empty:
+        return train, {}, 'unknown', {'reason': 'missing_development_data', 'rows': 0, 'symbols': symbols}
+    panel = train.sort_index()
+    if origin == 'historical':
+        if 'interval_kind' not in panel:
+            return panel.iloc[:0], {}, 'unknown', dict(reason='missing_interval_provenance', rows=0, symbols=symbols)
+        panel = panel.loc[panel.interval_kind.eq('XNYS_1m')]
+        (panel,) = development_windows(path, (panel,))
+        if panel.empty:
+            return panel, {}, 'unknown', dict(reason='no_unreserved_development_data', rows=0, symbols=symbols)
+        # Recompute readiness and routing using only unreserved observations.
+        panel = enrich(panel)
+        labels, _ = point_in_time_regimes(panel)
+        routing = {t.isoformat(): label for t, label in labels.groupby(level='timestamp').first().items()}
+    times = panel.index.get_level_values('timestamp')
+    with db(path) as c:
+        quarantine = {r[0] for r in c.execute(
+            'SELECT DISTINCT symbol FROM bar_quarantine WHERE t BETWEEN ? AND ?',
+            (times.min().isoformat(), times.max().isoformat()))}
+    found = set(panel.index.get_level_values('symbol'))
+    allowed = sorted(set(symbols) & found - quarantine)
+    panel = panel.loc[panel.index.get_level_values('symbol').isin(allowed)]
+    dates = panel.index.get_level_values('timestamp').unique().sort_values()
+    routes = {t.isoformat(): routing.get(t.isoformat(), 'unknown') for t in dates}
+    facts = dict(rows=len(panel), symbols=symbols, available_symbols=allowed, unavailable_symbols=sorted(set(symbols)-set(allowed)),
+                 quarantined=sorted(quarantine), feed=sorted(set(panel.feed)) if 'feed' in panel else [],
+                 train_hash=_input_digest(panel), routing_hash=key(routes), regime_counts=dict(Counter(routes.values())))
+    if not len(dates) or 'SPY' in quarantine:
+        return panel, {}, 'unknown', dict(facts, reason='missing_or_quarantined_market')
+    scope = routes[dates[-1].isoformat()]
+    last = panel.xs(dates[-1], level='timestamp')
+    facts.update(first=dates[0].isoformat(), last=dates[-1].isoformat(),
+                 history_ready=int(last.history_ready.sum()), last_close=last.close.to_dict(),
+                 last_volume=last.volume.to_dict())
+    if scope not in REGIMES:
+        facts['reason'] = 'anchor_regime_unavailable'
+    return panel, routes, scope if scope in REGIMES else 'unknown', facts
+
+
+def _receive(c):
+    """Commit each lesson and the independent consumer watermark together."""
+    cursor = int(get(c, 'director_result_sequence', 0))
+    for job in terminal_records(c, after=cursor):
+        req = job['request']
+        if req.get('producer') == 'wp5-director':
+            result = job['result'] or {}
+            direction = result.get('direction', 'unknown')
+            append(c, 'exploratory_result', job['id'],
+                   dict(state=job['state'], reason=job['reason'], result=job['result'],
+                        attempts=job['attempts'], origin=req['origin']))
+            facts = dict(job_id=job['id'], candidate_id=req['candidate_id'], state=job['state'],
+                         observation_id=req['observation'], result=result, failure=job['reason'])
+            subject = key('claim', req['candidate_id'], req['experiment'], req['protocol']['endpoint'],
+                          req['protocol']['risk'], req['protocol']['symbols'], req['protocol'].get('parent_policy'),
+                          req['protocol']['implementation'])
+            retest = result.get('retest', 'Repeat on a complete frozen input after worker recovery.')
+            eid = remember(c, origin=req['origin'], scope=req['scope'], subject=subject,
+                           source_id=job['id'], evidence_set=req['input_id'], lane=job['lane'],
+                           kind='experiment', facts=facts, direction=direction, retest=retest,
+                           uncertainty=result.get('uncertainty', 'No measured outcome is available.'))
+            c.execute("""INSERT INTO director_receipts(job,evidence,batch,lane,direction)
+                         VALUES(?,?,?,?,?)""", (job['id'], eid, job['batch'], job['lane'], direction))
+            if _unsuccessful(c, req['origin'], req['scope'], req['input_id'], job['lane']) >= 3:
+                record_question(c, req['origin'], req['scope'], FOCUSES[job['lane']], 'unchanged_evidence',
+                                'Collect different observations and examine coverage before another proposal.',
+                                job['lane'])
+            # Only a frozen same-claim retest on a later disjoint window can close a coverage gap.
+            if direction != 'unknown':
+                for q in c.execute("""SELECT id FROM research_questions WHERE origin=? AND scope=?
+                            AND subject=? AND resolution IS NULL AND reason='knowledge_gap'""",
+                                   (req['origin'], req['scope'], subject)).fetchall():
+                    previous = c.execute("""SELECT j.request FROM director_receipts r
+                        JOIN research_jobs j ON j.id=r.job JOIN research_evidence e ON e.id=r.evidence
+                        WHERE e.origin=? AND e.scope=? AND e.subject=? AND e.direction='unknown'
+                        ORDER BY e.rowid DESC LIMIT 1""", (req['origin'], req['scope'], subject)).fetchone()
+                    if previous and json.loads(previous[0])['protocol']['end'] < req['protocol']['start']:
+                        resolve_question(c, q['id'], eid, 'Frozen comparison had sufficient coverage on disjoint data.')
+        put(c, 'director_result_sequence', job['terminal_seq'])
+
+
+def _unsuccessful(c, origin, scope, input_id, lane):
+    return c.execute("""SELECT count(*) FROM research_evidence e
+        JOIN director_receipts r ON r.evidence=e.id JOIN research_jobs j ON j.id=r.job
+        WHERE e.origin=? AND e.scope=? AND e.evidence_set=? AND e.lane=?
+        AND e.direction!='supports' AND j.state='completed'""", (origin, scope, input_id, lane)).fetchone()[0]
+
+
+def _context(c, origin, scope):
+    # A paper outcome can motivate a historical question. It always keeps its own evidence identity.
+    origins = ('historical', 'paper', 'shadow') if origin == 'historical' else (origin,)
+    lessons, questions = [], []
+    for source in origins:
+        for row in retrieve(c, source, scope, limit=6):
+            lessons.append(dict(origin=source, subject=row['subject'], status=row['status'],
+                                citations=[e['id'] for e in row['evidence']]))
+        questions.extend(open_questions(c, source, scope, 8))
+    return lessons, sorted(questions, key=lambda q: -q['priority'])
+
+
+def _rank(c, origin, scope, questions, adaptive):
+    adjustments = priorities(c, origin, scope) if adaptive else dict.fromkeys(range(5), 0)
+    favored = {'trend_up': 0, 'trend_down': 4, 'vol_expansion': 3, 'range_quiet': 2}
+    return {lane: (4 if favored.get(scope) == lane else 0) + adjustments[lane]
+            + max((q['priority']//10 for q in questions if q['lane'] == lane), default=0)
+            for lane in range(5)}
+
+
+def _plan(c, batch, ordinal, origin, lane, variant, mode, experiment, parent, context, priority, deadline):
+    slot = key('proposal', batch, ordinal)
+    timestamp = time.time()
+    if timestamp >= deadline or not reserve_candidate(c, slot, now=timestamp, deadline=deadline):
+        return None
+    c.execute("""INSERT INTO director_proposals(slot,batch,ordinal,lane,variant,mode,experiment,parent,
+                 context,priority) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+              (slot, batch, ordinal, lane, variant, mode, experiment, parent, encode(context), priority))
+    put(c, 'director_allocation/' + origin, int(get(c, 'director_allocation/' + origin, 0)) + 1)
+    return slot
+
+
+def _mode(c, origin):
+    return 'exploration' if int(get(c, 'director_allocation/' + origin, 0)) % 10 in (2, 5, 8) else 'targeted'
+
+
+def _initial(c, batch, origin, scope, observation, report, deadline, input_id):
+    c.execute("""INSERT INTO director_batches(id,origin,scope,observation,exam,deadline)
+                 VALUES(?,?,?,?,?,?)""", (batch, origin, scope, observation, encode(report), deadline))
+    lessons, questions = _context(c, origin, scope)
+    ranks = _rank(c, origin, scope, questions, report['ok'] and examine(c, origin, scope)['ok'])
+    unused = set(range(5))
+    slots = []
+    for ordinal in range(5):
+        mode = _mode(c, origin)
+        lane = sorted(unused, key=lambda i: (ranks[i] if mode == 'exploration' else -ranks[i], i))[0]
+        unused.remove(lane)
+        if _unsuccessful(c, origin, scope, input_id, lane) >= 3:
+            continue
+        history = c.execute("""SELECT count(*) FROM director_proposals p JOIN director_batches b ON b.id=p.batch
+                               WHERE p.lane=? AND b.origin=? AND b.scope=? AND p.experiment='screen'""",
+                            (lane, origin, scope)).fetchone()[0]
+        question = next((q for q in questions if q['lane'] in (None, lane)), None)
+        context = dict(lessons=lessons, question=question, rank=ranks[lane],
+                       rationale='underexplored alternative' if mode == 'exploration'
+                       else 'test the current regime or an unresolved weakness')
+        variant = history + (7 if mode == 'exploration' else 0)
+        slot = _plan(c, batch, ordinal, origin, lane, variant, mode, 'screen', None, context, ranks[lane], deadline)
+        if slot:
+            slots.append(slot)
+    return slots
+
+
+def _experience_intervention(c, questions):
+    modes = {'abstention_counterfactual': 'guard_ablation', 'volume_association': 'guard_ablation',
+             'entry_signal_association': 'guard_ablation', 'failure_investigation': 'policy_delay',
+             'regime_shift': 'policy_delay', 'volatility_association': 'policy_delay'}
+    for question in questions:
+        intervention = modes.get(question['reason'])
+        if question['origin'] != 'paper' or intervention is None:
+            continue
+        strategy = question['subject'].partition('/')[2]
+        row = c.execute('SELECT source,rule_ids FROM strategies WHERE id=?', (strategy,)).fetchone()
+        if row is None:
+            continue
+        try:
+            guard = json.loads(row['rule_ids'])[0]
+            feature_column(guard)
+            validate_source(row['source'])
+        except (ValueError, TypeError, IndexError, KeyError):
+            continue
+        return question, intervention, dict(strategy_id=strategy, source=row['source'], guard=guard)
+    return None
+
+
+def _next(c, batch, origin, scope, deadline, input_id):
+    """Select a counterfactual, including a second distinct test after repeated failure."""
+    later = c.execute("""SELECT p.ordinal,p.experiment,p.parent,r.direction FROM director_proposals p
+        LEFT JOIN director_receipts r ON p.slot=r.job WHERE p.batch=? AND p.ordinal>=5
+        ORDER BY p.ordinal DESC LIMIT 1""", (batch,)).fetchone()
+    if later and (later['ordinal'] == 6 or later['direction'] in (None, 'supports')):
+        return None
+    if c.execute("""SELECT 1 FROM director_proposals p JOIN research_candidate_slots s ON s.id=p.slot
+                    LEFT JOIN research_jobs j ON j.id=s.job WHERE p.batch=?
+                    AND (s.state='reserved' OR j.state IN ('queued','retry','running'))""", (batch,)).fetchone():
+        return None
+    lessons, questions = _context(c, origin, scope)
+    mode = _mode(c, origin)
+    intervention = _experience_intervention(c, questions) if origin == 'historical' and not later else None
+    if intervention:
+        question, experiment, policy = intervention
+        lane = question['lane'] if question['lane'] is not None else 4
+        if _unsuccessful(c, origin, scope, input_id, lane) < 3:
+            context = dict(lessons=lessons, question=question, parent_policy=policy,
+                           rationale='test the frozen policy implicated by the paper observation')
+            return _plan(c, batch, 5, origin, lane, 0, mode, experiment, None, context, 10, deadline)
+    rows = c.execute("""SELECT r.job,r.evidence,r.direction,p.lane,p.variant,p.priority,
+        l.supporting>0 AND l.challenging>0 AS contested
+        FROM director_receipts r JOIN director_proposals p ON p.slot=r.job
+        JOIN research_evidence e ON e.id=r.evidence JOIN research_lessons l
+        ON l.origin=e.origin AND l.scope=e.scope AND l.subject=e.subject
+        JOIN research_jobs j ON j.id=r.job
+        WHERE r.batch=? AND p.ordinal<5 AND j.state='completed' ORDER BY p.lane""", (batch,)).fetchall()
+    rows = [r for r in rows if _unsuccessful(c, origin, scope, input_id, r['lane']) < 3]
+    if later:
+        rows = [r for r in rows if r['job'] == later['parent'] and r['direction'] != 'supports']
+    if not rows:
+        return None
+
+    def rank(row):
+        return (row['contested'], row['direction'] != 'unknown',
+                -row['priority'] if mode == 'exploration' else row['priority'])
+
+    chosen = max(rows, key=rank)
+    experiment = 'delay' if chosen['direction'] == 'supports' else 'ablation'
+    if later:
+        experiment = 'ablation' if later['experiment'] == 'delay' else 'delay'
+    parent_req = job_record(c, chosen['job'])['request']
+    if experiment == 'ablation' and not any(k in parent_req['spec']['when'] for k in ('all', 'any')):
+        if later:
+            return None
+        experiment = 'delay'
+    context = dict(lessons=lessons, question=next((q for q in questions if q['lane']==chosen['lane']), None),
+                   parent_evidence=chosen['evidence'], rationale='test timing sensitivity' if experiment=='delay'
+                   else 'isolate the contribution and coverage of one condition')
+    return _plan(c, batch, 6 if later else 5, origin, chosen['lane'], chosen['variant'], mode, experiment, chosen['job'],
+                 context, chosen['priority'], deadline)
+
+
+def _materialize(path, slot, batch, origin, scope, observation, protocol, deadline, provider):
+    with db(path) as c:
+        plan = dict(c.execute('SELECT * FROM director_proposals WHERE slot=?', (slot,)).fetchone())
+        parent = job_record(c, plan['parent']) if plan['parent'] else None
+    try:
+        context = json.loads(plan['context'])
+        parent_policy = context.get('parent_policy')
+        if parent_policy:
+            guard = parent_policy['guard']
+            spec = StrategySpec(dict(feature='flag_' + guard, op='eq', value=True))
+            provenance = dict(provider='deterministic', model='frozen-paper-policy', remote_requests=0, cost_usd=0)
+            protocol = dict(protocol, parent_policy=parent_policy)
+        elif parent:
+            spec = StrategySpec.from_dict(parent['request']['spec'])
+            provenance = dict(parent['request']['proposal'], reuse_parent=parent['id'])
+        else:
+            spec, provenance = select_proposal(plan['lane'], plan['variant'], provider)
+        behavior = spec.behavior
+        declaration = endpoint(plan['experiment'])
+        request = dict(registration_id=slot, producer='wp5-director', origin=origin, scope=scope, observation=observation,
+                       input_id=protocol['input_id'], candidate_id=spec.identity, behavior=behavior,
+                       lane=plan['lane'], mode=plan['mode'], spec=spec.to_dict(), proposal=provenance,
+                       hypothesis=f"In {scope}, test whether {FOCUSES[plan['lane']]} has positive "
+                                  f"net difference for {declaration['candidate']} versus {declaration['control']}.",
+                       experiment=plan['experiment'], parent_job=plan['parent'], context=context,
+                       protocol=dict(protocol, endpoint=declaration))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        with db(path, True) as c:
+            close_candidate(c, slot, 'invalid')
+        return
+    with db(path, True) as c:
+        duplicate = c.execute("""SELECT slot FROM director_proposals
+            WHERE batch=? AND experiment=? AND behavior=?""", (batch, plan['experiment'], behavior)).fetchone()
+        c.execute('UPDATE director_proposals SET candidate=?,provenance=? WHERE slot=?',
+                  (spec.identity, encode(dict(provenance, duplicate_of=duplicate[0] if duplicate else None)), slot))
+        if duplicate:
+            close_candidate(c, slot, 'duplicate')
+            return
+        c.execute('UPDATE director_proposals SET behavior=? WHERE slot=?', (behavior, slot))
+        if register_job(c, slot, request, lane=plan['lane'], batch=batch, priority=plan['priority'],
+                        deadline=deadline, slot_id=slot):
+            append(c, 'exploratory_registration', slot, request)
+
+
+def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None):
+    """Run a seven-slot maximum batch on the inherited development split; replay is idempotent."""
+    if origin not in ('synthetic', 'historical'):
+        raise ValueError('invalid development origin')
+    with db(path, True) as c:
+        install(c)
+    recover_jobs(path)
+    with db(path, True) as c:
+        _receive(c)
+    panel, routes, scope, facts = _window(path, train, routing, settings, origin)
+    input_id = key('development-input', origin, facts)
+    protocol = dict(input_id=input_id, implementation=implementation(), symbols=facts['symbols'],
+                    risk=asdict(settings.risk), feature_version=NUMERIC_VERSION, probes=PROBE_VERSION,
+                    start=facts.get('first'), end=facts.get('last'), evidence_class='exploratory',
+                    sample='training split only', market_observation=facts)
+    batch = key('director-batch', origin, scope, protocol)
+    with db(path, True) as c:
+        observation = remember(c, origin=origin, scope=scope, subject='market conditions',
+                               source_id=input_id, kind='observation', direction='unknown', facts=facts,
+                               retest='Refresh completed, source-identified observations and anchor history.')
+        if scope == 'unknown':
+            qid = record_question(c, origin, scope, 'market conditions', 'knowledge_gap',
+                                  'Acquire usable equities and a ready SPY regime before screening.')
+            return dict(state='waiting', reason=facts['reason'], question=qid, observation=observation)
+    if admission and not admission.eligible():
+        return dict(state='waiting', reason='available_memory', observation=observation)
+    # The fixed examination runs in a separate disposable database outside the operational transaction.
+    report = run_exam()
+    with db(path, True) as c:
+        existing = c.execute('SELECT deadline FROM director_batches WHERE id=?', (batch,)).fetchone()
+        deadline = existing[0] if existing else time.time() + BATCH_SECONDS
+        slots = [] if existing else _initial(c, batch, origin, scope, observation, report, deadline, input_id)
+    for slot in slots:
+        _materialize(path, slot, batch, origin, scope, observation, protocol, deadline, provider)
+    features = None
+    def evaluate(request):
+        nonlocal features
+        with db(path) as c:
+            registered = needed(c, 'exploratory_registration', request['registration_id'])
+        if registered != request or request['input_id'] != input_id:
+            raise ValueError('frozen input mismatch')
+        if features is None:
+            features = research_features(panel)
+        return evaluate_experiment(request, panel, features, routes, settings)
+
+    for _ in range(17):  # Seven jobs with one transient retry each, plus final receipt drain.
+        if admission and not admission.eligible():
+            break
+        job = run_next(path, evaluate, batch=batch)
+        with db(path, True) as c:
+            _receive(c)
+            follow = _next(c, batch, origin, scope, deadline, input_id) if job is None else None
+        if follow:
+            _materialize(path, follow, batch, origin, scope, observation, protocol, deadline, provider)
+        elif job is None:
+            break
+    with db(path) as c:
+        states = dict(c.execute('SELECT state,count(*) FROM research_jobs WHERE batch=? GROUP BY state', (batch,)))
+        count = c.execute('SELECT count(*) FROM director_receipts WHERE batch=?', (batch,)).fetchone()[0]
+        next_q = open_questions(c, origin, scope, 1)
+    return dict(batch=batch, observation=observation, jobs=states, lessons=count,
+                state='development', next_question=next_q[0]['id'] if next_q else None)

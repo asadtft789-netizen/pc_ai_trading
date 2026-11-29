@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from backtester import Backtester
+from historical_validation import development_windows
 from hourly_features import ALL_READY, FEATURE_VERSION, feature_column, signals, strategy_flags, validate_raw
 from market_observations import record_observation
 from paper_store import db, key, now, put
@@ -96,7 +97,9 @@ def ingest_observations(path, train, test):
 @lru_cache(maxsize=1)
 def _implementation_digest():
     source = hashlib.sha256()
-    for name in ('research.py', 'hourly_features.py', 'backtester.py', 'portfolio_policy.py', 'strategy_worker.py'):
+    for name in ('research.py', 'hourly_features.py', 'backtester.py', 'portfolio_policy.py',
+                 'portfolio_events.py', 'portfolio_account.py', 'strategy_worker.py',
+                 'phoenix_tournament.py', 'historical_validation.py'):
         source.update(Path(__file__).with_name(name).read_bytes())
     return source.hexdigest()
 
@@ -145,23 +148,24 @@ def _persist_decisions(c, scope, data, newer, regime, champion, settings, sig):
         fact = c.execute("SELECT received_at,content_hash FROM usable_bars WHERE symbol=? AND t=?",
                          (sym, ts)).fetchone()
         received = pd.Timestamp(fact['received_at']) if fact and fact['received_at'] else None
+        decided_at = now()
         timely = (received is not None and 0 <= (received - t).total_seconds() <= 120
-                  and 0 <= (pd.Timestamp(now()) - received).total_seconds() <= 30)
+                  and 0 <= (pd.Timestamp(decided_at) - received).total_seconds() <= 30)
         target = int(sig.loc[sym, t] and row[guard]) if champion and flags and full and timely else None
         sid = champion['id'] if champion else None
         c.execute("""INSERT INTO decisions(symbol,t,strategy,target,atr,regime) VALUES(?,?,?,?,?,?)""",
                   (sym, ts, sid, target, float(row.atr) if pd.notna(row.atr) else None, observed))
         if champion:
             c.execute("""INSERT INTO decision_snapshots(symbol,t,strategy,lot,regime,feature_version,
-                          readiness_mask,history_ready,flags,rsi,received_at,content_hash)
-                          SELECT ?,?,?,?,?,?,?,?,?,?,received_at,content_hash FROM usable_bars
+                          readiness_mask,history_ready,flags,rsi,decided_at,received_at,content_hash)
+                          SELECT ?,?,?,?,?,?,?,?,?,?,?,received_at,content_hash FROM usable_bars
                           WHERE symbol=? AND t=? AND content_hash IS NOT NULL""",
                       (sym, ts, sid, key('lot', sym, ts), observed, FEATURE_VERSION, int(row.readiness_mask),
                        int(row.history_ready), json.dumps(flags) if flags is not None else None,
-                       float(row.rsi) if pd.notna(row.rsi) else None, sym, ts))
+                       float(row.rsi) if pd.notna(row.rsi) else None, decided_at, sym, ts))
 
 
-def review(path, s, train, test, regime, mutator, *, observations_committed=False):
+def review(path, s, train, test, regime, mutator, *, observations_committed=False, legacy_tournament=True):
     if not observations_committed:
         ingest_observations(path, train, test)
     if train.empty or test.empty:
@@ -191,12 +195,16 @@ def review(path, s, train, test, regime, mutator, *, observations_committed=Fals
     if not newer:
         return 'no new completed bar'
     evidence = dict(regime=scope, parent=champion['source'] if champion else SEED,
-                    confirmed_paper_exits=exits, attributed_lessons=lessons,
+                    confirmed_paper_exits=exits, unverified_prior_hypotheses=lessons,
                     failure_analysis=[analyze_failure(e) for e in exits if e['gross'] < 0])
+    if legacy_tournament:
+        train, test = development_windows(path, (train, test))
     protocol = dict(scope=scope, parent=champion['id'] if champion else None, features=FEATURE_VERSION,
                     implementation=_implementation_digest(), cost_and_risk=asdict(s.risk),
                     symbols=sorted(set(s.universe.equities) - {'SPY', 'QQQ'}),
                     train=_input_digest(train), validation=_input_digest(test), end=cut,
+                    observed_regimes=hashlib.sha256(json.dumps(regime.get('observed_by_time', {}),
+                                                    sort_keys=True, allow_nan=False).encode()).hexdigest(),
                     evaluation='historical-development-only-v1')
     trial_ids = {}
 
@@ -210,12 +218,28 @@ def review(path, s, train, test, regime, mutator, *, observations_committed=Fals
         return evaluate(source, guard, train, s, scope=scope, observed_by_time=regime.get('observed_by_time'))
 
     incumbent = (champion['source'], json.loads(champion['rule_ids'])[0]) if champion else None
-    if reserve_lanes(path, len(FOCUSES)):
-        winner, records = run_development(mutator, evidence, evaluate_train, passes, incumbent=incumbent)
-    else:
-        winner, records = None, [{"status": "waiting", "reason": "daily_variant_budget"}]
-    validation = evaluate(winner['source'], winner['guard'], test, s, scope=scope,
-                          observed_by_time=regime.get('observed_by_time')) if winner else None
+    winner, validation = None, None
+    records = [{"status": "managed_by_research_director"}]
+    if legacy_tournament:
+        from research_jobs import WorkerBusy, heavy_worker
+        try:
+            with heavy_worker(path):
+                if train.empty or test.empty:
+                    records = [{"status": "inconclusive", "reason": "reserved_history"}]
+                elif reserve_lanes(path, len(FOCUSES)):
+                    winner, records = run_development(mutator, evidence, evaluate_train, passes, incumbent=incumbent)
+                else:
+                    records = [{"status": "waiting", "reason": "daily_variant_budget"}]
+                if winner:
+                    validation = evaluate(winner['source'], winner['guard'], test, s, scope=scope,
+                                          observed_by_time=regime.get('observed_by_time'))
+        except WorkerBusy:
+            return 'development evaluator busy'
+    ids = {hashlib.sha256(json.dumps([source, guard]).encode()).hexdigest(): identity
+           for (source, guard), identity in trial_ids.items()}
+    for record in records:
+        if record.get("proposal_hash") in ids:
+            record["manifest"] = ids[record["proposal_hash"]]
     # Evaluate strategy code outside operational write transactions.
     decision_signals = None
     if champion:
