@@ -128,6 +128,7 @@ def verify_protection(path, broker, account, rows, require_fence):
         allowed = {'protection_count', 'protection_identity', 'protection_parent', 'protection_terms'}
         reason = str(exc) if type(exc) is ProtectionMismatch and str(exc) in allowed else 'protection_unavailable'
         with db(path, True) as c:
+            require_fence(c)
             put(c, 'protection_status', 'unknown')
             put(c, 'protection_incident', reason)
             put(c, 'protection_incident_at', now())

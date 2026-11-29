@@ -48,7 +48,7 @@ class StrategyExecutor:
     def _now(self):
         return stamp(self.clock())
 
-    def _recent_quote(self, symbol, *, entry):
+    def _recent_quote(self, symbol, *, entry, track=False):
         try:
             quote = self.b.quote(symbol)
         except Exception:
@@ -61,14 +61,16 @@ class StrategyExecutor:
             ts = stamp(ts)
             # Market data can arrive late or be re-delivered after a restart.
             # Track valid source times even when the spread prevents a new entry.
-            with db(self.path, True) as c:
+            with db(self.path, track) as c:
+                if track:
+                    self._require_reconciliation_fence(c)
                 name = 'last_quote_' + symbol
                 stored = get(c, name)
                 if stored:
                     last, last_bid, last_ask = json.loads(stored)
                     if ts < last or (ts == last and (bid != D(last_bid) or ask != D(last_ask))):
                         return None
-                if not stored or ts > last:
+                if track and (not stored or ts > last):
                     put(c, name, json.dumps([ts, str(bid), str(ask)]))
             return quote if not entry or fresh(quote, at=at, entry=True) else None
         except (ValueError, TypeError, AttributeError, InvalidOperation, OSError, KeyError):
@@ -108,9 +110,12 @@ class StrategyExecutor:
         return (self.s.alpaca.expected_account_id == self._fence.account
                 and self._fence.current(c))
 
+    def _reconciliation_fence_current(self, c):
+        return ((self._simulation_broker is None and not self._transfer_supervisor)
+                or self._fence_current(c))
+
     def _require_reconciliation_fence(self, c):
-        if ((self._simulation_broker is not None or self._transfer_supervisor)
-                and not self._fence_current(c)):
+        if not self._reconciliation_fence_current(c):
             raise ReconciliationMismatch(MismatchReason.SUPERVISOR_FENCE_CHANGED)
 
     def receive_verified_features(self, observation, signature):
@@ -180,7 +185,7 @@ class StrategyExecutor:
                     'open_orders': getattr(self.b, 'order_observations', None),
                     'positions': {symbol: str(qty) for symbol, qty in positions.items()},
                 }))
-            quotes = {symbol: self._recent_quote(symbol, entry=False)
+            quotes = {symbol: self._recent_quote(symbol, entry=False, track=True)
                       for symbol in positions if symbol in PAPER_EQUITIES}
             sessions = {symbol: self._broker_session(symbol) for symbol in quotes}
             activities = self.b.fills(since)
@@ -274,10 +279,11 @@ class StrategyExecutor:
             return (rows, True)
         except Exception as exc:
             with db(self.path, True) as c:
-                put(c, 'snapshot', 'unknown')
-                # Categories only. Remote exception messages can contain account data.
-                put(c, 'snapshot_reason', safe_failure_reason(exc))
-                put(c, 'snapshot_attempt_at', self._now())
+                if self._reconciliation_fence_current(c):
+                    put(c, 'snapshot', 'unknown')
+                    # Remote exception messages can contain account data.
+                    put(c, 'snapshot_reason', safe_failure_reason(exc))
+                    put(c, 'snapshot_attempt_at', self._now())
                 rows = [dict(r, reconciliation='unknown') for r in c.execute('select * from lots') if D(r['qty'])]
             return (rows, False)
 
@@ -295,7 +301,7 @@ class StrategyExecutor:
             export_facts(c, self.execution_channel, fills, checked, self.policy)
 
     def _entry_evidence(self, symbol, decision):
-        quote = self._recent_quote(symbol, entry=True)
+        quote = self._recent_quote(symbol, entry=True, track=True)
         if quote is None:
             return None
         try:
@@ -465,7 +471,9 @@ class StrategyExecutor:
             if not self._reconcile_locked(reserved_id=cid if phase == 'dispatch' else '')[1]:
                 if phase == 'dispatch':
                     with db(self.path, True) as c:
-                        c.execute("update intents set state='rejected_locally' where id=? and state='reserved_local'", (cid,))
+                        if self._fence_current(c):
+                            c.execute("update intents set state='rejected_locally' "
+                                      "where id=? and state='reserved_local'", (cid,))
                 return None
             # Read the broker and sidecar outside the operational write transaction.
             caps = self._order_capabilities(symbol)
@@ -474,6 +482,8 @@ class StrategyExecutor:
                 legacy = not get(c, 'supervisor_routing')
             halted = side == 'buy' and legacy and learning_halted(self.path)
             with db(self.path, True) as c:
+                if not self._fence_current(c):
+                    return None
                 allowed = not halted and self._authorized(
                     c, cid, symbol, side, qty, lot, strategy, gap, decision, evidence, caps)
                 terms = self._execution_terms(c, symbol, side, lot, strategy, decision,

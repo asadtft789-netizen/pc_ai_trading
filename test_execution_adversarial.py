@@ -107,7 +107,7 @@ class DispatchFaults(unittest.TestCase):
             self.assertFalse(f.e.reconcile_trades()[1])
         with db(f.p) as c:
             self.assertEqual(c.execute('select count(*) from fills').fetchone()[0], 0)
-            self.assertEqual(get(c, 'snapshot_reason'), 'supervisor_fence_changed')
+            self.assertEqual(get(c, 'snapshot_reason'), 'reconciled')
         self.assertEqual(self.intent(), (cid, order.id, 'acknowledged'))
         self.assertEqual(f.b.submits, [cid])
 
