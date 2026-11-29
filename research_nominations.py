@@ -7,6 +7,8 @@ prospective calendar, spend its formal budget or issue a certificate.
 """
 import json
 
+from campaign_strategy import behavior, campaign_spec, evaluator
+from learning_loop import digest
 from paper_store import db, now
 from research_jobs import install_jobs, job_record
 from research_spec import StrategySpec
@@ -25,7 +27,10 @@ def _nomination(record, scope):
     spec = StrategySpec.from_dict(request.get('spec'))
     if spec.identity != request.get('candidate_id') or spec.behavior != request.get('behavior'):
         raise ValueError('frozen candidate identity mismatch')
-    return {'job_id': record['id'], 'batch': record['batch'], 'lane': record['lane'],
+    policy = campaign_spec(spec.to_dict())
+    evaluator(policy)  # A missing or unsupported evaluator fails before prospective enrollment.
+    return {'campaign_spec': policy, 'campaign_behavior': behavior(policy),
+            'job_id': record['id'], 'batch': record['batch'], 'lane': record['lane'],
             'registered_at': record['registered_at'], 'terminal_seq': record['terminal_seq'],
             'manifest': request, 'result': result}
 
@@ -38,7 +43,23 @@ def _existing(c, campaign_ref, scope, job_ids):
     saved = json.loads(row['selections'])
     if scope != row['scope'] or job_ids != [s['job_id'] for s in saved]:
         raise ValueError('campaign nomination list already frozen')
+    for item in saved:
+        if 'campaign_spec' not in item:
+            raise ValueError('legacy nomination has no registered evaluator; use a new campaign reference')
+        evaluator(item['campaign_spec'])
     return saved
+
+
+def campaign_challengers(nominations, incumbent):
+    """Translate frozen nominations into Agent 4 whole-policy enrollment proposals."""
+    proposals = []
+    for item in nominations:
+        policy = item.get('campaign_spec')
+        if policy != campaign_spec(item['manifest']['spec']):
+            raise ValueError('nomination evaluator does not match the frozen specification')
+        evaluator(policy)
+        proposals.append(dict(spec=policy, parent=digest(incumbent), hypothesis='whole_policy', feature=None))
+    return proposals
 
 
 def freeze_nominations(path, campaign_ref, scope, job_ids):
@@ -63,7 +84,7 @@ def freeze_nominations(path, campaign_ref, scope, job_ids):
     with db(path) as c:
         records = [job_record(c, j) for j in job_ids]
     selections = [_nomination(record, scope) for record in records]
-    if len({s['manifest']['behavior'] for s in selections}) != len(selections):
+    if len({s['campaign_behavior'] for s in selections}) != len(selections):
         raise ValueError('behaviorally duplicate challenger nominations')
     encoded = json.dumps(selections, sort_keys=True, allow_nan=False)
     # Freeze the whole set atomically. A racing caller cannot append or displace a candidate.
