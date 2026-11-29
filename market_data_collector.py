@@ -98,6 +98,18 @@ def _directory(path, private):
     return fd
 
 
+@contextmanager
+def _exclusive(fd):
+    flags = os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(".writer.lock", flags, 0o600, dir_fd=fd), "wb") as lock:
+        info = os.fstat(lock.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            raise ValueError("unsafe collector writer lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 def _read_at(fd, name, limit, owner):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as stream:
@@ -171,7 +183,7 @@ def _publish(fd, directory, name, blob, *, immutable):
             os.fsync(fd)
         return
     if previous is not None and immutable:
-        raise ValueError("existing inbox packet disagrees with its retained outbox")
+        raise ValueError("existing immutable inbox file disagrees with its journal")
     path = None
     try:
         with tempfile.NamedTemporaryFile(prefix=".collector-", dir=directory, delete=False) as stream:
@@ -207,9 +219,7 @@ class Collector:
         try:
             fd = _directory(self.inbox, False)
             try:
-                with os.fdopen(os.open("collector.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW,
-                                       0o600, dir_fd=state), "wb") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with _exclusive(state), _exclusive(fd):
                     yield from self._open_database(fd)
             finally:
                 os.close(fd)
@@ -247,6 +257,7 @@ class Collector:
                 if any(seq > _get(c, "inbox_sequence", 0) for seq, _ in self._inbox_packets()):
                     raise ValueError("inbox is ahead of its collector journal")
                 _put(c, "binding", info)
+            _publish(fd, self.inbox, "collector-identity.json", encode(info), immutable=True)
             self._clean_archived_packets(c, fd)
             # Remove only interrupted, unpublished temporary files owned by this writer.
             for name in self.inbox.glob(".collector-*"):
