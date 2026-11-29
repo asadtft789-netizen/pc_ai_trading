@@ -21,14 +21,16 @@ from research import REGIMES
 ROOT = Path(__file__).resolve().parent
 
 
-def research_tick(path, settings, ingest, mutator, admission=None):
+def research_tick(path, settings, ingest, mutator, admission=None, *, research_origin="historical", proposal_provider=None):
     from research import ingest_observations, review
-    from rule_review import drift, learn_from_closes
+    from research_director import direct
+    from research_experience import sync_experience
     train, test = ingest.get_train_test_split()
     with db(path, True) as c:
         put(c, 'ingestion_diagnostics', json.dumps(ingest.diagnostics))
     results = {}
-    if not train.empty and not test.empty:
+    by_time = {}
+    if not train.empty or not test.empty:
         ingest_observations(path, train, test)
     # A sidecar recovery incident must not suppress other research consumers.
     try:
@@ -50,7 +52,8 @@ def research_tick(path, settings, ingest, mutator, admission=None):
                 results[scope] = {"state":"waiting", "reason":"available_memory"}
                 continue
             try:
-                results[scope] = review(path, settings, train, test, regime, mutator, observations_committed=True)
+                results[scope] = review(path, settings, train, test, regime, mutator, observations_committed=True,
+                                        legacy_tournament=False)
             except Exception as exc:
                 # Preserve independent scopes and publish the failure without provider payloads.
                 results[scope] = {'error': type(exc).__name__}
@@ -58,8 +61,11 @@ def research_tick(path, settings, ingest, mutator, admission=None):
                     put(c, 'entry_gate_' + scope, 'closed')
     else:
         results['ingestion'] = 'insufficient_history'
-    learn_from_closes(path, mutator)
-    drift(path)
+    from campaign_evidence import expire_campaigns
+    results["closed_campaigns"] = expire_campaigns(path)
+    results['experience'] = sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)
+    results['director'] = direct(path, settings, train, by_time, origin=research_origin,
+                                 provider=proposal_provider, admission=admission)
     with db(path, True) as c:
         put(c, 'research_scope_status', json.dumps(results))
     return results
