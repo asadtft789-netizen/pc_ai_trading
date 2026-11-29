@@ -193,7 +193,8 @@ def evaluate(expression, segments, inputs):
     def visit(node):
         op = node.op
         if op == "input":
-            return inputs[node.asset, node.field]
+            source = inputs[node.asset, node.field]
+            return _computed(source.value, source.availability, source.status)
         if op == "literal":
             return Values(np.full(len(segments), node.value), np.full(len(segments), NAT, dtype=np.int64),
                           np.full(len(segments), READY, dtype=np.uint8))

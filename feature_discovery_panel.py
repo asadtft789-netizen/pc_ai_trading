@@ -130,8 +130,8 @@ def freeze_panel(path, target, peers, first, last, as_of, *, clock=time.time):
         raise ValueError("invalid discovery window")
     observed = _instant(as_of)
     now = clock()
-    if not math.isfinite(now) or observed.timestamp() > now:
-        raise ValueError("snapshot cutoff is still in the future")
+    if not math.isfinite(now) or observed.timestamp() > now or last > observed.date():
+        raise ValueError("snapshot bounds extend into the future")
     instruments = [target, *sorted(peers)]
     markets = sorted({scope(symbol) for symbol in instruments})
     cutoff = observed.value // NS - GRACE

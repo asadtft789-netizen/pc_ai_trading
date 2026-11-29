@@ -133,6 +133,8 @@ class FeatureExpressionTests(unittest.TestCase):
         self.assertEqual((invalid.status[2], invalid.availability[2]), (ZERO_DIVISION, NAT))
         overflow = evaluate(expression(op("multiply", own, own)), segments, inputs)
         self.assertEqual(overflow.status[-1], NONFINITE)
+        array[-1] = np.inf
+        self.assertEqual(evaluate(expression(own), segments, inputs).status[-1], NONFINITE)
 
 
 class PortfolioDiscoveryTests(unittest.TestCase):

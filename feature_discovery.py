@@ -162,6 +162,13 @@ def _threshold(values):
     return float(np.partition(values, middle)[middle]).hex()
 
 
+def _fit_gate(values, labels):
+    direction = 1 if _correl(values, labels) >= 0 else -1
+    threshold = {"operator": "ge" if direction == 1 else "le", "value": _threshold(values),
+                 "fit": "development_upper_median"}
+    return direction, threshold
+
+
 def _assess(panel, expression, origin):
     result = evaluate(expression, panel.segments, panel.inputs(expression))
     ready = result.status == READY
@@ -204,10 +211,9 @@ def _assess(panel, expression, origin):
         visible = selected & test
         if train.sum() < MIN_ROWS or visible.sum() < max(MIN_ROWS, (test & expected).sum() * MIN_COVERAGE):
             return dict(report, behavior=signature, reason="insufficient_purged_fold", folds=folds)
-        training = _correl(x[train], y[train])
-        direction = 1 if training >= 0 else -1
+        direction, gate = _fit_gate(x[train], y[train])
         corr = direction * _correl(x[visible], y[visible])
-        threshold = _threshold(x[train])
+        threshold = gate["value"]
         level = float.fromhex(threshold)
         gates[visible] = x[visible] >= level if direction == 1 else x[visible] <= level
         folds.append({"validation": blocks[i], "train_rows": int(train.sum()), "rows": int(visible.sum()),
@@ -217,14 +223,12 @@ def _assess(panel, expression, origin):
         return dict(report, reason="duplicate_behavior", behavior=signature,
                     gate_behavior=gate_behavior, duplicate_of=origin[gate_behavior], folds=folds)
     score = float(np.mean([fold["score"] for fold in folds]))
-    direction = 1 if _correl(usable, y[selected]) >= 0 else -1
+    direction, threshold = _fit_gate(usable, y[selected])
     stable = (score >= MIN_SCREEN and min(fold["score"] for fold in folds) >= MIN_SIGNAL_CORRELATION
               and all(fold["direction"] == direction for fold in folds))
     return dict(report, behavior=signature, gate_behavior=gate_behavior, folds=folds, score=score,
                 status="promising" if stable else "rejected", reason=None if stable else "weak_or_unstable",
-                threshold={"operator": "ge" if direction == 1 else "le",
-                           "value": _threshold(usable),
-                           "fit": "development_upper_median"})
+                threshold=threshold)
 
 
 def _history(conn, batch):
@@ -345,11 +349,14 @@ def export_feature(path, job_id):
     expression = Expression.from_dict(request["definition"])
     if expression.identity != request["candidate"]:
         raise ExperimentIntegrityError("frozen feature definition does not match its identity")
-    rows = list(_rows(panel, evaluate(expression, panel.segments, panel.inputs(expression))))
+    values = evaluate(expression, panel.segments, panel.inputs(expression))
+    rows = list(_rows(panel, values))
     result = job["result"]
     value_digest = digest(rows)
-    if value_digest != result["values_digest"]:
-        raise ExperimentIntegrityError("export values disagree with the recorded evaluation")
+    usable = (values.status == READY) & np.isfinite(panel.labels)
+    if (value_digest != result["values_digest"] or not usable.any()
+            or _fit_gate(values.value[usable], panel.labels[usable])[1] != result["threshold"]):
+        raise ExperimentIntegrityError("export values or threshold disagree with the recorded evaluation")
     return {"version": EXPORT, "origin": "exploratory_development", "identity": expression.identity,
             "definition": expression.to_dict(), "metadata": expression.metadata(), "panel": identity,
             "evaluator": engine, "target": panel.target, "as_of": panel.body["as_of"], "job": job_id,
