@@ -3,6 +3,8 @@ from hashlib import sha256
 from inspect import getsource
 from pathlib import Path
 
+import campaign_statistics
+
 # The old IDs include the exact original registry and evidence file hashes.
 # Only ingress and compatibility wiring changed. The measurement routines are
 # checked independently before reusing them, along with the full statistics source.
@@ -35,6 +37,8 @@ def supports_frozen_measurement(frozen, current, routines):
     file = Path(__file__).with_name("campaign_statistics.py")
     try:
         return (sha256(file.read_bytes()).hexdigest() == STATISTICS
+                and routines.get("paired_result") is campaign_statistics.paired_result
+                and routines.get("holm") is campaign_statistics.holm
                 and all(sha256(getsource(routines[name]).encode()).hexdigest() == expected
                         for name, expected in MEASUREMENT.items()))
     except (OSError, TypeError, KeyError):

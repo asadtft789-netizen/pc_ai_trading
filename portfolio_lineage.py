@@ -35,8 +35,11 @@ def _canonical(item):
         require(item.is_finite(), "nonfinite lineage value")
         if not item:
             return "0"
-        exact = format(item, "f")
-        return exact.rstrip("0").rstrip(".") if "." in exact else exact
+        sign, coefficient, exponent = item.as_tuple()
+        digits = "".join(str(n) for n in coefficient)
+        significant = digits.rstrip("0")
+        exponent += len(digits) - len(significant)
+        return ("-" if sign else "") + significant + "e" + str(exponent)
     if isinstance(item, datetime):
         require(item.utcoffset() is not None, "naive lineage timestamp")
         return item.astimezone(timezone.utc).isoformat()
@@ -229,6 +232,7 @@ def _collect(raw, opened, close, universe, evaluators, accepted_at):
             continue
         require((feature.symbol, cut) in required and stamp.available_at - cut <= timedelta(seconds=120)
                 and decided - stamp.available_at <= timedelta(seconds=30)
+                and len(feature.numeric) <= 64
                 and len(feature.flags) == len(FEATURES) and all(type(v) is bool for v in feature.flags)
                 and isinstance(feature.atr, Decimal) and feature.atr.is_finite() and feature.atr > 0,
                 "missing or invalid completed feature observation")
@@ -301,23 +305,48 @@ def record_bound_session(path, identity, day, observations, *, policy, clock=tim
         key = identity + "/" + day
         seal = {"segment": segments[day], "panel": digest(panel)}
         if existing is not None:
-            require(needed(conn, SEGMENT, key) == seal, "conflicting sealed session retry")
-        append(conn, SOURCE, segments[day], body)
-        if existing is None:
+            require(needed(conn, SEGMENT, key) == seal and needed(conn, SOURCE, segments[day]) == body,
+                    "conflicting sealed session retry")
+        else:
+            append(conn, SOURCE, segments[day], body)
             append(conn, SEGMENT, key, seal)
         _record_session(conn, manifest, identity, day, panel, clock=clock)
     return panel
 
-def read_sealed_inputs(path, campaign, day):
-    """Read original normalized facts and realized decision inputs by the committed seal."""
+def _read_sealed(conn, campaign, day):
     key = campaign + "/" + day
-    with db(path) as conn:
-        seal = needed(conn, SEGMENT, key)
-        receipt = needed(conn, "shadow_session", key)
-        inputs = needed(conn, SOURCE, seal["segment"])
+    seal = needed(conn, SEGMENT, key)
+    receipt = needed(conn, "shadow_session", key)
+    inputs = needed(conn, SOURCE, seal["segment"])
     require(digest(inputs) == seal["segment"] and digest(receipt["panel"]) == seal["panel"],
             "sealed input or receipt integrity mismatch")
     return {"seal": seal, "inputs": inputs, "receipt": receipt}
+
+
+def read_sealed_inputs(path, campaign, day):
+    """Read original normalized facts and realized decision inputs by the committed seal."""
+    with db(path) as conn:
+        return _read_sealed(conn, campaign, day)
+
+
+def read_replay_inputs(path, campaign, day):
+    """Export the manifest, original input prefix and artifact bodies for independent replay."""
+    with db(path) as conn:
+        manifest = needed(conn, "campaign", campaign)
+        require(digest(manifest) == campaign, "campaign identity mismatch")
+        days = [row[0] for row in manifest["calendar"]]
+        require(day in days, "unregistered session")
+        fields = ("code", "feature_schema", "risk_policy", "execution_policy", "cost_policy", "producer")
+        artifacts = {}
+        for field in fields:
+            identity = manifest["common"][field]
+            artifact = needed(conn, ARTIFACT, identity)
+            require(digest(artifact) == identity and artifact["kind"] == field, "artifact identity mismatch")
+            artifacts[field] = artifact
+        segments = [_read_sealed(conn, campaign, label) for label in days[:days.index(day) + 1]]
+        require(all(s["inputs"]["producer"] == manifest["common"]["producer"] for s in segments),
+                "segment producer identity mismatch")
+    return {"version": VERSION_TAG, "manifest": manifest, "artifacts": artifacts, "segments": segments}
 
 
 def _stamps(raw, kind):
@@ -335,13 +364,13 @@ def _stamps(raw, kind):
 def retain_correction(path, campaign, day, *, kind, source, sequence, correction, clock=time.time):
     """Retain a sourced later correction for review. The originally sealed tape still replays."""
     sealed = read_sealed_inputs(path, campaign, day)
-    original = next((s for s in _stamps(sealed["inputs"]["observations"], kind)
-                     if (s["source"], s["sequence"]) == (source, sequence)), None)
+    stamps = tuple(_stamps(sealed["inputs"]["observations"], kind))
+    original = next((s for s in stamps if (s["source"], s["sequence"]) == (source, sequence)), None)
     require(original is not None, "missing original observation")
     observed = datetime.fromisoformat(original["observed_at"])
     stamp = correction.stamp
     _stamp(stamp, observed, datetime.fromtimestamp(clock(), timezone.utc))
-    require((stamp.source, stamp.sequence) != (source, sequence)
+    require(all((stamp.source, stamp.sequence) != (s["source"], s["sequence"]) for s in stamps)
             and stamp.available_at > datetime.fromisoformat(original["available_at"])
             and type(correction.value) is dict, "invalid source correction")
     body = _canonical({"version": VERSION_TAG, "original": [sealed["seal"]["segment"], kind, source, sequence],
