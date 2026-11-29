@@ -129,8 +129,21 @@ phoenix-monitor.timer
 
 Set the record's `revision` to the exact full candidate SHA, `offline_disposable_fixture` to true, and `fault_windows` to a mapping of unique names to nonoverlapping `[start_seconds, end_seconds]` pairs within the 48-hour interval. Use windows no longer than 120 seconds. Independently approve, preserve and supply the exact SHA-256 of this record.
 
+Include a `configuration_sha256` map with each canonical file below as a key. Hash the file bytes or set its value to `null` if the fixture does not use the file and it is absent. Do not publish the approval record or credential digests. Run the collector as the authorized operator who can read the fixture configuration and archives. Custom external fixture inputs require review and must be included in the pinned approval before qualification.
+
+```text
+/opt/phoenix/current/revision.env
+/etc/phoenix/supervisor.env
+/etc/phoenix/research-data.env
+/etc/phoenix/dashboard.env
+/etc/phoenix/monitor.env
+/etc/phoenix/transfer/supervisor.json
+/etc/phoenix/transfer/research.json
+/etc/phoenix/compatibility/FULL_SHA.json
+```
+
 ```bash
 python installed_soak.py "$private_evidence_dir" --approval "$approved_json" --pin "$approval_sha"
 ```
 
-Within each approved window the operator can inject the recorded disposable supervisor restart with `sudo systemctl kill --kill-whom=main --signal=SIGKILL phoenix-supervise.service`. Record the fault command and recoverable fixture state separately. The collector independently measures PID, restarts, cgroup limits, CPU, memory and health, verifies fresh backups through isolated restores, and records its own clock. Any unauthorized degradation or changed source/configuration invalidates that window. An interrupted run retaining the same approved inputs may resume in the same directory, but starts a fresh continuous 48-hour interval. Changed inputs require a new evidence directory. A verified negative or blocked run never earns elapsed qualification.
+Within each approved window the operator can inject the recorded disposable supervisor restart with `sudo systemctl kill --kill-whom=main --signal=SIGKILL phoenix-supervise.service`. Record the fault command and recoverable fixture state separately. The collector independently measures PID, restarts, cgroup limits, CPU, memory and health, verifies fresh backups through isolated restores, and records its own clock. Unauthorized degradation, changed source or configuration, or new recovery admission invalidates the interval. An interrupted run retaining the same approved inputs may resume in the same directory, but starts a fresh continuous 48-hour interval. Changed inputs require a new evidence directory. A verified negative or blocked run never earns elapsed qualification.

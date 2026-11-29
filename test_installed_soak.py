@@ -1,7 +1,8 @@
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from installed_soak import qualify
+from installed_soak import CONFIGURATION, UNITS, check_configuration, qualify, sha
 from integrated_soak import REQUIRED_SECONDS, run
 
 
@@ -17,3 +18,27 @@ class InstalledSoakEvidenceTests(unittest.TestCase):
     def test_shared_component_runner_cannot_qualify(self):
         with self.assertRaisesRegex(ValueError, "only supports --smoke"):
             run(Path("/not-used"), "a" * 40, False)
+
+    def test_qualification_pins_config_bytes_and_explicitly_absent_files(self):
+        revision = "a" * 40
+        compatibility = f"/etc/phoenix/compatibility/{revision}.json"
+        secret = Path(CONFIGURATION[1])
+        values = {secret: b"fixture", Path(compatibility): b"schemas"}
+
+        def read(path):
+            if path not in values:
+                raise FileNotFoundError(path)
+            return values[path]
+
+        settings = {"unit_sha256": {unit: sha(b"unit") for unit in UNITS},
+                    "configuration_sha256": {name: sha(values[Path(name)]) if Path(name) in values else None
+                                             for name in (*CONFIGURATION, compatibility)}}
+        with patch("installed_soak.systemctl", return_value=b"unit"), patch.object(Path, "read_bytes", read):
+            check_configuration(settings, revision)
+            values[secret] = b"changed fixture"
+            with self.assertRaisesRegex(ValueError, "configuration file changed"):
+                check_configuration(settings, revision)
+            values[secret] = b"fixture"
+            values[Path(CONFIGURATION[2])] = b"newly enabled fixture"
+            with self.assertRaisesRegex(ValueError, "configuration file changed"):
+                check_configuration(settings, revision)

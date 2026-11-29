@@ -18,6 +18,10 @@ UNITS = ("phoenix-supervise.service", "phoenix-research.service", "phoenix-dashb
          "phoenix-backup.service", "phoenix-backup.timer", "phoenix-monitor.service",
          "phoenix-monitor.timer")
 STATE = Path("/var/lib/phoenix")
+CONFIGURATION = ("/opt/phoenix/current/revision.env", "/etc/phoenix/supervisor.env",
+                 "/etc/phoenix/research-data.env", "/etc/phoenix/dashboard.env",
+                 "/etc/phoenix/monitor.env", "/etc/phoenix/transfer/supervisor.json",
+                 "/etc/phoenix/transfer/research.json")
 
 
 def systemctl(*args):
@@ -30,6 +34,23 @@ def sha(data):
 
 def qualify(elapsed, restored, faults, observed):
     return elapsed >= REQUIRED_SECONDS and restored and set(faults) == set(observed)
+
+
+def check_configuration(settings, revision):
+    units = settings["unit_sha256"]
+    if set(units) != set(UNITS) or any(sha(systemctl("cat", unit)) != units[unit] for unit in UNITS):
+        raise ValueError("installed unit configuration changed or approval is incomplete")
+    files = (*CONFIGURATION, f"/etc/phoenix/compatibility/{revision}.json")
+    expected = settings["configuration_sha256"]
+    if set(expected) != set(files):
+        raise ValueError("approval must bind the complete installed file configuration")
+    for name in files:
+        try:
+            actual = sha(Path(name).read_bytes())
+        except FileNotFoundError:
+            actual = None
+        if expected[name] != actual:
+            raise ValueError("installed configuration file changed")
 
 
 def unit_measurements():
@@ -86,17 +107,13 @@ def observe(log, directory, revision, approval, settings, previous):
         if not (len(window) == 2 and 0 < window[0] <= window[1] < REQUIRED_SECONDS
                 and window[1] - window[0] <= 120):
             raise ValueError("invalid fault window")
-    for unit, expected in settings["unit_sha256"].items():
-        if unit not in UNITS or sha(systemctl("cat", unit)) != expected:
-            raise ValueError("installed unit configuration changed")
-    if set(settings["unit_sha256"]) != set(UNITS):
-        raise ValueError("the approval must cover every Phoenix runtime unit")
+    check_configuration(settings, revision)
     common = {"revision": revision, "approval": approval, "host": host}
     record(log, **common, event="resumed" if previous else "started", continuous_seconds=0,
            installed_configuration=settings["unit_sha256"])
     clock = lambda: time.clock_gettime(time.CLOCK_BOOTTIME)
     start = last = clock()
-    observed, prior_pid, restored = {}, None, None
+    observed, prior_pid, restored, admission = {}, None, None, None
     while True:
         tick = clock()
         elapsed = tick - start
@@ -107,9 +124,7 @@ def observe(log, directory, revision, approval, settings, previous):
             if Path("/opt/phoenix/current").resolve().name != revision:
                 raise ValueError("installed release pointer changed")
             last = tick
-            for unit, expected in settings["unit_sha256"].items():
-                if sha(systemctl("cat", unit)) != expected:
-                    raise ValueError("installed unit configuration changed")
+            check_configuration(settings, revision)
             processes = unit_measurements()
             active = processes[UNITS[0]]
             expected = next((name for name, (first, end) in faults.items() if first <= elapsed <= end), None)
@@ -127,6 +142,10 @@ def observe(log, directory, revision, approval, settings, previous):
             if (gate.get("state") != "ready" or supervisor.get("attempt") != gate.get("attempt")
                     or supervisor.get("revision") != revision):
                 raise ValueError("recovery or deployed revision evidence changed")
+            current = (gate["attempt"], gate["generation"])
+            if admission is not None and admission != current:
+                raise ValueError("recovery admission changed during qualification")
+            admission = current
             alerts = set(telemetry["alerts"])
             allowed = {"broker_reconciliation_unhealthy"} if expected else set()
             if alerts - allowed or (not active["active"] and expected is None):
@@ -141,7 +160,7 @@ def observe(log, directory, revision, approval, settings, previous):
                 record(log, **common, event="backup_restored", archive=restored)
             record(log, **common, event="sample", continuous_seconds=elapsed,
                    processes=processes, host_resources=telemetry["resources"], alerts=sorted(alerts),
-                   verified_restarts=observed, backup=restored)
+                   verified_restarts=observed, backup=restored, recovery_admission=admission)
             if elapsed >= REQUIRED_SECONDS:
                 if not qualify(elapsed, restored, faults, observed) or alerts:
                     raise ValueError("48-hour interval lacks required recovery evidence")
