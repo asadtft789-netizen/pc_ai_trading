@@ -1,0 +1,340 @@
+{
+  "identity": "e8362b965c380f69276f8b042de01da0fddb1c6fd6113551faf98616a6991117",
+  "manifest": {
+    "bet": [
+      0.1,
+      0.25,
+      0.5
+    ],
+    "cells": [
+      [
+        "global3",
+        [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "false"
+      ],
+      [
+        "global12",
+        [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "false"
+      ],
+      [
+        "one_null12",
+        [
+          0.5,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8
+        ],
+        "false"
+      ],
+      [
+        "mixed12",
+        [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.75,
+          0.75,
+          0.75,
+          0.75,
+          0.75,
+          0.75
+        ],
+        "false"
+      ],
+      [
+        "power3",
+        [
+          0.7,
+          0.7,
+          0.7
+        ],
+        "power"
+      ],
+      [
+        "power12",
+        [
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7,
+          0.7
+        ],
+        "power"
+      ],
+      [
+        "reversal3",
+        [
+          0.85,
+          0.85,
+          0.85
+        ],
+        "stress"
+      ]
+    ],
+    "chunk": 512,
+    "family_alpha": 0.004166666666666667,
+    "hashes": {
+      "PAPER_PILOT_CALIBRATION_PLAN_V1.md": "6a4aceacfb1b9eb86b62959e844c36c524799423bc6f4fb29390ba61af461c61",
+      "campaign_calibration.py": "7c2576b3e064676d46789b3c407ea97a4f8a5beabd1e31d628c4bd126d09b7b7",
+      "campaign_statistics.py": "087d97ce2dd0a4e4c234f4741b62329ed48d1b26548ce607c013640419297f75",
+      "paper_pilot_calibration_v1.py": "fe0839ccd9b845c3892b30980530dbba4278151e1f8217b35904789d3c7ea266"
+    },
+    "looks": [
+      30,
+      60,
+      120
+    ],
+    "numpy": "2.4.6",
+    "protocol": "phoenix-shadow-conditional-e-v1",
+    "seed": 2026112941,
+    "trials": 32768
+  },
+  "results": [
+    {
+      "cell": "global3",
+      "day": 30,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "global3",
+      "day": 60,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "global3",
+      "day": 120,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "global12",
+      "day": 30,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "global12",
+      "day": 60,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "global12",
+      "day": 120,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "one_null12",
+      "day": 30,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "one_null12",
+      "day": 60,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "one_null12",
+      "day": 120,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "mixed12",
+      "day": 30,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "mixed12",
+      "day": 60,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "mixed12",
+      "day": 120,
+      "event": "false",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "power3",
+      "day": 30,
+      "event": "power",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "power3",
+      "day": 60,
+      "event": "power",
+      "families": 32768,
+      "hits": 15,
+      "lower": 0.00018005383214014792,
+      "rate": 0.000457763671875,
+      "upper": 0.0009434388959562881
+    },
+    {
+      "cell": "power3",
+      "day": 120,
+      "event": "power",
+      "families": 32768,
+      "hits": 6675,
+      "lower": 0.1969893552300236,
+      "rate": 0.203704833984375,
+      "upper": 0.2105379831879312
+    },
+    {
+      "cell": "power12",
+      "day": 30,
+      "event": "power",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "power12",
+      "day": 60,
+      "event": "power",
+      "families": 32768,
+      "hits": 0,
+      "lower": 0.0,
+      "rate": 0.0,
+      "upper": 0.00020546600724931946
+    },
+    {
+      "cell": "power12",
+      "day": 120,
+      "event": "power",
+      "families": 32768,
+      "hits": 2107,
+      "lower": 0.06025510222382491,
+      "rate": 0.064300537109375,
+      "upper": 0.0685193545386823
+    },
+    {
+      "cell": "reversal3",
+      "day": 30,
+      "event": "stress",
+      "families": 32768,
+      "hits": 648,
+      "lower": 0.017518501600177427,
+      "rate": 0.019775390625,
+      "upper": 0.022224120153602263
+    },
+    {
+      "cell": "reversal3",
+      "day": 60,
+      "event": "stress",
+      "families": 32768,
+      "hits": 30643,
+      "lower": 0.9309151113137846,
+      "rate": 0.935150146484375,
+      "upper": 0.939212021215457
+    },
+    {
+      "cell": "reversal3",
+      "day": 120,
+      "event": "stress",
+      "families": 32768,
+      "hits": 30643,
+      "lower": 0.9309151113137846,
+      "rate": 0.935150146484375,
+      "upper": 0.939212021215457
+    }
+  ]
+}
