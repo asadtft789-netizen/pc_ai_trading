@@ -67,7 +67,9 @@ For newly scheduled deliveries, freeze the producer experiment ID, provenance, r
 
 ```python
 pull_replay(research_path, replay_path, experiment_id, origin, scope,
-            expected_archive=approved_archive_id)
+            expected_archive=approved_archive_id, approval=retained_approval)
 ```
 
-The CLI uses `--expected-archive`. Research commits the pin, evidence, learning effects and receipts together. The receiver checks the existing producer manifest and verifies receipt order, attribution and monetary consistency. It refuses raw-row delivery to a pinned stream and refuses retroactive pinning of an existing unpinned stream. The pin refers to the schedule's independently selected archive identity. The receiver still relies on the producer and archive admission for market-source authenticity. Legacy diagnostic imports never supply episode evidence.
+For synthetic inputs omit `approval` and pass the schedule's archive identity on every delivery. For `retained_development`, supply Agent 4's `ReplayApproval` from the independently retained catalog. In that case the approval pins the archive and the optional explicit archive pin must agree. The CLI uses `--expected-archive` and `--approval /private/replay-approval.json`. Use the approved entry point after releasing the producer's heavy-worker fence. Verification acquires the same research fence and reports a busy worker without committing a receipt.
+
+Research commits the pin, evidence, learning effects and receipts together. For retained inputs it verifies regenerated evidence and rechecks development partition eligibility inside the learning transaction. It refuses raw-row delivery to a pinned stream and refuses retroactive pinning of an existing unpinned stream. Market-source authenticity still depends on independent archive approval. Legacy diagnostic imports never supply episode evidence.
