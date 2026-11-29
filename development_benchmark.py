@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+import discovery_validation
 from discovery_adequacy import summarize
 from discovery_validation import (Design, FeatureTrial, Model, Row, Signal, _guard, _hash, _registerable,
                                   calendar_cuts, run_study)
@@ -91,8 +92,11 @@ def run_benchmark(ledger, plan_path, rows_path):
             or any(scope not in {"equity", "crypto"} or date.fromisoformat(day).isoformat() != day
                    for scope, day in deps)):
         raise ValueError("invalid or oversized dependency declarations")
-    implementation = {name: sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-                      for name in ("development_benchmark.py", "discovery_adequacy.py")}
+    implementation = {
+        "operator_files": {name: sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+                           for name in ("development_benchmark.py", "discovery_adequacy.py")},
+        "predictive_engine": discovery_validation._implementation(),
+    }
     identity = digest([VERSION, plan, implementation])
     with db(ledger, True) as c:
         _guard(c, deps)
@@ -112,6 +116,8 @@ def run_benchmark(ledger, plan_path, rows_path):
     study_provenance = {**provenance, "feature_contract": digest([VERSION, provenance["feature_contract"], identity])}
     study = run_study(ledger, cuts=cuts, models=models, design=design, provenance=study_provenance,
                       dependencies=deps, load_session=load_session, feature_search=search)
+    if study["manifest"]["implementation"] != implementation["predictive_engine"]:
+        raise ValueError("predictive engine changed during the operator benchmark")
     report = dict(identity=identity, version=VERSION, adequacy=summarize(study), study=study)
     with db(ledger, True) as c:
         _guard(c, deps)
