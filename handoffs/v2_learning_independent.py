@@ -77,17 +77,24 @@ class PublishedLearningReplay(unittest.TestCase):
         self.ledger = init(self.root / "learning.sqlite", role="research")
 
     def test_producer_read_path_stays_descriptive_and_rejects_replay_revision(self):
+        from test_replay_scheduler import scheduled_fixture
+
+        observations = tape(tick(1, "99.80", "99.90", cut=True, feature=True), tick(2, "99.80", "99.90"),
+                            tick(3), tick(4, "94", "94.10"), tick(5, "94", "94.10"))
+        catalog, identity, store = scheduled_fixture(self.ledger, observations, COSTS)
+
         def pull():
-            return pull_replay(self.ledger, self.replay, self.identity, "synthetic", SCOPE)
+            return pull_replay(self.ledger, store, identity, "synthetic", SCOPE, catalog=catalog)
 
         self.assertEqual(pull(), {"checkpoint": 3, "applied": 3})
         self.assertEqual(pull(), {"checkpoint": 3, "applied": 0})
-        with self.assertRaisesRegex(ExperimentIntegrityError, "origin"):
-            pull_replay(self.ledger, self.replay, self.identity, "retained_development", SCOPE)
-        packet = deepcopy(next(p for p in self.packets if p["body"].get("arm") == "a-model"))
+        with self.assertRaisesRegex(ValueError, "origin"):
+            pull_replay(self.ledger, store, identity, "retained_development", SCOPE, catalog=catalog)
+        packets = read_evidence(store, identity)
+        packet = deepcopy(next(p for p in packets if p["body"].get("arm") == "candidate"))
         rehash(packet, net_usd="0.50")
-        with self.assertRaisesRegex(ExperimentIntegrityError, "changed"):
-            receive_rows(self.ledger, self.identity, "synthetic", SCOPE, [packet])
+        with self.assertRaisesRegex(ExperimentIntegrityError, "independent source proof"):
+            receive_rows(self.ledger, identity, "synthetic", SCOPE, [packet])
         with db(self.ledger) as c:
             loss, = retrieve(c, "synthetic", SCOPE, f"experimental_episode/{packet['body']['strategy']}")
             self.assertEqual(loss["status"], "tentative_challenge")

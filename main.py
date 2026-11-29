@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent
 
 def research_tick(path, settings, ingest, mutator, admission=None, *,
                   research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None,
-                  observation_batch=None, measure_phase=nullcontext):
+                  observation_batch=None, measure_phase=nullcontext, replay_poll=None):
     from research import ingest_observations, review
     from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
@@ -82,7 +82,9 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     else:
         results['ingestion'] = 'insufficient_history'
     from campaign_evidence import expire_campaigns
+    scheduled_replay = (('experimental_replay', lambda: replay_poll(path)),) if replay_poll else ()
     consumers = (
+        *scheduled_replay,
         ('closed_campaigns', lambda: expire_campaigns(path)),
         ('experience', lambda: sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)),
         ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
@@ -210,10 +212,16 @@ def run_role(args, s, path):
         mut = LLMMutator(s)
         from transfer_service import configured_research
         transfer = configured_research()
+        from replay_scheduler import advance as advance_replay, configured as configured_replay
+        replay_catalog = configured_replay()
+
+        def replay_poll(research_path):
+            return advance_replay(research_path, replay_catalog, admission=admission)
 
         def tick():
             return research_tick(path, s, ingest, mut, admission,
-                                 outcome_intake=transfer.poll if transfer else None)
+                                 outcome_intake=transfer.poll if transfer else None,
+                                 replay_poll=replay_poll if replay_catalog else None)
     else:
         from executor import StrategyExecutor, AlpacaPaper
         from transfer_service import configured_supervisor

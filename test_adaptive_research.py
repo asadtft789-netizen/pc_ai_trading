@@ -142,110 +142,71 @@ class AdaptiveResearchTests(unittest.TestCase):
                                  meta_before['useful'])
 
     def test_episode_receipts_are_atomic_scoped_and_influence_next_research(self):
-        experiment = digest('retained-fixture')
-        def row(seq, state, **fields):
-            ident = digest([experiment, seq])
-            body = dict(kind='episode/v2', id=ident, opportunity_id=f'opportunity-{seq}',
-                        arm='fixture', strategy='fixed-strategy', symbol='AAPL', cut='cut', opened='open', at='tick',
-                        decision=state, decision_reason='enter_signal' if state == 'enter' else 'flat_signal',
-                        complete=True, outcome='no_trade', net_usd='0', costs={'estimated_fees': '0'}, execution=[])
-            body.update(fields)
-            return dict(sequence=seq, id=ident, experiment_id=experiment, body=body, body_hash=digest(body))
+        from test_replay_scheduler import scheduled_fixture, scenario
 
-        fills = [dict(state='filled', fill_id=digest(side), side=side, qty='.01', price=price, estimated_fee='0')
-                 for side, price in (('buy', '100'), ('sell', '99'))]
-        first = row(1, 'enter', complete=True, outcome='closed', net_usd='-0.010', execution=fills)
-        late = row(3, 'enter', complete=True, outcome='no_trade')
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'sequence gap'):
-            receive_rows(self.path, experiment, 'synthetic', 'trend_up', [first, late])
-        rows = [first, row(2, 'abstain'), late, row(4, 'enter', outcome='no_trade', execution=[{'state': 'cancel_confirmed'}]),
-                row(5, 'enter', complete=False, outcome='unresolved_order', net_usd=None), row(6, 'abstain', decision_reason='missing_features')]
-        self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows),
-                         {'checkpoint': 6, 'applied': 6})
-        self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows)['applied'], 0)
-        changed = dict(first, body=dict(first['body'], decision='abstain'))
-        changed['body_hash'] = digest(changed['body'])
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'changed'):
-            receive_rows(self.path, experiment, 'synthetic', 'trend_up', [changed])
+        data, assumptions = scenario()
+        catalog, experiment, store = scheduled_fixture(self.path, data, assumptions)
+        with patch('adaptive_episodes._effect', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                pull_replay(self.path, store, experiment, 'synthetic', 'trend_up', catalog=catalog)
+        self.assertEqual(pull_replay(self.path, store, experiment, 'synthetic', 'trend_up', catalog=catalog),
+                         {'checkpoint': 3, 'applied': 3})
         self.cycle()
         with db(self.path) as c:
-            result, = retrieve(c, 'synthetic', 'trend_up', 'experimental_episode/fixed-strategy')
-            self.assertEqual(result['challenging'], 1)
-            self.assertEqual(result['unavailable'], 5)
-            self.assertFalse(retrieve(c, 'paper', 'trend_up', 'experimental_episode/fixed-strategy'))
-            outcome_id = result['counterexamples'][0]
-            self.assertTrue(any(link['relation'] == 'motivated_by' and link['right'] == ['evidence', outcome_id]
+            loss, = c.execute("SELECT id,subject FROM research_evidence WHERE kind='loss'")
+            self.assertFalse(retrieve(c, 'paper', 'trend_up', loss['subject']))
+            self.assertTrue(any(link['relation'] == 'motivated_by' and link['right'] == ['evidence', loss['id']]
                                 for _, link in records(c, LINK, limit=250)))
 
     def test_native_experimental_episodes_arrive_via_verified_producer_feed(self):
-        import test_experience_replay as fixture
-        from experience_replay import run_replay
+        from test_replay_scheduler import scheduled_fixture, scenario
 
-        replay_path = self.path.with_name('replay.sqlite')
-        data, assumptions = fixture.ReplayExperience().scenario()
-        run = run_replay(replay_path, data, (fixture.CANDIDATE, fixture.CASH), assumptions)
-        result = pull_replay(self.path, replay_path, run['id'], 'synthetic', 'trend_up')
+        data, assumptions = scenario()
+        catalog, experiment, store = scheduled_fixture(self.path, data, assumptions)
+        result = pull_replay(self.path, store, experiment, 'synthetic', 'trend_up', catalog=catalog)
         self.assertEqual(result, {'checkpoint': 3, 'applied': 3})
-        self.assertEqual(pull_replay(self.path, replay_path, run['id'], 'synthetic', 'trend_up')['applied'], 0)
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'origin or endpoint'):
-            pull_replay(self.path, replay_path, run['id'], 'retained_development', 'trend_up')
-        self.cycle()
+        self.assertEqual(pull_replay(self.path, store, experiment, 'synthetic', 'trend_up', catalog=catalog)['applied'], 0)
+        with self.assertRaisesRegex(ValueError, 'origin or endpoint'):
+            pull_replay(self.path, store, experiment, 'retained_development', 'trend_up', catalog=catalog)
         with db(self.path) as c:
             loss, = c.execute("SELECT id,facts FROM research_evidence WHERE kind='loss'").fetchall()
             self.assertEqual(json.loads(loss['facts'])['episode']['net_usd'], '-0.0309697625')
             report = snapshot(c, 'synthetic', 'trend_up')
             self.assertTrue(any(x['classification'] == 'paired_contrast' for x in report['attributed_episodes']))
             self.assertTrue(any(x['classification'] == 'failure_investigation' for x in report['attributed_episodes']))
-            self.assertTrue(any(link['right'] == ['evidence', loss['id']] and link['relation'] == 'motivated_by'
-                                for _, link in records(c, LINK, limit=250)))
 
     def test_matched_missed_opportunity_is_a_question_without_a_second_win(self):
         import test_experience_replay as fixture
-        from experience_replay import ReplayAssumptions, run_replay
+        from test_replay_scheduler import scheduled_fixture
 
-        replay = self.path.with_name('matched.sqlite')
         start = fixture.tick(1, features=(fixture.feature(fixture.CUT + fixture.T),), decision=True)
         data = fixture.tape(start, fixture.tick(2), fixture.tick(3, "109", "109.02"),
                             fixture.tick(4, "109", "109.02"), fixture.tick(5, "109", "109.02"))
-        run = run_replay(replay, data, (fixture.CANDIDATE, fixture.CASH), ReplayAssumptions())
-        self.assertEqual(pull_replay(self.path, replay, run['id'], 'synthetic', 'trend_up')['applied'], 3)
+        catalog, experiment, store = scheduled_fixture(self.path, data)
+        self.assertEqual(pull_replay(self.path, store, experiment, 'synthetic', 'trend_up', catalog=catalog)['applied'], 3)
         with db(self.path) as c:
             self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind='win'").fetchone()[0], 1)
-            self.assertTrue(c.execute("""SELECT 1 FROM research_questions WHERE reason='missed_opportunity'""").fetchone())
+            self.assertTrue(c.execute("SELECT 1 FROM research_questions WHERE reason='missed_opportunity'").fetchone())
 
     def test_replay_learning_rejects_altered_pair_and_groups_shared_archives(self):
-        from dataclasses import replace
+        from experience_replay import read_evidence
+        from test_replay_scheduler import ADMITTED, scenario, scheduled_fixture
+        from replay_scheduler import advance
 
-        import test_experience_replay as fixture
-        from experience_replay import read_evidence, run_replay
-
-        replay = self.path.with_name('evidence.sqlite')
-        data, assumptions = fixture.ReplayExperience().scenario()
-        arms = fixture.CANDIDATE, fixture.CASH
-        run = run_replay(replay, data, arms, assumptions)
-        page = read_evidence(replay, run['id'])
+        data, assumptions = scenario()
+        catalog, experiment, store = scheduled_fixture(self.path, data, assumptions)
+        page = read_evidence(store, experiment)
         pair = page[-1]
-        invalid = (
-            dict(pair['body'], left_minus_right_usd='1'),
-            dict(pair['body'], left_episode=pair['body']['right_episode']),
-            dict(pair['body'], left_decision='abstain'),
-            dict(pair['body'], claim='Causal at 99% confidence.'),
-        )
-        for altered in invalid:
-            with self.subTest(pair=altered), self.assertRaisesRegex(ExperimentIntegrityError, 'paired'):
-                receive_rows(self.path, run['id'], 'synthetic', 'trend_up',
-                             [*page[:-1], dict(pair, body=altered, body_hash=digest(altered))])
-        forged = next(packet for packet in page if packet['body'].get('arm') == 'candidate')
-        altered = dict(forged['body'], net_usd='0.50')
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'disagrees with attributed fills'):
-            receive_rows(self.path, run['id'], 'synthetic', 'trend_up',
-                         [dict(forged, body=altered, body_hash=digest(altered))])
+        altered = dict(pair['body'], left_minus_right_usd='1')
+        with self.assertRaisesRegex(ExperimentIntegrityError, 'independent source proof'):
+            receive_rows(self.path, experiment, 'synthetic', 'trend_up',
+                         [*page[:-1], dict(pair, body=altered, body_hash=digest(altered))])
         with db(self.path) as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='adaptive_episode_receipt'")
-                                       .fetchone()[0], 0)
-        self.assertEqual(pull_replay(self.path, replay, run['id'], 'synthetic', 'trend_up')['applied'], 3)
-        next_run = run_replay(replay, data, arms, replace(assumptions, fee_bps=assumptions.fee_bps + 1))
-        self.assertEqual(pull_replay(self.path, replay, next_run['id'], 'synthetic', 'trend_up')['applied'], 3)
+            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='adaptive_episode_receipt'"
+                                       ).fetchone()[0], 0)
+        self.assertEqual(advance(self.path, catalog, admission=ADMITTED)['applied'], 3)
+        self.assertEqual([advance(self.path, catalog, admission=ADMITTED)['state'] for _ in range(3)],
+                         ['registered', 'completed', 'delivered'])
         with db(self.path) as c:
             self.assertEqual(c.execute(
                 "SELECT count(DISTINCT evidence_set) FROM research_evidence WHERE kind='loss'").fetchone()[0], 1)

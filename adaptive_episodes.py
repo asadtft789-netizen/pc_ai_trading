@@ -58,7 +58,7 @@ def _classify(body):
     return 'observation', 'unknown', 'entry_attribution'
 
 
-def _effect(c, experiment, origin, scope, identity, body, dependence_group):
+def _effect(c, experiment, origin, scope, identity, body, dependence_group, verification):
     kind, direction, question = _classify(body)
     strategy = body.get('strategy') or body.get('arm') or 'paired'
     _need(isinstance(strategy, str) and 0 < len(strategy) <= 256, 'invalid replay strategy')
@@ -70,7 +70,7 @@ def _effect(c, experiment, origin, scope, identity, body, dependence_group):
     receipt = remember(c, origin=origin, scope=scope, subject=subject, source_id=digest([experiment, identity]),
                        kind=kind, direction=direction,
                        facts={'experiment_id': experiment, 'source_episode_id': identity,
-                              'classification': question, 'episode': body},
+                              'classification': question, 'episode': body, 'verification_id': verification},
                        retest=retest, evidence_set=dependence_group,
                        uncertainty='Experimental fills, costs and path model are simulated. Matched arms and overlapping '
                                    'opportunities are dependent. Any unmeasured outcome remains unknown.')
@@ -121,83 +121,69 @@ def _check_pair(c, experiment, identity, body):
               'paired outcome differs from retained episodes')
 
 
-def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None):
-    """Commit a bounded replay page atomically, with content and sequence checks."""
-    if not _is_sha(experiment) or origin not in ('synthetic', 'retained_development'):
-        raise ValueError('invalid experimental replay binding')
-    if not isinstance(rows, (list, tuple)) or len(rows) > 100:
-        raise ValueError('expected at most 100 retained replay evidence rows')
-    if not isinstance(scope, str) or not 0 < len(scope) <= 128:
-        raise ValueError('invalid experimental research scope')
-    domain = 'synthetic' if origin == 'synthetic' else 'historical'
+def receive_rows(*args, **kwargs):
+    """Reject packet-only intake. Learn through the verified scheduler."""
+    raise ExperimentIntegrityError('unverified replay packet admission requires an independent source proof')
+
+
+def _receive_verified(c, experiment, origin, scope, rows, dependence_group, verification):
+    """Apply verified evidence and checkpoint in the scheduler's research transaction."""
     from experience_replay import comparable_net
 
-    with db(path, True) as c:
-        _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
-        if dependence_group is None:
-            existing = read(c, STREAM, experiment)
-            dependence_group = existing['dependence_group'] if existing else experiment
-        _need(_is_sha(dependence_group), 'invalid experimental dependence group')
-        append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
-                                          dependence_group=dependence_group))
-        install_memory(c)
-        cursor = checkpoint(c, experiment)
-        applied = 0
-        for row in rows:
-            seq, ident, body = (row[k] for k in ('sequence', 'id', 'body'))
-            _need(type(seq) is int and 1 <= seq < 10**20 and _is_sha(ident) and isinstance(body, dict)
-                  and body.get('kind') in ('episode/v2','paired/v2'), 'invalid replay evidence envelope')
-            position = experiment + f'/{seq:020d}'
-            content = digest(body)
-            _need(row.get('experiment_id') == experiment and row.get('body_hash') == content
-                  and body.get('id') == ident, 'changed experimental evidence binding')
-            if seq <= cursor:
-                old = needed(c, RECEIPT, position)
-                _need((old['source_id'], old['body_digest']) == (ident, content),
-                      'changed experimental evidence replay')
-                continue
-            _need(seq == cursor + 1, 'experimental evidence sequence gap')
-            unique = digest([experiment, ident])
-            _need(read(c, IDENTITY, unique) is None, 'experimental evidence identity reused')
-            details = {}
-            if body['kind'] == 'paired/v2':
-                _check_pair(c, experiment, ident, body)
-            else:
-                _need('claim' not in body and 'confidence' not in body, 'unsupported episode claim')
-                try:
-                    audit_episode(body)
-                    market_key = [body[key] for key in ('symbol', 'cut', 'opened', 'at')]
-                except (KeyError, TypeError, ValueError, ArithmeticError) as error:
-                    raise ExperimentIntegrityError(f'invalid attributed replay episode: {error}') from None
-                details = dict(arm=body.get('arm'), decision=body.get('decision'),
-                               comparable_net=comparable_net(body), market_key=market_key)
-            evidence = _effect(c, experiment, domain, scope, ident, body, dependence_group)
-            append(c, IDENTITY, unique, dict(sequence=seq, body_digest=content, kind=body['kind'],
-                                            opportunity=body['opportunity_id'], **details))
-            append(c, RECEIPT, position, dict(source_id=ident, body_digest=content, evidence_id=evidence))
-            cursor = seq
-            applied += 1
+    _need(_is_sha(experiment) and origin in ('synthetic', 'retained_development'), 'invalid replay identity')
+    _need(get(c, 'state_role') == 'research' and _is_sha(dependence_group), 'invalid research replay binding')
+    _need(len(rows) <= 100 and isinstance(scope, str) and 0 < len(scope) <= 128, 'invalid evidence page')
+    domain = 'synthetic' if origin == 'synthetic' else 'retained_replay'
+    append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
+                                      dependence_group=dependence_group))
+    install_memory(c)
+    cursor = checkpoint(c, experiment)
+    applied = 0
+    for row in rows:
+        seq, ident, body = (row[k] for k in ('sequence', 'id', 'body'))
+        _need(type(seq) is int and 1 <= seq < 10**20 and _is_sha(ident) and isinstance(body, dict)
+              and body.get('kind') in ('episode/v2','paired/v2'), 'invalid replay evidence envelope')
+        position = experiment + f'/{seq:020d}'
+        content = digest(body)
+        _need(row.get('experiment_id') == experiment and row.get('body_hash') == content
+              and body.get('id') == ident, 'changed experimental evidence binding')
+        if seq <= cursor:
+            old = needed(c, RECEIPT, position)
+            _need((old['source_id'], old['body_digest']) == (ident, content),
+                  'changed experimental evidence replay')
+            continue
+        _need(seq == cursor + 1, 'experimental evidence sequence gap')
+        unique = digest([experiment, ident])
+        _need(read(c, IDENTITY, unique) is None, 'experimental evidence identity reused')
+        details = {}
+        if body['kind'] == 'paired/v2':
+            _check_pair(c, experiment, ident, body)
+        else:
+            _need('claim' not in body and 'confidence' not in body, 'unsupported episode claim')
+            try:
+                audit_episode(body)
+                market_key = [body[key] for key in ('symbol', 'cut', 'opened', 'at')]
+            except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+                raise ExperimentIntegrityError(f'invalid attributed replay episode: {error}') from None
+            details = dict(arm=body.get('arm'), decision=body.get('decision'),
+                           comparable_net=comparable_net(body), market_key=market_key)
+        evidence = _effect(c, experiment, domain, scope, ident, body, dependence_group, verification)
+        append(c, IDENTITY, unique, dict(sequence=seq, body_digest=content, kind=body['kind'],
+                                        opportunity=body['opportunity_id'], **details))
+        append(c, RECEIPT, position, dict(source_id=ident, body_digest=content, evidence_id=evidence))
+        cursor = seq
+        applied += 1
     return dict(checkpoint=cursor, applied=applied)
 
 
-def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100):
-    """Read the published replay feed from a distinct disposable store."""
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError('invalid replay receipt limit')
-    if Path(path).samefile(replay_store):
-        raise ValueError('experience replay and research must use separate stores')
-    from experience_replay import ENDPOINT, read_evidence, read_manifest
+def pull_replay(path, replay_store, experiment, origin, scope, *, catalog=None, limit=100):
+    """Drain only a replay registered and independently verified by the scheduler."""
+    from replay_scheduler import pull
 
-    manifest = read_manifest(replay_store, experiment)
-    _need(manifest.get('endpoint') == ENDPOINT and manifest.get('origin') == origin
-          and manifest.get('claim') == 'experimental_simulation_only', 'replay origin or endpoint mismatch')
-
-    with db(path) as c:
-        after = checkpoint(c, experiment)
-    return receive_rows(path, experiment, origin, scope,
-                        list(read_evidence(replay_store, experiment, after=after, limit=limit)),
-                        dependence_group=digest(['replay-archive/v2', manifest['archive']]))
-
+    _need(catalog is not None, 'unverified replay store requires an approved source catalog')
+    _need(type(limit) is int and 1 <= limit <= 100, 'invalid replay receipt limit')
+    _need(not Path(path).samefile(replay_store), 'experience replay and research must use separate stores')
+    return pull(path, replay_store, experiment, origin, scope, catalog, limit=limit)
 
 
 def main():
@@ -209,8 +195,12 @@ def main():
     parser.add_argument('experiment')
     parser.add_argument('--origin', required=True, choices=('synthetic', 'retained_development'))
     parser.add_argument('--scope', required=True)
+    parser.add_argument('--catalog', required=True, type=Path)
+    parser.add_argument('--pin', required=True)
     args = parser.parse_args()
-    print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope)))
+    from replay_catalog import Catalog
+    print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope,
+                                 catalog=Catalog(args.catalog, args.pin))))
 
 
 if __name__ == '__main__':
