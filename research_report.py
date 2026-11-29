@@ -5,6 +5,7 @@ import json
 from adaptive_research import CLAIM, EXAM, PLAN, RECEIPT, meta, records
 from experiment_store import needed
 from paper_store import db
+from research_diagnostics import questions as diagnostic_questions
 from research_memory import open_questions
 
 
@@ -48,7 +49,8 @@ def snapshot(c, origin, scope):
                 claims=list(claims.values()), failures=[row for _, row in receipts if row['state'] != 'completed'
                     or row['direction'] != 'supports'][:6],
                 pending=pending, attributed_episodes=episodes, recent_plan=[plan for _, plan in plans[:3]],
-                questions=questions, study_yield=meta(c, origin, scope),
+                questions=questions, diagnostics=diagnostic_questions(c, origin, scope),
+                study_yield=meta(c, origin, scope),
                 latest_exam=exam[0][1] if exam else None)
 
 
@@ -86,6 +88,10 @@ def render(report):
         factors = last['selection'].get('factors', {})
         lines.append(f"- Last selected {last['action']} in {last['mode']} mode."
                      + (f" Planning factors {json.dumps(factors, sort_keys=True)}." if factors else ""))
+    if report.get('diagnostics'):
+        lines.extend(["", "## Questions from quarantined legacy records"])
+        for question in report['diagnostics']:
+            lines.append(f"- {question['retest']} Archive {question['archive_sha256']}.")
     lines.extend(["", "## Research process"])
     for action, row in report['study_yield'].items():
         if row['attempts']:
