@@ -60,7 +60,11 @@ def db(path, write=False):
         c.row_factory = sqlite3.Row
         c.execute('PRAGMA foreign_keys=ON')
         c.execute('PRAGMA trusted_schema=OFF')
-        if not write:
+        if write:
+            # REPLACE deletes the conflicting row. SQLite skips its DELETE trigger
+            # without this setting, which would bypass the raw observation guards.
+            c.execute('PRAGMA recursive_triggers=ON')
+        else:
             c.execute('PRAGMA query_only=ON')
         c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         with c:
