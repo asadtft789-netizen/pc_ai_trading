@@ -31,3 +31,7 @@ PR #12 combines the six pinned reviewed inputs. It incorporates the corrected po
 - WP5–WP6. Durable research jobs, bounded StrategySpec, frozen protocol/replay continuity, committed learning receipts and independent verification are exercised. Statistical release and real source acquisition remain held.
 - WP7. PR #16 adds role-specific mailboxes, online snapshots, archive/transport validation, installed soak collection and separate health views. Named-user and static checks pass in hosted CI. Actual installed Ubuntu lifecycle, compatibility/rollback, off-host delivery and private access remain open.
 - WP8. The candidate is release-held. Start with the disposable [operator handover](deploy/phoenix/OPERATOR_HANDOVER.md) and the [complete plan audit](coordination/IMPLEMENTATION_AUDIT.md).
+
+## Paper pilot integration
+
+Collector, observation-only quote and account checks, frozen order identity and ownership repairs, independent paper learning, and statistical and recovery probes are integrated on the draft [paper pilot candidate](https://github.com/asadtft789-netizen/pc_ai_trading/pull/30). The documented Alpaca bracket protection and sibling semantics fail the venue prerequisite. Real Alpaca stays GET-only, all risk limits are preserved, and F16 continues to block statistical promotion. Genuine feeds, dedicated account observation, installed qualification and off-host terminal custody remain external. [Operator handover](handoffs/PAPER_PILOT_INTEGRATION_V1.md)

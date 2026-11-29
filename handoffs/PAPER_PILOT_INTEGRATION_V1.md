@@ -6,7 +6,7 @@ Draft [PR #30](https://github.com/asadtft789-netizen/pc_ai_trading/pull/30) targ
 | --- | --- |
 | Agent 1 · Market-data collector | `2d31ebc9b2e70ccc58b596b7f9b12d4930dab3c2` ([PR #33](https://github.com/asadtft789-netizen/pc_ai_trading/pull/33)) |
 | Agent 3 · Paper learning | `4fbe94038b2793c5f5e68e684e3604b64df4482d` ([PR #34](https://github.com/asadtft789-netizen/pc_ai_trading/pull/34)) |
-| Agent 4 · Independent validation | `7d01f58e457990564853a09fb59558bc56bc515c` ([PR #31](https://github.com/asadtft789-netizen/pc_ai_trading/pull/31)) |
+| Agent 4 · Independent validation | `de8f97e7beb92fcb38c41d208f2527e58e8f9dd6` ([PR #31](https://github.com/asadtft789-netizen/pc_ai_trading/pull/31)) |
 | Agent 5 · Installed runtime | No published `phoenix/oracle-paper-runtime-v1` head at this checkpoint. Start isolated lab work from the retained runtime handover and keep installed paper qualification held. |
 
 ## Broker feasibility
