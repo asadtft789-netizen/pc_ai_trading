@@ -184,7 +184,7 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
               and (end < len(proof["rows"]) or len(rows) == len(expected)),
               "replay evidence differs from independent verification")
         outcome = _receive_verified(c, experiment, request["origin"], request["scope"], rows[:limit],
-                                    digest(["replay-archive/v2", entry["archive"]]), digest(proof))
+                                    entry["archive"], digest(proof))
         if end == len(proof["rows"]):
             append(c, DELIVERED, identity, {"state": "delivered", "verification": digest(proof),
                                             "experiment": experiment, "rows": end})
@@ -195,12 +195,13 @@ def _deliver_verified(path, catalog, identity, *, limit, expect):
         return dict(outcome, state="delivered" if end == len(proof["rows"]) else "delivering", job=identity)
 
 
-def pull(path, replay_store, experiment, origin, scope, catalog, *, limit=PAGE):
+def pull(path, replay_store, experiment, origin, scope, catalog, *, limit=PAGE, expected_archive=None):
     check(Path(replay_store).resolve() == _state_path(path).resolve(), "unexpected scheduled replay store")
     with db(path) as c:
-        row = c.execute("""SELECT id FROM research_jobs WHERE batch=? AND state='completed'
+        row = c.execute("""SELECT id,json_extract(request,'$.archive') FROM research_jobs WHERE batch=? AND state='completed'
             AND json_extract(result,'$.experiment')=? ORDER BY terminal_seq LIMIT 1""", (BATCH, experiment)).fetchone()
     check(row is not None, "a completed replay queue verification is required")
+    check(expected_archive is None or expected_archive == row[1], "scheduled replay archive mismatch")
     result = _deliver(path, catalog, row[0], limit=limit, expect=(experiment, origin, scope))
     return {key: result[key] for key in ("checkpoint", "applied")}
 
@@ -289,3 +290,22 @@ def configured():
         return None
     check(bool(path and pin), "incomplete replay catalog configuration")
     return Catalog(Path(path), pin)
+
+
+def main():
+    import argparse
+    import json
+    from research_admission import MemoryAdmission
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("research", type=Path)
+    parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--pin", required=True)
+    args = parser.parse_args()
+    check(args.research.is_file(), "initialize a separate private research ledger first")
+    print(json.dumps(advance(args.research, Catalog(args.catalog, args.pin),
+                             admission=MemoryAdmission(args.research))))
+
+
+if __name__ == "__main__":
+    main()

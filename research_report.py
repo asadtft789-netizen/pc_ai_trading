@@ -6,7 +6,7 @@ from adaptive_research import CLAIM, EXAM, PLAN, RECEIPT, meta, records
 from experiment_store import needed
 from paper_store import db
 from research_diagnostics import questions as diagnostic_questions
-from research_memory import open_questions
+from research_memory import ORIGINS, open_questions
 
 
 def snapshot(c, origin, scope):
@@ -107,7 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ledger')
     parser.add_argument('--scope', required=True)
-    parser.add_argument('--origin', choices=('historical', 'synthetic', 'paper', 'shadow'), default='historical')
+    parser.add_argument('--origin', choices=ORIGINS, default='historical')
     args = parser.parse_args()
     with db(args.ledger) as c:
         # A new research ledger has no memory tables until its first tick.

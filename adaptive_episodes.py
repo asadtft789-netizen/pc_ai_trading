@@ -12,6 +12,7 @@ from research_memory import install_memory, record_question, remember
 STREAM = 'adaptive_episode_stream'
 RECEIPT = 'adaptive_episode_receipt'
 IDENTITY = 'adaptive_episode_identity'
+SCHEDULED = 'adaptive_scheduled_replay/v1'
 
 
 def _need(value, reason):
@@ -126,14 +127,20 @@ def receive_rows(*args, **kwargs):
     raise ExperimentIntegrityError('unverified replay packet admission requires an independent source proof')
 
 
-def _receive_verified(c, experiment, origin, scope, rows, dependence_group, verification):
+def _receive_verified(c, experiment, origin, scope, rows, archive, verification):
     """Apply verified evidence and checkpoint in the scheduler's research transaction."""
     from experience_replay import comparable_net
 
     _need(_is_sha(experiment) and origin in ('synthetic', 'retained_development'), 'invalid replay identity')
-    _need(get(c, 'state_role') == 'research' and _is_sha(dependence_group), 'invalid research replay binding')
+    _need(get(c, 'state_role') == 'research' and _is_sha(archive) and _is_sha(verification), 'invalid research replay binding')
     _need(len(rows) <= 100 and isinstance(scope, str) and 0 < len(scope) <= 128, 'invalid evidence page')
     domain = 'synthetic' if origin == 'synthetic' else 'retained_replay'
+    existing = read(c, STREAM, experiment)
+    _need(existing is None or read(c, SCHEDULED, experiment) is not None,
+          'an earlier unverified stream cannot authorize scheduled learning')
+    append(c, SCHEDULED, experiment, dict(origin=domain, archive=archive, replay_origin=origin,
+                                         scope=scope, verification=verification))
+    dependence_group = digest(['replay-archive/v2', archive])
     append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
                                       dependence_group=dependence_group))
     install_memory(c)
@@ -176,14 +183,14 @@ def _receive_verified(c, experiment, origin, scope, rows, dependence_group, veri
     return dict(checkpoint=cursor, applied=applied)
 
 
-def pull_replay(path, replay_store, experiment, origin, scope, *, catalog=None, limit=100):
+def pull_replay(path, replay_store, experiment, origin, scope, *, catalog=None, limit=100, expected_archive=None):
     """Drain only a replay registered and independently verified by the scheduler."""
     from replay_scheduler import pull
 
     _need(catalog is not None, 'unverified replay store requires an approved source catalog')
     _need(type(limit) is int and 1 <= limit <= 100, 'invalid replay receipt limit')
     _need(not Path(path).samefile(replay_store), 'experience replay and research must use separate stores')
-    return pull(path, replay_store, experiment, origin, scope, catalog, limit=limit)
+    return pull(path, replay_store, experiment, origin, scope, catalog, limit=limit, expected_archive=expected_archive)
 
 
 def main():

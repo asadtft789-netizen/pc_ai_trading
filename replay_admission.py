@@ -77,7 +77,11 @@ def _load_tape(source, approval):
     return tape, arms, assumptions
 
 
-def _compare(source, fresh, experiment):
+def compare_journals(source, fresh, experiment):
+    """Compare the same exact source snapshot and rebuilt journal in sequence."""
+    declaration = "SELECT manifest,tape FROM replay_experiments WHERE id=?"
+    _require(source.execute(declaration, (experiment,)).fetchone()
+             == fresh.execute(declaration, (experiment,)).fetchone(), "retained replay source differs from regeneration")
     for table, order, columns in (
         ("replay_steps", "tick", "tick, previous, seal, result"),
         ("replay_evidence", "sequence", "tick, sequence, identity, body, body_hash"),
@@ -88,8 +92,8 @@ def _compare(source, fresh, experiment):
             _require(actual == expected, "retained replay differs from regenerated checkpoints or evidence")
 
 
-def pull_verified_replay(path, replay_store, experiment, scope, *, approval, limit=100):
-    """Check a trusted plan and replay the sealed tape before writing any learning receipt.
+def audit_retained_replay(path, replay_store, experiment, scope, *, approval, after=0, limit=100):
+    """Read-only operator audit of an independently pinned retained replay.
 
     The approval must come from an independently retained operator-controlled
     catalog. Callers must not build it from the replay database being checked.
@@ -105,11 +109,8 @@ def pull_verified_replay(path, replay_store, experiment, scope, *, approval, lim
     if Path(path).samefile(replay_store):
         raise ValueError("experience replay and research must use separate stores")
 
-    from adaptive_episodes import _receive_rows, checkpoint
-
     with db(path) as c:
         _guard(c, approval.dependencies)
-        after = checkpoint(c, experiment)
     try:
         with TemporaryDirectory() as tmp, _connection(replay_store) as source:
             tape, arms, assumptions = _load_tape(source, approval)
@@ -117,9 +118,31 @@ def pull_verified_replay(path, replay_store, experiment, scope, *, approval, lim
             run = run_replay(regenerated, tape, arms, assumptions)
             _require(run["id"] == experiment, "executing replay source or inputs differ from approval")
             with _connection(regenerated) as fresh:
-                _compare(source, fresh, experiment)
+                compare_journals(source, fresh, experiment)
             rows = read_evidence(regenerated, experiment, after=after, limit=limit)
     except (KeyError, TypeError, ValueError, ArithmeticError) as error:
         raise ExperimentIntegrityError(f"invalid retained replay: {error}") from None
-    return _receive_rows(path, experiment, "retained_development", scope, rows,
-                         dependence_group=digest(["replay-archive/v2", approval.archive]), approval=approval)
+    with db(path) as c:
+        _guard(c, approval.dependencies)
+    return rows
+
+
+def main():
+    import argparse
+    from replay_catalog import _read
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("research", type=Path)
+    parser.add_argument("replay", type=Path)
+    parser.add_argument("--approval", type=Path, required=True)
+    parser.add_argument("--pin", required=True)
+    parser.add_argument("--after", type=int, default=0)
+    args = parser.parse_args()
+    approval = ReplayApproval.from_dict(_read(args.approval, args.pin, 64 * 1024))
+    rows = audit_retained_replay(args.research, args.replay, approval.experiment, approval.scope,
+                                 approval=approval, after=args.after)
+    print(json.dumps(rows))
+
+
+if __name__ == "__main__":
+    main()

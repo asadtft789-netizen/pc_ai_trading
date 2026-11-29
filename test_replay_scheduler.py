@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from adaptive_episodes import RECEIPT, pull_replay, receive_rows
+from adaptive_episodes import RECEIPT, receive_rows
 from config import Settings
 from experience_replay import read_evidence, run_replay
 from experience_tape import canonical
@@ -22,7 +22,7 @@ from feature_discovery_panel import PANEL, freeze_panel, scope as market_scope
 from learning_loop import digest, encode
 from market_time import equity_sessions
 from paper_store import db, get, init, put
-from replay_catalog import Catalog, ReplayRejected, VERSION, approval_bytes, canonical_tape
+from replay_catalog import Catalog, VERSION, approval_bytes, canonical_tape
 from replay_scheduler import BATCH, DELIVERED, INVESTIGATE, _state_path, advance
 from research_jobs import heavy_worker
 import test_experience_replay as replay_fixture
@@ -186,6 +186,31 @@ class ReplaySchedulerTests(unittest.TestCase):
         self.assertEqual(self.tick(catalog)["state"], "blocked")
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 0)
         self.assertEqual(self.tick(replace(catalog, pin="0" * 64))["state"], "blocked")
+
+    def test_approved_retained_fixture_has_a_distinct_learning_origin(self):
+        data, rules = scenario()
+        verified = tuple(replace(t, quotes=tuple((q, replace(s, quality="verified")) for q, s in t.quotes),
+                                 features=tuple(replace(f, stamp=replace(f.stamp, quality="verified"))
+                                                for f in t.features)) for t in data.ticks)
+        data = replace(data, ticks=verified, origin="retained_development")
+        day = data.ticks[0].at.date().isoformat()
+        with db(self.path, True) as c:
+            append(c, "partition", f"equity/{day}", {"role": "development"})
+        catalog, _ = approved(self.root, data, rules, dependencies=[("equity", day)])
+        states = [self.tick(catalog)["state"] for _ in range(3)]
+        self.assertEqual(states, ["registered", "completed", "delivered"])
+        self.assertEqual(self.count("SELECT count(*) FROM research_evidence WHERE origin='retained_replay'"), 3)
+        self.assertEqual(self.count("SELECT count(*) FROM research_evidence WHERE origin IN ('historical','paper')"), 0)
+
+    def test_existing_shared_day_cap_prohibits_new_replay_work(self):
+        data, rules = scenario()
+        catalog, _ = approved(self.root, data, rules)
+        budget = "development_reserved/" + datetime.now(timezone.utc).date().isoformat()
+        with db(self.path, True) as c:
+            put(c, budget, 100)
+        self.assertEqual(self.tick(catalog)["reason"], "shared_budget_or_pending_job")
+        self.assertEqual(self.count("SELECT count(*) FROM research_jobs WHERE batch=?", (BATCH,)), 0)
+        self.assertFalse(_state_path(self.path).exists())
 
     def test_shared_worker_and_admission_leave_only_one_durable_request(self):
         data, rules = scenario()

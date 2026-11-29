@@ -18,7 +18,7 @@ from adaptive_episodes import SCHEDULED, pull_replay, receive_rows
 from adaptive_research import RECEIPT, pick, study_options
 from config import Settings, UniverseConfig
 from experiment_store import ExperimentIntegrityError, append, needed, read
-from experience_replay import ReplayAssumptions, read_evidence, run_replay
+from experience_replay import read_evidence
 from learning_loop import digest
 from paper_store import SCHEMA, db, init
 import research_diagnostics as diagnostics
@@ -213,47 +213,38 @@ class LegacyResearchTests(unittest.TestCase):
             self.assertEqual((selected.action, selected.parent), ('competing', 'latest-support'))
 
     def test_scheduled_agent2_intake_pins_archive_and_learns_from_an_unfilled_opportunity(self):
-        research = init(self.root / 'research.sqlite', role='research')
-        replay = self.root / 'replay.sqlite'
+        from test_replay_scheduler import scheduled_fixture
+
+        research = init(self.root / "scheduled.sqlite", role="research")
         data = replay_fixture.tape(replay_fixture.tick(1, decision=True), replay_fixture.tick(2))
-        run = run_replay(replay, data, (replay_fixture.CANDIDATE, replay_fixture.CASH), ReplayAssumptions())
-        identity = run['id']
-        archive = data.archive
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'archive mismatch'):
-            pull_replay(research, replay, identity, 'synthetic', SCOPE, expected_archive='wrong')
-        unpinned = init(self.root / 'unpinned.sqlite', role='research')
-        receive_rows(unpinned, identity, 'synthetic', SCOPE, read_evidence(replay, identity, limit=1))
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'previously unpinned'):
-            pull_replay(unpinned, replay, identity, 'synthetic', SCOPE, expected_archive=archive)
+        catalog, identity, replay = scheduled_fixture(research, data)
+        archive = next(iter(catalog.entries()))
+        with self.assertRaisesRegex(ValueError, 'archive mismatch'):
+            pull_replay(research, replay, identity, 'synthetic', SCOPE, catalog=catalog, expected_archive='wrong')
+        with self.assertRaisesRegex(ExperimentIntegrityError, 'independent source proof'):
+            receive_rows(research, identity, 'synthetic', SCOPE, read_evidence(replay, identity))
         self.assertEqual(pull_replay(research, replay, identity, 'synthetic', SCOPE,
-                                     expected_archive=archive, limit=1), {'checkpoint': 1, 'applied': 1})
-        rows = read_evidence(replay, identity, after=1)
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'requires pinned producer'):
-            receive_rows(research, identity, 'synthetic', SCOPE, rows)
+                                     catalog=catalog, expected_archive=archive, limit=1),
+                         {'checkpoint': 1, 'applied': 1})
         self.assertEqual(pull_replay(research, replay, identity, 'synthetic', SCOPE,
-                                     expected_archive=archive), {'checkpoint': 3, 'applied': 2})
+                                     catalog=catalog, expected_archive=archive), {'checkpoint': 3, 'applied': 2})
         self.assertEqual(pull_replay(research, replay, identity, 'synthetic', SCOPE,
-                                     expected_archive=archive)['applied'], 0)
+                                     catalog=catalog, expected_archive=archive)['applied'], 0)
         with db(research) as c:
             self.assertEqual(needed(c, SCHEDULED, identity)['archive'], archive)
             self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind IN ('win','loss')").fetchone()[0], 0)
             self.assertTrue(c.execute("SELECT 1 FROM research_questions WHERE reason='entry_attribution'").fetchone())
-            self.assertEqual(c.execute("SELECT count(*) FROM fills").fetchone()[0], 0)
 
     def test_scheduled_first_admission_rejects_tampered_producer_money_atomically(self):
-        research = init(self.root / 'research.sqlite', role='research')
-        replay = self.root / 'replay.sqlite'
-        data, assumptions = replay_fixture.ReplayExperience().scenario()
-        run = run_replay(replay, data, (replay_fixture.CANDIDATE, replay_fixture.CASH), assumptions)
-        identity = run['id']
-        altered = next(row for row in read_evidence(replay, identity) if row['body'].get('arm') == 'candidate')
-        body = dict(altered['body'], net_usd='1')
-        with sqlite3.connect(replay) as c:
-            c.execute("DROP TRIGGER freeze_replay_evidence_UPDATE")
-            c.execute("UPDATE replay_evidence SET body=?,body_hash=? WHERE experiment=? AND sequence=?",
-                      (json.dumps(body), digest(body), identity, altered['sequence']))
-        with self.assertRaisesRegex(ExperimentIntegrityError, 'disagrees with attributed fills'):
-            pull_replay(research, replay, identity, 'synthetic', SCOPE, expected_archive=data.archive)
+        from test_replay_scheduler import forged, overwrite, scenario, scheduled_fixture
+
+        research = init(self.root / "tampered.sqlite", role="research")
+        data, assumptions = scenario()
+        catalog, identity, replay = scheduled_fixture(research, data, assumptions)
+        overwrite(replay, forged(read_evidence(replay, identity)))
+        with self.assertRaisesRegex(ValueError, 'independent pre-learning'):
+            pull_replay(research, replay, identity, 'synthetic', SCOPE, catalog=catalog)
         with db(research) as c:
             self.assertIsNone(read(c, SCHEDULED, identity))
-            self.assertFalse(c.execute("SELECT 1 FROM experiment_records WHERE kind='adaptive_episode_receipt'").fetchone())
+            self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='adaptive_episode_receipt'"
+                                       ).fetchone()[0], 0)

@@ -58,6 +58,9 @@ def regime(panel):
 
 
 class SchedulerRegressions(unittest.TestCase):
+    def test_missing_target_coverage_does_not_debit_shared_budget(self):
+        self.assertEqual(characterize(), 0)
+
     def test_unavailable_peer_abstains_without_shared_budget(self):
         with TemporaryDirectory() as tmp:
             path, panel = archive(Path(tmp), peer_delay=4000)

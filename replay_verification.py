@@ -7,12 +7,14 @@ from tempfile import TemporaryDirectory
 from discovery_claims import audit_episode
 from experience_replay import _connection, run_replay
 from learning_loop import digest, encode
-from replay_catalog import check
+from replay_admission import compare_journals
+from replay_catalog import ReplayRejected, check
+from experiment_store import ExperimentIntegrityError
 
 VERSION = "phoenix-replay-verification/v1"
 
 
-def _journal(path, identity, checkpoints, maximum, *, audit=False):
+def _journal(path, identity, checkpoints, maximum):
     roots = hashlib.sha256()
     with _connection(path) as c:
         declaration = c.execute("SELECT manifest,tape FROM replay_experiments WHERE id=?", (identity,)).fetchone()
@@ -35,7 +37,7 @@ def _journal(path, identity, checkpoints, maximum, *, audit=False):
             check(digest(parsed) == body_hash and parsed["id"] == key, "changed replay evidence bytes")
             roots.update(encode([tick, sequence, key, body, body_hash]).encode())
             rows.append([key, body_hash])
-            if audit and parsed["kind"] == "episode/v2":
+            if parsed["kind"] == "episode/v2":
                 audit_episode(parsed)
                 if not parsed["complete"]:
                     questions.add("execution_uncertainty")
@@ -53,9 +55,12 @@ def verify(producer, observed, tape, arms, assumptions, request, *, scratch):
         reference = Path(work) / "reference.sqlite"
         expected = run_replay(reference, tape, arms, assumptions)
         check(observed is None or expected == observed, "reported output differs from independently replayed source")
-        expected_root, expected_rows, questions = _journal(reference, expected["id"], count, maximum, audit=True)
-        observed_root, _, _ = _journal(producer, expected["id"], count, maximum)
-        check(expected_root == observed_root, "execution journal differs from independently replayed source")
+        expected_root, expected_rows, questions = _journal(reference, expected["id"], count, maximum)
+        try:
+            with _connection(producer) as source, _connection(reference) as fresh:
+                compare_journals(source, fresh, expected["id"])
+        except ExperimentIntegrityError as exc:
+            raise ReplayRejected(str(exc)) from exc
     return {"version": VERSION, "request": digest(request), "experiment": expected["id"],
             "tape": request["tape"], "journal": expected_root, "ending_seal": expected["seal"],
             "rows": expected_rows, "investigations": questions}

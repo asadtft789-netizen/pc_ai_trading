@@ -8,14 +8,14 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from adaptive_episodes import checkpoint, pull_replay, receive_rows
+from adaptive_episodes import checkpoint, receive_rows
 from discovery_claims import audit_episode, audit_pair
 from experiment_store import ExperimentIntegrityError, append, read
 from experience_replay import read_evidence, read_manifest, run_replay
 from handoffs.v2_experience_independent import ARMS, COSTS, tape, tick
 from learning_loop import digest, encode
 from paper_store import db, init
-from replay_admission import ReplayApproval
+from replay_admission import ReplayApproval, audit_retained_replay
 
 
 class RetainedReplayTests(unittest.TestCase):
@@ -43,9 +43,9 @@ class RetainedReplayTests(unittest.TestCase):
         self.approval = ReplayApproval(self.experiment, archive, manifest["tape"], "trend_up",
                                        (("equity", self.day),))
 
-    def pull(self, *, scope="trend_up", approval=None, limit=100):
-        return pull_replay(self.ledger, self.source, self.experiment, "retained_development", scope,
-                           approval=approval or self.approval, limit=limit)
+    def pull(self, *, scope="trend_up", approval=None, after=0, limit=100):
+        return audit_retained_replay(self.ledger, self.source, self.experiment, scope,
+                                     approval=approval or self.approval, after=after, limit=limit)
 
     def assert_untouched(self):
         with db(self.ledger) as c:
@@ -64,12 +64,13 @@ class RetainedReplayTests(unittest.TestCase):
             with self.subTest(scope=scope), self.assertRaisesRegex(ExperimentIntegrityError, "scope"):
                 self.pull(scope=scope)
         self.assert_untouched()
-        with self.assertRaisesRegex(ExperimentIntegrityError, "approved source"):
+        with self.assertRaisesRegex(ExperimentIntegrityError, "independent source proof"):
             receive_rows(self.ledger, self.experiment, "retained_development", "trend_up",
                          read_evidence(self.source, self.experiment))
-        self.assertEqual(self.pull(limit=2), {"applied": 2, "checkpoint": 2})
-        self.assertEqual(self.pull(), {"applied": 1, "checkpoint": 3})
-        self.assertEqual(self.pull(), {"applied": 0, "checkpoint": 3})
+        self.assertEqual([row["sequence"] for row in self.pull(limit=2)], [1, 2])
+        self.assertEqual([row["sequence"] for row in self.pull(after=2)], [3])
+        self.assertEqual(self.pull(after=3), [])
+        self.assert_untouched()
         with db(self.ledger, True) as c:
             append(c, "consumption", f"equity/{self.day}", {"fixture": True})
         with self.assertRaisesRegex(ValueError, "consumed"):

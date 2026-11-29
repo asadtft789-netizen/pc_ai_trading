@@ -48,10 +48,12 @@ def _scoped(panel, labels, scope):
     peer = panel.input("BTC/USD", "close").status == READY
     for index in range(1, len(blocks)):
         fit_days = [day for block in blocks[:index] for day in block][:-1]
-        fit = labeled & np.isin(panel.days, fit_days)
-        test = labeled & np.isin(panel.days, blocks[index])
-        if ((fit & peer).sum() < discovery.MIN_ROWS or (test & peer).sum() < discovery.MIN_ROWS
-                or (test & peer).sum() < test.sum() * discovery.MIN_COVERAGE):
+        fit_window = np.isin(panel.days, fit_days)
+        test_window = np.isin(panel.days, blocks[index])
+        fit = (labeled & peer & fit_window).sum()
+        test = (labeled & peer & test_window).sum()
+        if (fit < max(discovery.MIN_ROWS, (expected & fit_window).sum() * discovery.MIN_COVERAGE)
+                or test < max(discovery.MIN_ROWS, (expected & test_window).sum() * discovery.MIN_COVERAGE)):
             return None
     # Only labels and eligibility change. Features keep the causal scheduled history.
     scoped = copy(panel)
