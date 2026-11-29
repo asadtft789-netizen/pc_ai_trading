@@ -4,6 +4,7 @@ import json
 from paper_store import get
 
 CONSUMERS = ('closed_campaigns', 'experience', 'director', 'supervisor_outcomes')
+SCOPES = ('trend_up', 'trend_down', 'range_quiet', 'vol_expansion', 'director', 'ingestion')
 
 
 def report(connection, live=None):
@@ -31,8 +32,15 @@ def report(connection, live=None):
         health = 'inputs_unavailable'
     else:
         health = 'observed' if learning.get('campaign') else 'unknown'
-    return dict(research_format=1, research_health=health,
+    scopes = json.loads(get(connection, 'research_scope_status', '{}'))
+    scopes = {k: live[k] if k in live else scopes[k] for k in SCOPES if k in live or k in scopes}
+    counts = dict(connection.execute("""SELECT kind,count(*) FROM experiment_records
+        WHERE kind IN ('supervisor_learning_note','supervisor_learning_mirror') GROUP BY kind"""))
+    accepted = counts.get('supervisor_learning_note', 0)
+    mirrored = counts.get('supervisor_learning_mirror', 0)
+    return dict(research_format=1, research_health=health, research_scopes=scopes,
                 research_at=get(connection, 'research_at'),
                 learning_sequence=int(get(connection, 'learning_consumed_seq', '0')),
                 learning_progress=learning, consumer_status=consumers,
+                outcome_receipts=dict(accepted=accepted, mirrored=mirrored, pending=accepted-mirrored),
                 tick_status=live.get('tick', {'state': 'unknown'}))

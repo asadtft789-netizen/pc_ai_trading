@@ -189,6 +189,25 @@ class OutcomeIntakeTests(unittest.TestCase):
             acknowledge(c, self.channel, ack[0])
             self.assertEqual(list(pending(c, self.channel)), [])
 
+    def test_lost_ack_publication_reuses_the_committed_receipt(self):
+        from research_consumers import run_consumer
+        from research_outcomes import drain_outcomes
+
+        packet = self.packet(dict(type='abstention', symbol='AAPL', strategy='s',
+                                  decision_id='decision-1', reason='test absence'))
+        publish = Mock(side_effect=TimeoutError('lost transport'))
+        def consume():
+            return drain_outcomes(self.path, self.channel, [packet], publish, origin='synthetic')
+        failed = run_consumer(self.path, 'supervisor_outcomes', consume, clock=lambda: 1000)
+        self.assertEqual(failed['state'], 'retry_pending')
+        original = publish.call_args.args[0]
+        publish.side_effect = None
+        self.assertEqual(run_consumer(self.path, 'supervisor_outcomes', consume,
+                                      clock=lambda: failed['retry_at']), {'acknowledged': 1})
+        self.assertEqual(publish.call_args.args[0], original)
+        with db(self.path) as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM research_evidence').fetchone()[0], 1)
+
     def test_read_projection_does_not_mask_liveness_or_transient_contention(self):
         from research_consumers import unavailable
         with db(self.path, True) as c:

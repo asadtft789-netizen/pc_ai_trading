@@ -80,7 +80,7 @@ def _episode(c, stream, facts):
                 confirmed_fees_usd=str(confirmed_fees) if confirmed_fees is not None else None, net_usd=net)
 
 
-def apply_confirmed_outcome(c, *, provenance, kind, facts):
+def _apply_confirmed_outcome(c, *, provenance, kind, facts):
     """Return an idempotent learning receipt. The transport commits the acknowledgment."""
     _need(c.in_transaction and get(c, 'state_role') == 'research', 'research inbox transaction required')
     dest = get(c, 'operational_store_id')
@@ -186,7 +186,7 @@ def _close_if_flat(c, provenance, fill):
             gross -= amount * Decimal(item['price'])
             _need(qty >= 0, 'episode exits exceed observed confirmed quantity')
         if qty == 0:
-            apply_confirmed_outcome(c, provenance=provenance, kind='closed_episode', facts={
+            _apply_confirmed_outcome(c, provenance=provenance, kind='closed_episode', facts={
                 **{k: fill[k] for k in ('symbol', 'strategy_id', 'scope', 'lot_id')},
                 'event_id': digest(['closed', fill['lot_id']]), 'gross_usd': format(gross, 'f'),
                 'fill_ids': [entry['event_id'] for entry in fills],
@@ -224,7 +224,7 @@ def _apply_packet(c, body, origin):
     else:
         facts = dict(common, decision_id=payload.get('decision_id'), reason=payload.get('reason'))
 
-    apply_confirmed_outcome(c, provenance=provenance, kind=kind, facts=facts)
+    _apply_confirmed_outcome(c, provenance=provenance, kind=kind, facts=facts)
     if kind == 'fill' and facts['side'] == 'sell':
         _close_if_flat(c, provenance, facts)
 
