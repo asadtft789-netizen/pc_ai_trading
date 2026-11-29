@@ -77,7 +77,7 @@ These standalone rejection probes fail on the named checkpoints and stay separat
 
 ## Combined quote-observation checkpoint
 
-Agent 2 published `8dfcdaaef2922fb872b69d974ea0167476a114af` (tree `13db2e3189cfb75a1ba972a511adfb8a79b047cf`) with the collector and earlier statistical handoffs integrated. The actual `supervisor_quote_poll.validate_poll` returned observation-only for the fresh four-equity fixture. It refused foreign feed and generation pins and independently rejected the stale event times after the quality flags were changed to `observed`. The archive verification finding still reproduced on this revision. This consumer checks normalized observation digests and clocks. It does not claim independent provider authenticity, bind an execution permit or authorize routing. The separate read-only account probe also rejected a foreign account on the initial GET.
+Agent 2 published `8dfcdaaef2922fb872b69d974ea0167476a114af` (tree `13db2e3189cfb75a1ba972a511adfb8a79b047cf`) with the collector and earlier statistical handoffs integrated. The actual `supervisor_quote_poll.validate_poll` returned observation-only for the fresh four-equity fixture. It refused foreign feed and generation pins and independently rejected the stale event times after the quality flags were changed to `observed`. The archive verification finding still reproduced on this historical revision. This consumer checks normalized observation digests and clocks. It does not claim independent provider authenticity, bind an execution permit or authorize routing. The separate read-only account probe also rejected a foreign account on the initial GET.
 
 ```sh
 # Point at the detached combined checkout for the cross-owner consumer.
@@ -95,4 +95,47 @@ Two independent rejection probes failed at that pin. A fee payload explicitly la
 
 ```sh
 PYTHONPATH=../pilot-agent3:. python handoffs/paper_pilot_learning_review.py -v
+```
+
+## Verified repairs on the combined branch
+
+Published integration `bd689e5665b76f888dc2c455e90ed5ed4e068597` (tree `1e76e59db29f1f1c2ebe53bfeecb5595a32137c1`) includes Agent 1 `2d31ebc9b2e70ccc58b596b7f9b12d4930dab3c2`, Agent 2's fence fix `644bd8f` and archive verification repair `0cb0165`, and Agent 3 `4fbe94038b2793c5f5e68e684e3604b64df4482d`. Its archive replays quote quality before admission and the altered stale fixture is refused. Both writer failure paths preserve the newer owner's status and outstanding reservation. Four independent account, three source and two writer tests passed on the combined head. The learning modified-pin refusal and three other learning checks passed. The two learning integrity failures still reproduced on this published combination. One attempted run via `python -m unittest` from the review checkout resolved imports from the base rather than the desired owner checkout. The direct script invocations below use the exact combined import path.
+
+```sh
+PYTHONPATH=../pilot-integrated-bd689e5:. python handoffs/paper_pilot_source_review.py -v
+PYTHONPATH=../pilot-integrated-bd689e5:. python handoffs/paper_pilot_writer_review.py -v
+PYTHONPATH=../pilot-integrated-bd689e5:. python handoffs/paper_pilot_learning_review.py -v
+```
+
+## Independent verdicts
+
+| Boundary | Verdict at the reviewed pins | Required before advancement |
+| --- | --- | --- |
+| Source authenticity and usable coverage | **BLOCKED** for genuine data at combined `bd689e5665b76f888dc2c455e90ed5ed4e068597`. **PASS** for the repaired archive quality and observation-only consumer probes. Raw bytes, receipt-clock separation, immutable correction and protection checks passed on the synthetic path. | Pin the installed collector identity and allowed egress, authenticate the feed entitlement and original receipts with the provider or independent archive, and measure clocks and cohort coverage. |
+| Paper-execution engineering and authorization | **FAIL** for venue dispatch authorization at combined `bd689e5665b76f888dc2c455e90ed5ed4e068597`. GET-only observation and the repaired fence refusals pass. | A dispatch candidate needs cap-safe native first-partial protection and sibling semantics, current risk/fence state and an actual consumption gate binding code, account, strategy, source, symbols, policy, window, expiry and revocation. These gates are independent of F16. |
+| Learning integrity | **FAIL** for conflicting fee classification and duplicate catalog entries at owner `4fbe94038b2793c5f5e68e684e3604b64df4482d`. **BLOCKED** for genuine paper provenance. | Reject contradictory fees and duplicate keys. Pin the producer, original broker receipts and independent approval source. Reconcile exact costs, scope and novelty. Keep paper observations distinct from predictive evidence or activation authority. |
+| Recovery completeness | **PASS** on the exercised stopped-authority fixture at `9511f148d285688cbd83520fd11d71615fcd4f4c`. **BLOCKED** for installed pilot completeness. | Require a surviving terminal authority or independently authenticated coverage through its final write. Cover source and replay originals, both transfer prefixes, accepted and pending reservations, holds, budgets, permits, revocations, consumptions, risk latches and current fences. Close writes on omissions or unknown coverage. |
+| Predictive performance | **BLOCKED** at `9511f148d285688cbd83520fd11d71615fcd4f4c`. The exact locked benchmark is available. | Supply newly admitted untouched market data and the pinned full comparison/search plan. Legacy consumed trials and conditional-null fixtures provide no market performance estimate. |
+| Statistical release eligibility | **BLOCKED (F16)** at `9511f148d285688cbd83520fd11d71615fcd4f4c` and all reviewed overlays. The allowlist is empty and held certificates fail admission and consumption. | Independently justify and verify the actual market hypotheses, dependence, meaningful power, prospective multiplicity and complete cost-matched evidence for a newly identified procedure. |
+
+## Verification record
+
+CPython 3.12.14 with the pinned `requirements-verified.txt` at `bac17ee34c6144a2e5b63f741ecb12058f3d000f2ddddff67e7a9c98ad1871b4` and successful `python -m pip check`. All tests use fixtures and disposable state. There were no application skips. The intentionally failing legacy characterization and independent rejection probes are reported separately.
+
+| Checkout | Exact pin or tree | Local tests |
+| --- | --- | --- |
+| Frozen application baseline | `9511f148d285688cbd83520fd11d71615fcd4f4c` | 463 passed in the published baseline CI |
+| Agent 4 application checkpoint | `4f03e312538e478fa5af2af041f974293064c07e` | 466 passed in 74.785 s |
+| Early disposable combination |  `27bbd19f85e8762faf5e7d30ae0fa38c9fb491e8` tree. Agent 2 `c1311302a7d58c3b4cf471d199072a03edb7f550`, Agent 1 `4d752cc7b96b9ffd886750dbceb68f40a2247813`, Agent 4 `37c95b7f2af07c2f6a34a7a1746cc1c2e0348f7c` | 74 focused and 494 application passed |
+| Agent 2 published combined checkpoint | `8dfcdaaef2922fb872b69d974ea0167476a114af` | 68 focused and 498 application passed. Hosted application, dependency audit and secrets passed. [CI](https://github.com/asadtft789-netizen/pc_ai_trading/actions/runs/46270227808) |
+| Later published combination | `bd689e5665b76f888dc2c455e90ed5ed4e068597` | 79 focused passed. Independent review passed 13 and failed 2 learning refusal probes. |
+| Agent 3 paper intake | `4fbe94038b2793c5f5e68e684e3604b64df4482d` | 22 focused passed. Independent eligibility, scope and accounting probes passed. Two independent refusal probes failed as shown above. |
+
+```sh
+python -m pip check
+python offline_suite.py test_paper_pilot_quotes test_market_data_collector \
+  test_execution_adversarial test_order_reconciliation test_recovery_cutover \
+  test_transfer_archive test_statistical_recovery test_paper_pilot_recovery_review \
+  test_paper_pilot_calibration test_supervisor_activation handoffs.paper_pilot_authority_review
+python offline_suite.py
 ```

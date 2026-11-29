@@ -122,6 +122,14 @@ class PaperLearningReview(unittest.TestCase):
             self.receive(self.packet(guessed))
         self.assertEqual(self.records('supervisor_outcome_fee'), [])
 
+    def test_modified_catalog_bytes_cannot_reuse_the_independent_pin(self):
+        packet = self.packet(self.fill('catalog-entry', 'buy', '0.01', '100', 1))
+        approval = self.catalog()
+        approval.path.write_bytes(approval.path.read_bytes() + b' ')
+        with self.assertRaisesRegex(PaperEvidenceRejected, 'independently pinned bytes'):
+            self.receive(packet, approval)
+        self.assertEqual(self.records(PAPER_CONFIRMATION), [])
+
     def test_pinned_confirmation_with_duplicate_conflicting_fact_keys_is_refused(self):
         packet = self.packet(self.fill('dup-entry', 'buy', '0.01', '100', 1))
         fact, = self.claims
