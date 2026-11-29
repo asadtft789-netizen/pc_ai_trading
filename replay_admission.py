@@ -47,7 +47,7 @@ def _require(ok, reason):
 
 
 def _load_tape(source, approval):
-    row = source.execute("""SELECT manifest, length(tape) FROM replay_experiments WHERE id=?""",
+    row = source.execute("""SELECT manifest, length(CAST(tape AS BLOB)) FROM replay_experiments WHERE id=?""",
                          (approval.experiment,)).fetchone()
     _require(row and row[1] <= MAX_ARCHIVE_BYTES, "missing or oversized approved replay experiment")
     manifest = json.loads(row[0])

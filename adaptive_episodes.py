@@ -12,6 +12,7 @@ from research_memory import install_memory, record_question, remember
 STREAM = 'adaptive_episode_stream'
 RECEIPT = 'adaptive_episode_receipt'
 IDENTITY = 'adaptive_episode_identity'
+SCHEDULED = 'adaptive_scheduled_replay/v1'
 
 
 def _need(value, reason):
@@ -122,13 +123,12 @@ def _check_pair(c, experiment, identity, body):
 
 
 def receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None):
-    """Accept local synthetic fixtures. Retained replay uses the approved source reader."""
+    """Admit synthetic contract fixtures. Scheduled streams require the producer reader."""
     _need(origin == 'synthetic', 'retained replay requires approved source verification')
     return _receive_rows(path, experiment, origin, scope, rows, dependence_group=dependence_group)
 
 
-def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group=None, approval=None):
-    """Commit a verified replay page atomically, with content and sequence checks."""
+def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group, scheduled_archive=None, approval=None):
     if not _is_sha(experiment) or origin not in ('synthetic', 'retained_development'):
         raise ValueError('invalid experimental replay binding')
     if not isinstance(rows, (list, tuple)) or len(rows) > 100:
@@ -140,17 +140,24 @@ def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group=Non
 
     with db(path, True) as c:
         _need(get(c, 'state_role') in (None, 'research'), 'replay intake requires private research state')
-        if dependence_group is None:
-            existing = read(c, STREAM, experiment)
-            dependence_group = existing['dependence_group'] if existing else experiment
-        _need(_is_sha(dependence_group), 'invalid experimental dependence group')
         if origin == 'retained_development':
             from discovery_validation import _guard
 
             _need(approval is not None, 'retained replay requires approved source verification')
             _guard(c, approval.dependencies)
-            # Require exact approval coverage, including after interruption.
             append(c, 'adaptive_replay_admission_v21', experiment, dict(approval=approval.identity))
+            scheduled_archive = approval.archive
+        existing = read(c, STREAM, experiment)
+        scheduled = read(c, SCHEDULED, experiment)
+        if scheduled_archive is None:
+            _need(scheduled is None, 'scheduled stream requires pinned producer replay intake')
+        else:
+            _need(existing is None or scheduled is not None, 'cannot schedule a previously unpinned replay stream')
+            append(c, SCHEDULED, experiment, dict(origin=domain, archive=scheduled_archive,
+                                                  replay_origin=origin, scope=scope))
+        if dependence_group is None:
+            dependence_group = existing['dependence_group'] if existing else experiment
+        _need(_is_sha(dependence_group), 'invalid experimental dependence group')
         append(c, STREAM, experiment, dict(origin=domain, replay_origin=origin, scope=scope,
                                           dependence_group=dependence_group))
         install_memory(c)
@@ -193,13 +200,17 @@ def _receive_rows(path, experiment, origin, scope, rows, *, dependence_group=Non
     return dict(checkpoint=cursor, applied=applied)
 
 
-def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, approval=None):
-    """Read synthetic evidence or use the independently approved retained source path."""
+def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, expected_archive=None, approval=None):
+    """Read verified producer evidence. Retained inputs require independent replay approval."""
     if origin == 'retained_development':
         _need(approval is not None, 'replay origin or endpoint requires independently approved retained scope')
-        from replay_admission import pull_verified_replay
+        from replay_admission import ReplayApproval, pull_verified_replay
+        from research_jobs import heavy_worker
 
-        return pull_verified_replay(path, replay_store, experiment, scope, approval=approval, limit=limit)
+        _need(type(approval) is ReplayApproval, 'retained replay requires an exact approved experiment and scope')
+        _need(expected_archive is None or expected_archive == approval.archive, 'scheduled replay archive mismatch')
+        with heavy_worker(path):
+            return pull_verified_replay(path, replay_store, experiment, scope, approval=approval, limit=limit)
     _need(origin == 'synthetic' and approval is None, 'invalid replay origin or endpoint')
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError('invalid replay receipt limit')
@@ -210,13 +221,14 @@ def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100, app
     manifest = read_manifest(replay_store, experiment)
     _need(manifest.get('endpoint') == ENDPOINT and manifest.get('origin') == origin
           and manifest.get('claim') == 'experimental_simulation_only', 'replay origin or endpoint mismatch')
+    _need(expected_archive is None or expected_archive == manifest['archive'], 'scheduled replay archive mismatch')
 
     with db(path) as c:
         after = checkpoint(c, experiment)
-    return receive_rows(path, experiment, origin, scope,
-                        list(read_evidence(replay_store, experiment, after=after, limit=limit)),
-                        dependence_group=digest(['replay-archive/v2', manifest['archive']]))
-
+    return _receive_rows(path, experiment, origin, scope,
+                         list(read_evidence(replay_store, experiment, after=after, limit=limit)),
+                         dependence_group=digest(['replay-archive/v2', manifest['archive']]),
+                         scheduled_archive=expected_archive)
 
 
 def main():
@@ -228,7 +240,8 @@ def main():
     parser.add_argument('experiment')
     parser.add_argument('--origin', required=True, choices=('synthetic', 'retained_development'))
     parser.add_argument('--scope', required=True)
-    parser.add_argument('--approval', type=Path, help='independently retained V2.1 approval for a market tape')
+    parser.add_argument('--expected-archive', help='archive identity from the replay schedule')
+    parser.add_argument('--approval', type=Path, help='independent V2.1 approval for retained market replay')
     args = parser.parse_args()
     approval = None
     if args.approval is not None:
@@ -236,7 +249,7 @@ def main():
 
         approval = ReplayApproval.from_dict(json.loads(args.approval.read_text(encoding='utf-8')))
     print(json.dumps(pull_replay(args.research, args.replay, args.experiment, args.origin, args.scope,
-                                 approval=approval)))
+                                expected_archive=args.expected_archive, approval=approval)))
 
 
 if __name__ == '__main__':
