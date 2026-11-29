@@ -12,7 +12,7 @@ from replay_catalog import check
 VERSION = "phoenix-replay-verification/v1"
 
 
-def _journal(path, identity, checkpoints, maximum):
+def _journal(path, identity, checkpoints, maximum, *, audit=False):
     roots = hashlib.sha256()
     with _connection(path) as c:
         declaration = c.execute("SELECT manifest,tape FROM replay_experiments WHERE id=?", (identity,)).fetchone()
@@ -26,6 +26,7 @@ def _journal(path, identity, checkpoints, maximum):
             count += 1
         check(count == checkpoints, "incomplete replay journal")
         rows = []
+        questions = set()
         for tick, sequence, key, body, body_hash in c.execute(
                 """SELECT tick,sequence,identity,body,body_hash FROM replay_evidence
                    WHERE experiment=? ORDER BY sequence""", (identity,)):
@@ -33,8 +34,14 @@ def _journal(path, identity, checkpoints, maximum):
             parsed = json.loads(body)
             check(digest(parsed) == body_hash and parsed["id"] == key, "changed replay evidence bytes")
             roots.update(encode([tick, sequence, key, body, body_hash]).encode())
-            rows.append((key, body_hash, parsed))
-    return roots.hexdigest(), rows
+            rows.append([key, body_hash])
+            if audit and parsed["kind"] == "episode/v2":
+                audit_episode(parsed)
+                if not parsed["complete"]:
+                    questions.add("execution_uncertainty")
+                elif parsed["outcome"] == "closed" and parsed["net_usd"].startswith("-"):
+                    questions.add("loss_latency_sensitivity")
+    return roots.hexdigest(), rows, sorted(questions)
 
 
 def verify(producer, observed, tape, arms, assumptions, request, *, scratch):
@@ -45,18 +52,10 @@ def verify(producer, observed, tape, arms, assumptions, request, *, scratch):
     with TemporaryDirectory(dir=scratch, prefix=".replay-verify-") as work:
         reference = Path(work) / "reference.sqlite"
         expected = run_replay(reference, tape, arms, assumptions)
-        check(expected == observed, "reported output differs from independently replayed source")
-        expected_root, expected_rows = _journal(reference, expected["id"], count, maximum)
-        observed_root, _ = _journal(producer, expected["id"], count, maximum)
+        check(observed is None or expected == observed, "reported output differs from independently replayed source")
+        expected_root, expected_rows, questions = _journal(reference, expected["id"], count, maximum, audit=True)
+        observed_root, _, _ = _journal(producer, expected["id"], count, maximum)
         check(expected_root == observed_root, "execution journal differs from independently replayed source")
-    for _, _, body in expected_rows:
-        if body["kind"] == "episode/v2":
-            audit_episode(body)
-    questions = sorted({
-        "execution_uncertainty" if not body["complete"] else "loss_cost_sensitivity"
-        for _, _, body in expected_rows if body["kind"] == "episode/v2"
-        and (not body["complete"] or body["outcome"] == "closed" and body["net_usd"].startswith("-"))
-    })
     return {"version": VERSION, "request": digest(request), "experiment": expected["id"],
             "tape": request["tape"], "journal": expected_root, "ending_seal": expected["seal"],
-            "rows": [[key, body_hash] for key, body_hash, _ in expected_rows], "investigations": questions}
+            "rows": expected_rows, "investigations": questions}

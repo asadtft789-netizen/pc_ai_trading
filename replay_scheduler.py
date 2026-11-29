@@ -16,7 +16,7 @@ from learning_loop import digest
 from paper_store import db
 from replay_catalog import Catalog, KINDS, ReplayRejected, check, guard, replay_rules
 from replay_verification import VERSION as PROOF_VERSION, verify
-from research_jobs import BATCH_SECONDS, install_jobs, job_record, register_job, run_next
+from research_jobs import BATCH_SECONDS, WorkerBusy, heavy_worker, install_jobs, job_record, register_job, run_next
 from research_spec import StrategySpec
 
 VERSION = "phoenix-replay-scheduler/v1"
@@ -104,6 +104,17 @@ def _tape(path, catalog, request, entries):
         quality = "verified" if tape.origin == "retained_development" else "synthetic"
         ticks = discovery_ticks(path, entry["later_panel"], arm, tape.ticks, quality=quality)
         tape = replace(tape, ticks=ticks)
+    else:
+        arm, selection = Arm("candidate", BASELINE), {"kind": "predeclared_baseline"}
+    parent = request["parent"]
+    if parent:
+        with db(path) as c:
+            prior = job_record(c, parent)
+            settled = read(c, DELIVERED, parent)
+            follow = read(c, INVESTIGATE, parent)
+        check(prior is not None and settled and follow and prior["request"] == _base_request(
+              catalog, entry, arm, selection), "follow-up differs from its verified root experiment")
+    check(request == _base_request(catalog, entry, arm, selection, parent), "changed registered replay plan")
     return tape
 
 
@@ -126,15 +137,34 @@ def _next_delivery(c):
 
 
 def _deliver(path, catalog, identity, *, limit=PAGE, expect=None):
+    with heavy_worker(path):
+        return _deliver_verified(path, catalog, identity, limit=limit, expect=expect)
+
+
+def _deliver_verified(path, catalog, identity, *, limit, expect):
     from adaptive_episodes import _receive_verified, checkpoint
 
     entries = catalog.entries()
+    with db(path) as c:
+        job = job_record(c, identity)
+    check(job is not None and job["batch"] == BATCH and job["state"] == "completed",
+          "a completed replay queue verification is required")
+    request, proof = job["request"], job["result"]
+    tape = _tape(path, catalog, request, entries)
+    rules = replay_rules(request["assumptions"])
+    arms = tuple(Arm(**arm) for arm in request["arms"])
+    store = _state_path(path)
+    try:
+        rebuilt = verify(store, None, tape, arms, rules, request, scratch=store.parent)
+    except (KeyError, ValueError) as exc:
+        raise ReplayRejected("replay failed the independent pre-learning check") from exc
+    check(rebuilt == proof, "terminal job proof differs from independently verified source")
     with db(path, True) as c:
         job = job_record(c, identity)
         check(job is not None and job["batch"] == BATCH and job["state"] == "completed",
               "a completed replay queue verification is required")
-        request, proof = job["request"], job["result"]
-        entry = _entry(catalog, request, entries)
+        check(job["request"] == request and job["result"] == proof, "queued replay proof changed before intake")
+        entry = _entry(catalog, request, catalog.entries())
         # Source bytes are checked on every delivery, inside the protected-period transaction.
         catalog.tape(c, entry)
         check(proof["version"] == PROOF_VERSION and proof["request"] == digest(request)
@@ -161,7 +191,7 @@ def _deliver(path, catalog, identity, *, limit=PAGE, expect=None):
             if request["parent"] is None and proof["investigations"]:
                 append(c, INVESTIGATE, identity, {"origin": request["origin"], "archive": entry["archive"],
                                                  "experiment": experiment, "reasons": proof["investigations"],
-                                                 "question": "How sensitive is the observed outcome to longer entry latency?"})
+                                                 "question": "How sensitive is the observed outcome to a different entry latency?"})
         return dict(outcome, state="delivered" if end == len(proof["rows"]) else "delivering", job=identity)
 
 
@@ -247,6 +277,8 @@ def advance(path, catalog, *, admission, clock=time.time):
             return {"state": result["state"], "job": result["id"], "reason": result["reason"]} if result else {
                 "state": "waiting", "reason": "worker_busy_or_expired"}
         return _plan(path, catalog, entries, admission, clock)
+    except WorkerBusy:
+        return {"state": "waiting", "reason": "worker_busy_or_expired"}
     except (ReplayRejected, FileNotFoundError, PermissionError) as error:
         return {"state": "blocked", "reason": type(error).__name__}
 

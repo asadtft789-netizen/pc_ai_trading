@@ -126,7 +126,7 @@ class ReplaySchedulerTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT count(*) FROM research_evidence WHERE origin!='synthetic'"), 0)
         with db(self.path) as conn:
             ledger = needed(conn, INVESTIGATE, phases[0]["job"])
-            self.assertEqual(ledger["reasons"], ["loss_cost_sensitivity"])
+            self.assertEqual(ledger["reasons"], ["loss_latency_sensitivity"])
             reserved = int(get(conn, "development_reserved/" + datetime.now(timezone.utc).date().isoformat()))
             self.assertEqual(reserved, 2)
 
@@ -138,6 +138,13 @@ class ReplaySchedulerTests(unittest.TestCase):
         with self.assertRaisesRegex(ExperimentIntegrityError, "independent source proof"):
             receive_rows(self.path, experiment, "synthetic", "trend_up", rows)
         overwrite(store, rows)
+        # A rehashed queue result must not make a fabricated journal admissible.
+        with db(self.path, True) as c:
+            job = c.execute("SELECT id,result FROM research_jobs WHERE batch=?", (BATCH,)).fetchone()
+            proof = json.loads(job["result"])
+            proof["rows"] = [[row["id"], row["body_hash"]] for row in rows]
+            c.execute("DROP TRIGGER final_research_job")
+            c.execute("UPDATE research_jobs SET result=? WHERE id=?", (encode(proof), job["id"]))
         self.assertEqual(self.tick(catalog)["state"], "blocked")
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 0)
 
