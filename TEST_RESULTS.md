@@ -39,3 +39,13 @@ A fresh isolated CPython 3.12.14 environment installed requirements-verified.txt
 The affected research run passed 17 tests in 1.177 seconds. A new precision test initially expected an overstrong lesson status; the assertion was corrected to tentative_support for one positive episode. The complete repaired command python offline_suite.py passed all 219 tests in 11.975 seconds with no skips. The full run includes real registry/marked-panel and registry/paired-restore tests, F16 certificate rejection, quote parity, partial fills, late fees, frozen shadow policies and recovery. bash -n on the three deployment scripts, node --check on the combined dashboard JavaScript and git diff --check passed.
 
 First/final run logs and the final targeted log are retained under handoffs/integration_20261129/. Trailing spaces were normalized in the first log; result content is unchanged. The final run preceded only documentation/evidence updates; no application code was changed afterwards for publication. Runtime systemd, rollback, off-host cutover, real 48-hour endurance, independent market evidence and broker protection were not tested here. Oracle was not contacted.
+
+## Final engineering candidate
+
+The assembled commit `798549f26c802aa17de91921f517598260241be3` has the exact reviewed source tree `de225b6a1dafbd21546603ba2d047f4defb001bc`. The pinned Python 3.12.14 run passed all 296 tests in 22.150 seconds. The local environment passed pip check.
+
+Application head `c01303a209bf179a34a31c9b5cd1a597ce25e30f` passed all **331 tests in 27.899 seconds** with no skips. The combined suite uses the actual source lineage, statistical verifier, supervisor, two mailbox implementations, research receiver, and learning sidecar. The end-to-end synthetic case includes a partial fill, later fee confirmation and confirmed cancel remainder. Fault tests exercise failed publication, rolled-back inbox writes, an already-committed inbox without a sender acknowledgment, digest and signature failures, wrong generations and cutover from an older snapshot. Shell and JavaScript syntax checks passed.
+
+A disposable database created by PR #6 at `20eead7` replayed its original frozen campaign on the candidate. The manifest, original budget and receipt rows, comparisons, certificate digests and full experiment ledger matched exactly. An intermediate local test exposed the enrollment ID versus strategy digest mismatch and required the supervisor to persist both identities. The corrected route uses the strategy digest.
+
+The application tests did not qualify installed systemd or actual market and broker behavior. F16 and the empty release allowlist remain effective. The broker HTTP adapter stays GET-only.
