@@ -72,7 +72,7 @@ def read_view(route, arg=None, path=None):
         if route == 'mode':
             return {'mode': meta.get('mode', 'UNKNOWN'), 'live_enabled': False}
         if route == 'symbols':
-            return [r[0] for r in c.execute('select symbol from watermarks order by symbol')]
+            return [r[0] for r in c.execute('select symbol from watermarks order by symbol limit ?', (arg or -1,))]
         if route == 'price':
             return list(reversed(rows('select b.t,o,h,l,c,d.target as signal from bars b left join decisions d on d.symbol=b.symbol and d.t=b.t where b.symbol=? order by b.t desc limit 300', (arg,))))
         if route == 'regime':
@@ -82,11 +82,11 @@ def read_view(route, arg=None, path=None):
             a = rows("select id,name,parent_id,generation,status from strategies where status='champion'")
             return a[0] if a else {}
         if route == 'rules':
-            return rows("select text||' ['||state||']' as rule,created_at from rules order by created_at desc")
+            return rows("select text||' ['||state||']' as rule,created_at from rules order by created_at desc limit ?", (arg or -1,))
         if route == 'lessons':
             return rows('select lesson,created_at from lessons order by created_at desc limit ?', (arg,))
         if route == 'equity-curve':
-            return rows('select at as t,sum(gross) over(order by at,id) as equity from outcomes order by at,id')
+            return list(reversed(rows('select at as t,sum(gross) over(order by at,id) as equity from outcomes order by at desc,id desc limit ?', (arg or -1,))))
         # One observation per fully closed lot. Realized dollars accrue on each exit fill.
         closed = 'select o.lot,sum(o.gross) pnl,max(o.at) at,sum((o.exit-o.entry)*cast(o.qty as real)) directional from outcomes o join lots l on l.id=o.lot where cast(l.qty as real)=0 group by o.lot'
         if route == 'trades':

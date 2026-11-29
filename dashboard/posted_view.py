@@ -1,15 +1,25 @@
-"""Supervisor-owned display-only snapshots for readers without ledger access."""
+"""Role-owned display snapshots for readers without private ledger access."""
+import json
 import os
 from pathlib import Path
-import json
 
 from dashboard.strategy_status import identity, read_projection, strategy_status
 from operational import freshness, read_status, write_status
 from paper_store import db, get, now
 
-ROUTES = ("health", "metrics", "strategy", "strategies", "regime", "rules", "equity-curve",
-          "mode", "hourly", "symbols", "trades", "lessons")
+SUPERVISOR = ("health", "metrics", "equity-curve", "mode", "hourly", "trades")
+RESEARCH = ("strategy", "strategies", "regime", "rules", "symbols", "lessons")
+RESEARCH_HEALTH = ("research_liveness", "research", "learning_sequence", "learning_progress",
+                   "research_scopes", "development_batches", "data_watermarks", "failures",
+                   "research_consumers")
 MAX_BYTES = 4 * 1024 * 1024
+
+
+def post(output, revision, attempt, **fields):
+    packet = {"format": 1, "revision": revision, "attempt": attempt, "as_of": now(), **fields}
+    if len(json.dumps(packet, allow_nan=False).encode()) >= MAX_BYTES:
+        raise ValueError("display projection exceeds limit")
+    write_status(output, packet)
 
 
 def publish(database, output, routing_output, revision, attempt):
@@ -25,12 +35,11 @@ def publish(database, output, routing_output, revision, attempt):
         })
     else:
         Path(routing_output).unlink(missing_ok=True)
-    views = {route: read_view(route, 200 if route in {"trades", "lessons"} else None, path=database)
-             for route in ROUTES}
-    views["equity-curve"] = views["equity-curve"][-1000:]
-    chart = {symbol: read_view("price", symbol, path=database) for symbol in views["symbols"][:25]}
-    write_status(output, {"format": 1, "revision": revision, "attempt": attempt,
-                          "as_of": now(), "views": views, "price": chart})
+    limits = {"trades": 200, "equity-curve": 1000}
+    views = {route: read_view(route, limits.get(route), path=database) for route in SUPERVISOR}
+    for key in RESEARCH_HEALTH:
+        views["health"].pop(key, None)
+    post(output, revision, attempt, views=views)
 
 
 def checked(path, age):
@@ -48,29 +57,48 @@ def checked(path, age):
 
 
 def publish_research(database, output, revision, attempt):
+    from dashboard.paper_view import read_view
+
+    limits = {"lessons": 200, "rules": 200, "symbols": 25}
+    views = {route: read_view(route, limits.get(route), path=database) for route in RESEARCH}
+    views["price"] = {symbol: read_view("price", symbol, path=database) for symbol in views["symbols"]}
+    health = read_view("health", path=database)
+    report = {key: health[key] for key in RESEARCH_HEALTH if key in health}
     with db(database) as connection:
-        report = {"research_at": get(connection, "research_at"),
-                  "learning_sequence": int(get(connection, "learning_consumed_seq", "0")),
-                  "learning_progress": json.loads(get(connection, "learning_progress", "{}"))}
-    write_status(output, {"format": 1, "revision": revision, "attempt": attempt, "as_of": now(),
-                          "report": report})
+        report["research_heartbeat"] = get(connection, "research_heartbeat")
+        report["research_consumers"] = {
+            key.split("/", 1)[1]: json.loads(value)
+            for key, value in connection.execute(
+                "SELECT k,v FROM meta WHERE k IN (?,?,?)",
+                ("research_consumer/closed_campaigns", "research_consumer/experience",
+                 "research_consumer/director"))
+        }
+    post(output, revision, attempt, report=report, views=views)
 
 
 def read(path, route, arg=None):
+    research_file = os.getenv("PHOENIX_RESEARCH_PROJECTION")
+    if route in RESEARCH or route == "price":
+        if not research_file:
+            raise ValueError("research display projection unavailable")
+        value = checked(research_file, 3900)["views"][route]
+        if route == "price":
+            return value.get(arg, [])
+        return value[:arg] if route == "lessons" else value
+
     packet = checked(path, 45)
-    if route == "price":
-        return packet["price"].get(arg, [])
     value = packet["views"][route]
-    if route in {"trades", "lessons"}:
+    if route == "trades":
         return value[:arg]
     if route == "health":
-        telemetry = read_status(Path(os.environ["PHOENIX_STATUS_FILE"])) if "PHOENIX_STATUS_FILE" in os.environ else {}
-        research_file = os.getenv("PHOENIX_RESEARCH_PROJECTION")
-        research = {"research_liveness": "unknown", "learning_sequence": None}
+        telemetry_path = os.getenv("PHOENIX_STATUS_FILE")
+        telemetry = read_status(telemetry_path) if telemetry_path else {}
+        research = {"research_liveness": "unknown", "learning_sequence": None, "learning_progress": {}}
         if research_file:
             try:
-                study = checked(research_file, 3900)
-                research.update(study["report"], research_liveness="current")
+                report = checked(research_file, 3900)["report"]
+                research.update({key: report[key] for key in RESEARCH_HEALTH if key in report})
+                research["research_liveness"] = freshness(report.get("research_heartbeat"), 3900)
             except (OSError, ValueError, TypeError, KeyError):
                 pass
         return {**value, **research, **strategy_status(os.environ.get("PHOENIX_ROUTING_STATUS_FILE",

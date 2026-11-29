@@ -71,6 +71,18 @@ def resources(path):
             "database_bytes": sizes}
 
 
+def research_alerts(liveness, progress, consumers):
+    alerts = []
+    if liveness != "current" or progress.get("state") == "recovery_required":
+        alerts.append("research_unhealthy")
+    if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
+        alerts.append("learning_inputs_incomplete")
+    if any(report.get("state") in ("retry_pending", "retry_wait") or report.get("failures", 0)
+           for report in consumers.values()):
+        alerts.append("research_consumer_unhealthy")
+    return alerts
+
+
 def status(database, backup_file):
     readings = resources(database)
     backup = read_status(backup_file)
@@ -96,8 +108,8 @@ def status(database, backup_file):
                                "reconciliation": health["reconciliation_freshness"]}
             if health["reconciliation_freshness"] != "current" or health["snapshot"] != "ok":
                 alerts.append("broker_reconciliation_unhealthy")
-            if health["research_liveness"] != "current":
-                alerts.append("research_unhealthy")
+            alerts.extend(research_alerts(health["research_liveness"], health.get("learning_progress", {}),
+                                          health.get("research_consumers", {})))
             if health["uncertain_orders"]:
                 alerts.append("uncertain_orders")
             if health["broker_observation"].get("positions"):
@@ -115,10 +127,9 @@ def status(database, backup_file):
                     WHERE state IN ('reserved','dispatching','submission_unknown','reconciliation_required','unknown')""").fetchone()[0]
                 if supervisor != "current" or sync != "current" or get(connection, "snapshot") != "ok":
                     alerts.append("broker_reconciliation_unhealthy")
-                if research != "current" or progress.get("state") == "recovery_required":
-                    alerts.append("research_unhealthy")
-                if progress.get("missing_batch", 0) or progress.get("features_unavailable", 0):
-                    alerts.append("learning_inputs_incomplete")
+                consumers = {k: json.loads(v) for k, v in connection.execute(
+                    "SELECT k,v FROM meta WHERE k GLOB 'research_consumer/*'")}
+                alerts.extend(research_alerts(research, progress, consumers))
                 if uncertain:
                     alerts.append("uncertain_orders")
                 if connection.execute("SELECT 1 FROM lots WHERE CAST(qty AS REAL)>0 LIMIT 1").fetchone():

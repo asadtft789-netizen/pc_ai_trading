@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from dashboard.posted_view import publish, publish_research, read
-from operational import write_status
-from paper_store import init
+from operational import status, write_status
+from paper_store import db, init, now, put
 
 
 class PostedViewTests(unittest.TestCase):
@@ -25,6 +25,8 @@ class PostedViewTests(unittest.TestCase):
                     "marked_allocated_equity": "10.00000000000000001",
                 }):
                     publish(source, packet, routing, revision, "confirmed")
+                with db(source, True) as connection:
+                    put(connection, "research_heartbeat", now())
                 publish_research(source, research, revision, "confirmed")
                 source.unlink()  # API reads only the posted projections.
                 report = read(packet, "health")
@@ -35,3 +37,46 @@ class PostedViewTests(unittest.TestCase):
                 write_status(root / "status.json", {"state": "blocked", "attempt": "another"})
                 with self.assertRaisesRegex(ValueError, "current display projection"):
                     read(packet, "health")
+
+    def test_separate_role_views_and_learning_alert_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = init(root / "supervisor.sqlite", role="supervisor")
+            learner = init(root / "research.sqlite", role="research")
+            revision = "b" * 40
+            packet, routing, research, backup = (root / name for name in
+                                                ("view.json", "routing.json", "research.json", "backup.json"))
+            write_status(root / "status.json", {"state": "ready", "attempt": "confirmed"})
+            with db(source, True) as connection:
+                put(connection, "supervise_heartbeat", now())
+                put(connection, "sync_at", now())
+                put(connection, "snapshot", "ok")
+                connection.execute("INSERT INTO lessons VALUES('hidden','lot','rule','Wrong source',?)", (now(),))
+            with db(learner, True) as connection:
+                put(connection, "research_heartbeat", now())
+                put(connection, "learning_progress", '{"state":"recovery_required","missing_batch":1,"features_unavailable":2}')
+                put(connection, "research_consumer/director", '{"state":"retry_pending","failures":1}')
+                connection.execute("INSERT INTO lessons VALUES('shown','lot','rule','Research lesson',?)", (now(),))
+                connection.execute("INSERT INTO rules VALUES('rule','research rule','momentum','active',?,NULL)", (now(),))
+                connection.execute("INSERT INTO watermarks VALUES('SPY',?)", (now(),))
+            write_status(backup, {"state": "verified", "verified_at": now(), "offsite": "unconfigured"})
+            with patch("recovery_admission.CONTROL", root), patch.dict(os.environ, {
+                "PHOENIX_REVISION": revision, "PHOENIX_ROUTING_STATUS_FILE": str(routing),
+                "PHOENIX_DASHBOARD_PROJECTION": str(packet), "PHOENIX_RESEARCH_PROJECTION": str(research),
+            }):
+                publish(source, packet, routing, revision, "confirmed")
+                publish_research(learner, research, revision, "confirmed")
+                health = read(packet, "health")
+                self.assertEqual(health["research_liveness"], "current")
+                self.assertEqual(health["learning_progress"]["state"], "recovery_required")
+                self.assertEqual(read(packet, "lessons", 1)[0]["lesson"], "Research lesson")
+                self.assertIn("research rule", read(packet, "rules")[0]["rule"])
+                self.assertEqual(read(packet, "symbols"), ["SPY"])
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                                 "research_consumer_unhealthy"} <= set(status(packet, backup)["alerts"]))
+                with db(learner, True) as connection:
+                    put(connection, "learning_progress", '{"state":"completed"}')
+                    put(connection, "research_consumer/director", '{"state":"completed","failures":0}')
+                publish_research(learner, research, revision, "confirmed")
+                self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
+                                 "research_consumer_unhealthy"}.isdisjoint(status(packet, backup)["alerts"]))
