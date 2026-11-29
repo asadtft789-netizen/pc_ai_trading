@@ -3,6 +3,10 @@ import json
 from learning_loop import digest, encode
 
 
+class ExperimentIntegrityError(ValueError):
+    """A required immutable record is missing, altered or internally inconsistent."""
+
+
 def install(c):
     c.execute("""CREATE TABLE IF NOT EXISTS experiment_records(
         kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, sha256 TEXT NOT NULL,
@@ -21,9 +25,12 @@ def read(c, kind, identity):
                     (kind, identity)).fetchone()
     if row is None:
         return None
-    body = json.loads(row[0])
+    try:
+        body = json.loads(row[0])
+    except ValueError as exc:
+        raise ExperimentIntegrityError("invalid experiment record encoding") from exc
     if row[1] != digest([kind, identity, body]):
-        raise ValueError("experiment record digest mismatch")
+        raise ExperimentIntegrityError("experiment record digest mismatch")
     return body
 
 
@@ -31,7 +38,7 @@ def append(c, kind, identity, body):
     previous = read(c, kind, identity)
     if previous is not None:
         if encode(previous) != encode(body):
-            raise ValueError(f"conflicting {kind} record")
+            raise ExperimentIntegrityError(f"conflicting {kind} record")
         return
     c.execute("INSERT INTO experiment_records(kind,id,body,sha256) VALUES(?,?,?,?)",
               (kind, identity, encode(body), digest([kind, identity, body])))
@@ -40,5 +47,5 @@ def append(c, kind, identity, body):
 def needed(c, kind, identity):
     record = read(c, kind, identity)
     if record is None:
-        raise ValueError(f"unregistered {kind}")
+        raise ExperimentIntegrityError(f"unregistered {kind}")
     return record

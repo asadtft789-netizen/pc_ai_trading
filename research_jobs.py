@@ -2,20 +2,24 @@
 import json
 import math
 import signal
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from experiment_store import ExperimentIntegrityError
+from research_consumers import ResearchRetry, sqlite_contended
 from paper_order_policy import WriterBusy as WorkerBusy, writer_lock
-from paper_store import db
+from paper_store import db, get, put
 from research_admission import reserve_variants
 
 
 MAX_ATTEMPTS = 2
 BATCH_SECONDS = 90
 TERMINAL = ("completed", "failed", "expired")
+INTEGRITY_HOLD = "research_queue_integrity_hold"
 
 
 def install_jobs(c):
@@ -172,6 +176,8 @@ def _transition(c, job_id, state, at, attempts, reason=None, result=None):
 
 
 def _recover(c, at):
+    if get(c, INTEGRITY_HOLD) is not None:
+        raise ExperimentIntegrityError("research queue integrity hold")
     c.execute("""UPDATE research_candidate_slots SET state='expired',reason='proposal_deadline'
                  WHERE state='reserved' AND deadline <= ?""", (at,))
     # The OS lock proves that a recorded running job lost its previous owner.
@@ -255,9 +261,18 @@ def run_next(path, evaluate, *, batch=None, clock=time.time):
                 state = "completed"
             except _Deadline:
                 state, reason, result = "expired", "deadline", None
-            except (TimeoutError, ConnectionError) as exc:
+            except (TimeoutError, ConnectionError, ResearchRetry, sqlite3.OperationalError) as exc:
+                if isinstance(exc, sqlite3.OperationalError) and not sqlite_contended(exc):
+                    raise
                 state = "retry" if attempt < MAX_ATTEMPTS else "failed"
                 reason = type(exc).__name__
+            except (ExperimentIntegrityError, PermissionError) as exc:
+                # A restart must not turn a known authority/integrity failure into an ordinary expiry.
+                with db(path, True) as c:
+                    put(c, INTEGRITY_HOLD, _encode({"job": row["id"], "reason": type(exc).__name__}))
+                raise
+            except sqlite3.Error:
+                raise
             except Exception as exc:
                 state, reason = "failed", type(exc).__name__
             with db(path, True) as c:

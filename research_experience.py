@@ -316,14 +316,12 @@ def sync_experience(path, *, origin=None, limit=16, as_of=None):
     counts = {}
     with db(path, True) as c:
         _install(c)
-    for name, consume, domain in (('episodes', _learn_episode, 'paper'), ('decisions', _learn_decision, 'paper'),
-                                  ('batches', _learn_batch, 'historical'), ('validations', _learn_rejection, 'historical')):
-        counts[name] = 0
-        for _ in range(limit):
-            with db(path, True) as c:
+        for name, consume, domain in (('episodes', _learn_episode, 'paper'), ('decisions', _learn_decision, 'paper'),
+                                      ('batches', _learn_batch, 'historical'), ('validations', _learn_rejection, 'historical')):
+            counts[name] = 0
+            for _ in range(limit):
                 if not consume(c, origin or domain, end.isoformat()):
                     break
-            counts[name] += 1
-    with db(path, True) as c:
+                counts[name] += 1
         counts['degradation'] = _monitor_drift(c, origin or 'paper', end)
     return counts
