@@ -11,7 +11,7 @@ from campaign_registry import _record_session, frozen_campaign
 from config import PAPER_EQUITIES
 from experiment_store import append, needed, read
 from hourly_features import FEATURE_VERSION
-from learning_loop import digest, require
+from learning_loop import digest, encode, require
 from marked_session import SessionTape, replay_marked_session
 from paper_store import db
 from portfolio_events import Decision, ExecutionPolicy, MarketFrame, VERSION, quote_ok
@@ -20,6 +20,10 @@ from strategy_worker import FEATURES, compile_strategy
 
 ARTIFACT = "portfolio_artifact"
 SEGMENT = "portfolio_input_segment"
+SOURCE = "portfolio_session_inputs"
+CORRECTION = "portfolio_source_correction"
+MAX_POLLS = 24_000
+MAX_SEGMENT_BYTES = 32 * 1024 * 1024
 VERSION_TAG = "portfolio-lineage-v2"
 HOUR = timedelta(hours=1)
 PRECISION = 28
@@ -184,11 +188,14 @@ def _evaluators(manifest):
 
 def _collect(raw, opened, close, universe, evaluators, accepted_at):
     opening, closing = (datetime.fromtimestamp(t, timezone.utc) for t in (opened, close))
+    require(0 < len(raw.polls) <= MAX_POLLS and len(raw.features) <= 256
+            and len(raw.regimes) <= 256, "session input exceeds collector bounds")
     frames = []
     sources = SessionSources()
     for poll in raw.polls:
         require(poll.at.utcoffset() is not None and opening <= poll.at <= closing
                 and (not frames or frames[-1].at < poll.at), "invalid quote poll ordering")
+        require(len(poll.observations) == len(universe), "missing quote cohort")
         quotes = []
         for quote, stamp in poll.observations:
             _stamp(stamp, quote.at, poll.at)
@@ -258,7 +265,11 @@ def record_bound_session(path, identity, day, observations, *, policy, clock=tim
     for label, opened, close in manifest["calendar"][:len(prefix)]:
         raw = observations[label]
         tapes[label] = _collect(raw, opened, close, set(manifest["common"]["universe"]), evaluators, accepted)
-        segments[label] = digest(_canonical([VERSION_TAG, label, asdict(raw), asdict(tapes[label])]))
+        body = _canonical({"version": VERSION_TAG, "day": label,
+                           "producer": manifest["common"]["producer"],
+                           "observations": asdict(raw), "tape": asdict(tapes[label])})
+        require(len(encode(body).encode()) <= MAX_SEGMENT_BYTES, "session artifact exceeds retention bound")
+        segments[label] = digest(body)
     with localcontext(Context(prec=PRECISION, rounding=ROUND_HALF_EVEN)):
         panel = replay_marked_session(manifest, day, tapes, policy=policy)
     # Keep the registry panel shape. Link its normalized event hash to original source provenance.
@@ -271,13 +282,61 @@ def record_bound_session(path, identity, day, observations, *, policy, clock=tim
             key = identity + "/" + previous
             seal = needed(conn, SEGMENT, key)
             receipt = needed(conn, "shadow_session", key)
-            require(seal == {"segment": segments[previous], "panel": digest(receipt["panel"])},
+            artifact = needed(conn, SOURCE, segments[previous]) if seal["segment"] == segments[previous] else None
+            require(artifact is not None and digest(artifact) == segments[previous]
+                    and seal == {"segment": segments[previous], "panel": digest(receipt["panel"])},
                     "sealed prior session input changed")
         key = identity + "/" + day
         seal = {"segment": segments[day], "panel": digest(panel)}
         if existing is not None:
             require(needed(conn, SEGMENT, key) == seal, "conflicting sealed session retry")
-        else:
+        append(conn, SOURCE, segments[day], body)
+        if existing is None:
             append(conn, SEGMENT, key, seal)
         _record_session(conn, manifest, identity, day, panel, clock=clock)
     return panel
+
+def read_sealed_inputs(path, campaign, day):
+    """Read original normalized facts and realized decision inputs by the committed seal."""
+    key = campaign + "/" + day
+    with db(path) as conn:
+        seal = needed(conn, SEGMENT, key)
+        receipt = needed(conn, "shadow_session", key)
+        inputs = needed(conn, SOURCE, seal["segment"])
+    require(digest(inputs) == seal["segment"] and digest(receipt["panel"]) == seal["panel"],
+            "sealed input or receipt integrity mismatch")
+    return {"seal": seal, "inputs": inputs, "receipt": receipt}
+
+
+def _stamps(raw, kind):
+    if kind == "quote":
+        return (stamp for poll in raw["polls"] for _, stamp in poll["observations"])
+    if kind == "feature":
+        return (feature["stamp"] for feature in raw["features"])
+    if kind == "benchmark":
+        return (raw[key]["stamp"] for key in ("benchmark_open", "benchmark_close"))
+    if kind == "regime":
+        return (value["stamp"] for _, value in raw["regimes"])
+    raise ValueError("unknown observation stream")
+
+
+def retain_correction(path, campaign, day, *, kind, source, sequence, correction, clock=time.time):
+    """Retain a sourced later correction for review. The originally sealed tape still replays."""
+    sealed = read_sealed_inputs(path, campaign, day)
+    original = next((s for s in _stamps(sealed["inputs"]["observations"], kind)
+                     if (s["source"], s["sequence"]) == (source, sequence)), None)
+    require(original is not None, "missing original observation")
+    observed = datetime.fromisoformat(original["observed_at"])
+    stamp = correction.stamp
+    _stamp(stamp, observed, datetime.fromtimestamp(clock(), timezone.utc))
+    require((stamp.source, stamp.sequence) != (source, sequence)
+            and stamp.available_at > datetime.fromisoformat(original["available_at"])
+            and type(correction.value) is dict, "invalid source correction")
+    body = _canonical({"version": VERSION_TAG, "original": [sealed["seal"]["segment"], kind, source, sequence],
+                       "correction": asdict(correction)})
+    require(len(encode(body).encode()) <= 64 * 1024, "correction exceeds retention bound")
+    with db(path, True) as conn:
+        # A correction is attributable to a distinct source identity across all seal references.
+        key = digest([day, kind, stamp.source, stamp.sequence])
+        append(conn, CORRECTION, key, body)
+    return key
