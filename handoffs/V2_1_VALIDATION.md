@@ -9,11 +9,11 @@ The repaired PR #17 first-admission checks reject altered net cash, an altered p
 For a retained market replay, provide a separate operator-controlled JSON approval, version `phoenix-retained-replay-approval/1`, with `experiment` (the pinned manifest ID), `archive` (the approved original source content ID), `tape` (the canonical serialized replay input digest), `scope` (the independently assigned research regime) and `dependencies` (every label, quote, feature and cross-market source session as `[scope, YYYY-MM-DD]`). Use the admitted research ledger with those dates explicitly approved for development. Bind the approval from a trusted source inventory held independently of the replay database. Hashes and replay check identity and consistency, while the approval process establishes source provenance and scope. A self-approved archive supplies no independent market evidence.
 
 ```sh
-python -m adaptive_episodes RESEARCH.sqlite REPLAY.sqlite EXPERIMENT_SHA \
-  --origin retained_development --scope trend_up --approval APPROVAL.json
+python -m replay_admission RESEARCH.sqlite REPLAY.sqlite \
+  --approval APPROVAL.json --pin "$TRUSTED_APPROVAL_SHA256"
 ```
 
-The retained reader checks calendars and protections, replays the full retained tape in a disposable database using the pinned engine and compares the exact completed source checkpoints and evidence. It commits only the next verified page, rechecking protections and binding the approval in the same research transaction. Finish the source replay before intake. The existing replay limits still bound the work. Retained reads pin the approval's archive on every page and acquire the existing heavy-worker fence. Scheduled callers may also pass `expected_archive`; it must agree with the approval. Release the producer's fence before invoking learning intake. Local synthetic fixtures remain a separate origin, with arithmetic and identity checks. Reuse of an archive provides dependent descriptive observations even after a valid replay.
+The integrated operator audit checks calendars and protections, replays the full retained tape in a disposable database using the pinned engine and compares exact checkpoints and evidence. It holds the shared worker lock and rechecks protection before returning a page. The audit has no learning effects. The [V2.1 scheduler](../coordination/V2_1_REPLAY.md) calls the same journal comparison under its independently pinned catalog for both retained and synthetic learning. It rechecks the source inside each receipt transaction. Reuse of one archive remains dependent descriptive evidence.
 
 ## Oracle screen
 
@@ -79,3 +79,5 @@ PYTHONPATH=../v21-agent3-latest:. python handoffs/v21_legacy_diagnostics_review.
 ```
 
 A first direct invocation of the historical probe needed the repository on `PYTHONPATH`. Two early daemon fixture attempts missed the scope: the supplied clock did not cover the completed training-week boundary, and the stubbed regime marked sessions before the first SPY receipt as ready. The corrected test uses an eligible clock and masks those dates. The standalone sparse-coverage characterization deliberately remains a failing check while the scheduler still spends the slot.
+
+The integrated successor repaired the independent sparse-target finding. The 40% probe reports `insufficient_paired_regime_data` and leaves the shared reservation unset. The owner review and the combined regression are retained together.

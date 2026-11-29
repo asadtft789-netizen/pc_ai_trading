@@ -280,7 +280,9 @@ def advance(path, catalog, *, admission, clock=time.time):
         return _plan(path, catalog, entries, admission, clock)
     except WorkerBusy:
         return {"state": "waiting", "reason": "worker_busy_or_expired"}
-    except (ReplayRejected, FileNotFoundError, PermissionError) as error:
+    except ReplayRejected as error:
+        return {"state": "blocked", "reason": str(error)}
+    except (FileNotFoundError, PermissionError) as error:
         return {"state": "blocked", "reason": type(error).__name__}
 
 

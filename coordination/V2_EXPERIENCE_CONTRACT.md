@@ -28,7 +28,7 @@ Use `run_replay` with an archived poll grid and a frozen arm list. `session_tick
 
 For an Agent 1 export, build an arm with `experience_discovery.discovery_arm(research_path, job_id, name, schema)`. Join the unchanged expression to a later approved panel using `discovery_ticks(research_path, later_panel_id, arm, ticks, quality=...)`. The bridge binds the actual job settlement and exact Float64 threshold. It rejects earlier starts and the training panel. Discovered observations carry their own receipts, with submicrosecond receipts rounded forward. A late derived value does not defer or rewrite another arm's decision. The direct `feature_key(binding)` fixture adapter supports pinned Decimal threshold rules. Plain declarative Agent 3 candidates use `Arm(name, StrategySpec.to_dict())`.
 
-Agent 3 receives actual producer packets with `python -m adaptive_episodes RESEARCH.sqlite REPLAY.sqlite EXPERIMENT_SHA --origin synthetic --scope trend_up`. The research transaction rederives episode cash from attributed fills and checks paired decisions and differences. It rejects unsupported claims and conflicting delivery. An archive is one descriptive dependence group even across simulated cost variants. This requires a trusted local source path and an authorized development archive. A packet digest verifies byte consistency and the arithmetic audit verifies attribution. Market source authenticity and completeness require separate evidence. Automatic replay scheduling and external market qualification remain open.
+The original V2 intake procedure is preserved at `525f9cf`. The [V2.1 scheduler](V2_1_REPLAY.md) requires an independently pinned catalog and full journal reconstruction before learning. Market source authenticity and completeness remain external gates.
 
 ## Simulation assumptions
 
@@ -63,13 +63,11 @@ The [portable research runbook](../deploy/phoenix/PORTABLE_RESEARCH.md) starts a
 
 ## V2.1 scheduled delivery
 
-For newly scheduled deliveries, freeze the producer experiment ID, provenance, research scope and approved retained archive identity. Pass all four to the existing verified reader, including the archive pin on every retry.
+Use the [V2.1 replay contract](V2_1_REPLAY.md) to authorize an original or explicitly synthetic tape. All scheduled origins use the same independently rebuilt journal and the same protected-period transaction.
 
 ```python
 pull_replay(research_path, replay_path, experiment_id, origin, scope,
-            expected_archive=approved_archive_id, approval=retained_approval)
+            catalog=approved_catalog, expected_archive=approved_archive_id)
 ```
 
-For synthetic inputs omit `approval` and pass the schedule's archive identity on every delivery. For `retained_development`, supply Agent 4's `ReplayApproval` from the independently retained catalog. In that case the approval pins the archive and the optional explicit archive pin must agree. The CLI uses `--expected-archive` and `--approval /private/replay-approval.json`. Use the approved entry point after releasing the producer's heavy-worker fence. Verification acquires the same research fence and reports a busy worker without committing a receipt.
-
-Research commits the pin, evidence, learning effects and receipts together. For retained inputs it verifies regenerated evidence and rechecks development partition eligibility inside the learning transaction. It refuses raw-row delivery to a pinned stream and refuses retroactive pinning of an existing unpinned stream. Market-source authenticity still depends on independent archive approval. Legacy diagnostic imports never supply episode evidence.
+The complete tape and frozen plan are prerequisites. Other consumers share the worker fence. The approved archive, proof, evidence, learning effects and receipts commit atomically. The read-only retained replay audit is separate. Legacy diagnostic imports supply typed questions and carry no episode authority.
