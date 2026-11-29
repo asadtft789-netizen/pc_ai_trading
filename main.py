@@ -112,10 +112,26 @@ def main():
     p.add_argument('--once', action='store_true')
     p.add_argument('--legacy-db')
     args = p.parse_args()
-    s = Settings.load(str(ROOT / '.env'))
+    if args.role == 'research':
+        # Research runs with its own service environment, without supervisor secrets.
+        from data_ingestor import require_research_environment
+        require_research_environment()
+        s = Settings.load(str(ROOT / 'research.env'))
+        require_research_environment()
+    else:
+        s = Settings.load(str(ROOT / '.env'))
     if s.alpaca.base_url.rstrip('/') != PAPER:
         raise SystemExit('Not a paper endpoint. No trading client was created.')
-    path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
+    if args.role in ('research', 'supervise', 'preflight'):
+        from role_state import private_state_path
+        os.umask(0o077)
+        try:
+            path = private_state_path(args.role)
+        except (OSError, ValueError) as exc:
+            p.error(f'isolated service state unavailable ({type(exc).__name__}): configure the private role database')
+        path = init(path, role='research' if args.role == 'research' else 'supervisor')
+    else:
+        path = init(os.getenv('PAPER_DB', str(ROOT / 'data' / 'hourly-paper.sqlite')))
     if args.role == 'check':
         print('Paper configuration and isolated schema ready; no broker contacted.')
         return
@@ -177,6 +193,18 @@ def run_role(args, s, path):
             with db(path, True) as c:
                 put(c, args.role + '_heartbeat', now())
                 put(c, args.role + '_revision', os.getenv('PHOENIX_REVISION', 'unknown'))
+            attempt = os.getenv('PHOENIX_RECOVERY_ATTEMPT')
+            if attempt:
+                try:
+                    from dashboard.posted_view import publish, publish_research
+                    revision = os.getenv('PHOENIX_REVISION')
+                    if args.role == 'supervise':
+                        publish(path, '/var/lib/phoenix/telemetry/dashboard/view.json',
+                                '/var/lib/phoenix/telemetry/routing/status.json', revision, attempt)
+                    else:
+                        publish_research(path, '/var/lib/phoenix/telemetry/research/view.json', revision, attempt)
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
+                    log.error("display_projection_unavailable (%s)", type(error).__name__)
             consecutive_errors = 0
         except Exception as e:
             consecutive_errors += 1

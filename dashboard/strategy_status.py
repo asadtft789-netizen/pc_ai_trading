@@ -19,7 +19,7 @@ def release_policy():
     return status, RELEASED_PROTOCOLS
 
 
-def read_projection(path):
+def read_projection(path, *, limit=65536):
     path = Path(path)
     directory = path.parent.lstat()
     if not stat.S_ISDIR(directory.st_mode) or directory.st_mode & 0o022:
@@ -28,9 +28,9 @@ def read_projection(path):
     with os.fdopen(descriptor, encoding="utf-8") as stream:
         attributes = os.fstat(stream.fileno())
         if (not stat.S_ISREG(attributes.st_mode) or attributes.st_uid != directory.st_uid
-                or attributes.st_mode & 0o022 or attributes.st_size > 65536):
+                or attributes.st_mode & 0o022 or attributes.st_size > limit):
             raise ValueError("unsafe routing projection file")
-        return json.loads(stream.read(65537))
+        return json.loads(stream.read(limit + 1))
 
 
 def identity(value, length):

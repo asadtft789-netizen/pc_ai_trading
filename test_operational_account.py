@@ -131,7 +131,7 @@ class OperationalAccountTests(unittest.TestCase):
             self.assertTrue(result.drawdown_halt)
             self.assertEqual(allocated_funds(c, self.risk, next_day), (0, 0))
 
-    def test_previous_version_migrates_once_with_original_snapshot(self):
+    def test_execution_v3_migrates_once_with_original_snapshot(self):
         # Remove v3-only objects to model the exact previous schema.
         with closing(sqlite3.connect(self.path)) as c:
             for table in ('portfolio_bids', 'portfolio_order_terms', 'portfolio_fees', 'portfolio_fill_receipts'):
@@ -141,14 +141,14 @@ class OperationalAccountTests(unittest.TestCase):
             c.execute('DROP TABLE outcomes')
             c.execute("""CREATE TABLE outcomes(id TEXT PRIMARY KEY,lot TEXT,strategy TEXT,symbol TEXT,
                          qty TEXT,entry REAL,exit REAL,gross REAL,at TEXT)""")
-            c.execute("PRAGMA user_version=2")
+            c.execute("PRAGMA user_version=3")
             c.commit()
         init(self.path)
         init(self.path)
         backups = list((self.path.parent / 'backups').glob('*.sqlite'))
         self.assertEqual(len(backups), 1)
         with db(backups[0]) as previous:
-            self.assertEqual(previous.execute('PRAGMA user_version').fetchone()[0], 2)
+            self.assertEqual(previous.execute('PRAGMA user_version').fetchone()[0], 3)
         with db(self.path) as current:
             self.assertEqual(current.execute('PRAGMA user_version').fetchone()[0], SCHEMA_VERSION)
             columns = {r[1]: r[2] for r in current.execute('PRAGMA table_info(outcomes)')}

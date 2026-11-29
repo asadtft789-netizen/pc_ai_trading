@@ -8,7 +8,8 @@ Type=simple
 User=phoenix-dashboard
 Group=phoenix-state
 WorkingDirectory=/opt/phoenix/current
-Environment=PAPER_DB=/var/lib/phoenix/state/operational.sqlite
+Environment=PHOENIX_RESEARCH_PROJECTION=/var/lib/phoenix/telemetry/research/view.json
+Environment=PHOENIX_DASHBOARD_PROJECTION=/var/lib/phoenix/telemetry/dashboard/view.json
 Environment=PYTHON_DOTENV_DISABLED=1
 Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 EnvironmentFile=/opt/phoenix/current/revision.env
@@ -34,7 +35,8 @@ Environment=PHOENIX_STATUS_FILE=/var/lib/phoenix/telemetry/monitor/health.json
 EnvironmentFile=-/etc/phoenix/dashboard.env
 IPAddressDeny=any
 IPAddressAllow=localhost
-ReadOnlyPaths=/var/lib/phoenix/state
+ReadOnlyPaths=/var/lib/phoenix/telemetry
+InaccessiblePaths=/var/lib/phoenix/authorization /var/lib/phoenix/research /var/lib/phoenix-paper-supervisor
 MemoryMax=96M
 CPUWeight=30
 CPUQuota=25%

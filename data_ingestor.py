@@ -5,6 +5,7 @@ to help the LLM understand the context of strategy performance.
 """
 
 from __future__ import annotations
+import os
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta, timezone
@@ -75,45 +76,46 @@ def _add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return res
 
 
+class EquityFeedUnavailable(RuntimeError):
+    """Equity observations require a separately provisioned data-only feed."""
+
+
+def require_research_environment():
+    broker_credentials = (
+        'ALPACA_API_KEY', 'ALPACA_API_SECRET', 'ALPACA_API_KEY_ID', 'ALPACA_SECRET_KEY',
+        'APCA_API_KEY_ID', 'APCA_API_SECRET_KEY', 'APCA_API_OAUTH_TOKEN',
+        'ALPACA_OAUTH_TOKEN', 'ALPACA_ACCESS_TOKEN',
+    )
+    if any(os.environ.get(name) for name in broker_credentials):
+        raise ValueError('research requires a separate environment without broker credentials')
+
+
 class DataIngestor:
     """Handles fetching market data and identifying market regimes."""
 
     def __init__(self, settings: Settings, memory: MemoryManager, observation_path=None):
-        from alpaca.data.historical import StockHistoricalDataClient, CryptoHistoricalDataClient
+        from alpaca.data.historical import CryptoHistoricalDataClient
         self.settings = settings
         self.memory = memory
         self.observation_path = observation_path
         self.diagnostics = []
-        self.stock_client = StockHistoricalDataClient(
-            settings.alpaca.api_key, settings.alpaca.api_secret
-        )
-        self.crypto_client = CryptoHistoricalDataClient(
-            settings.alpaca.api_key, settings.alpaca.api_secret
-        )
+        require_research_environment()
+        if settings.alpaca.api_key or settings.alpaca.api_secret:
+            raise ValueError('broker credentials are forbidden in research settings')
+        self.crypto_client = CryptoHistoricalDataClient()
 
     def fetch_bars(
         self, symbols: List[str], timeframe: TimeFrame, start: datetime, end: datetime
     ) -> pd.DataFrame:
         """Fetches historical bars for a mix of equities and cryptos."""
-        from alpaca.data.requests import StockBarsRequest, CryptoBarsRequest
-        from alpaca.data.enums import DataFeed
+        from alpaca.data.requests import CryptoBarsRequest
         equities = [s for s in symbols if s in self.settings.universe.equities or s in ('SPY', 'QQQ')]
         cryptos = [s for s in symbols if s in self.settings.universe.cryptos]
 
         dfs = []
 
         if equities:
-            req = StockBarsRequest(
-                symbol_or_symbols=equities,
-                timeframe=timeframe,
-                start=start,
-                end=end,
-                adjustment='raw',
-                feed=DataFeed.IEX
-            )
-            stock_bars = self.stock_client.get_stock_bars(req)
-            if not stock_bars.df.empty:
-                dfs.append(stock_bars.df)
+            raise EquityFeedUnavailable('fresh equity observations require an independent data-only feed')
 
         if cryptos:
             # Alpaca crypto symbols in bars request often don't want the slash or want specific formatting

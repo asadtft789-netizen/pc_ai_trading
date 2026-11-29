@@ -141,6 +141,8 @@ def pending_frame(path, symbols, first, last, as_of):
 
 def observe_new_bars(path, settings, clock=None):
     from hourly_features import strategy_flags
+    from recovery_admission import require_installed_writer
+    require_installed_writer(path)
     clock = time.time if clock is None else clock
     sidecar = Path(path).resolve().with_name("learning_loop.sqlite")
     with db(path) as c:

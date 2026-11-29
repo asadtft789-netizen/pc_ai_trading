@@ -7,10 +7,9 @@ StartLimitBurst=5
 
 [Service]
 Type=oneshot
-User=phoenix-backup
-Group=phoenix-state
+User=root
+Group=root
 WorkingDirectory=/opt/phoenix/current
-Environment=PAPER_DB=/var/lib/phoenix/state/operational.sqlite
 Environment=PYTHON_DOTENV_DISABLED=1
 Environment=OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 EnvironmentFile=/opt/phoenix/current/revision.env
@@ -24,12 +23,13 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 LockPersonality=yes
 LogNamespace=phoenix
-ExecStart=/opt/phoenix/current/venv/bin/python -m backup_sets backup /var/lib/phoenix/state/operational.sqlite /var/backups/phoenix /var/lib/phoenix/telemetry/backup/status.json
-EnvironmentFile=-/etc/phoenix/backup.env
-ReadOnlyPaths=/var/lib/phoenix/state
+ExecStart=/opt/phoenix/current/venv/bin/python -m recovery_cutover scheduled /var/lib/phoenix/authorization/operational.sqlite /var/lib/phoenix/research/research.sqlite /var/lib/phoenix-paper-supervisor/accounts.sqlite /var/backups/phoenix /var/lib/phoenix/telemetry/backup/status.json
+InaccessiblePaths=/etc/phoenix
+IPAddressDeny=any
+ReadOnlyPaths=/var/lib/phoenix/authorization /var/lib/phoenix/research /var/lib/phoenix-paper-supervisor
 ReadWritePaths=/var/backups/phoenix /var/lib/phoenix/telemetry/backup
 TimeoutStartSec=10min
 MemoryMax=128M
