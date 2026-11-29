@@ -50,3 +50,11 @@ The 219-test result does not close F16, the shared writable authorization bounda
 ## Qualification gap found during PR #16 integration
 
 The installed soak previously hashed the unit files on disk without checking whether systemd needed a reload. A run could also continue with an inactive scheduled backup or monitor timer until a freshness check detected it. The collector now refuses either case. The regression covers both conditions with the same approved file bytes. The real runtime remains an external qualification step.
+
+## Paper pilot integration regressions
+
+- F07/F08/F12/F22. A same-symbol acknowledgement with a foreign asset ID was accepted, and later lookup could confirm fills against an altered limit. The combined supervisor rejects both. The original client identity is retained through valid recovery; no duplicate send occurs.
+- F11/F23. An independent probe changed the writer generation while a protection read was in flight. The former writer overwrote the new owner's snapshot and protection status on error. Both success and failure paths now check ownership before the mutation. If a former writer leaves a purely local reservation, the admitted successor handles it.
+- F18. An independently rehashed collector fixture could rename a stale quote to observed while preserving the original bytes. The verifier now reconstructs quality from retained receipts. The live read-only quote check also applies the canonical age and spread at its own clock.
+- F13/F19. Separately pinned fixtures could label an explicitly estimated fee as confirmed or hide a revocation behind a duplicate JSON key. The pilot consumer rejects the contradictory label and duplicate fields before acknowledgement. Legacy synthetic characterization remains isolated from independently verified paper evidence.
+- F09/F10/F16. Documented Alpaca protection begins after the entry completely fills and its sibling exits can race. The $1 cap does not admit arbitrary fractional limits on the documented quantity grid. This is a release-blocking venue mismatch. Statistical promotion requires its own calibrated, independently released protocol.

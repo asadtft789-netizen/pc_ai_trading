@@ -34,3 +34,13 @@ The [candidate acceptance matrix](coordination/FINAL_PHASE.md) records combined 
 - [ ] Independently collect market evidence, calibrate F16, and complete the separately authorized two-session, 21-day and 30-session gates.
 
 Use the [operator handover](deploy/phoenix/OPERATOR_HANDOVER.md) and the [implementation audit](coordination/IMPLEMENTATION_AUDIT.md). Engineering acceptance leaves the release held.
+
+## Paper pilot
+
+- [ ] Demonstrate venue-native coverage from first partial fill, safe reduction and independent stop/target behavior through process or network loss. The documented Alpaca bracket does not meet this gate.
+- [ ] Demonstrate a dedicated account, instrument identity, feasible cap-safe fractional limit profile, complete order and fill/fee history, and installed recovery evidence.
+- [ ] Provision independently verified market data and terminal execution evidence under separate collector, supervision, research and verifier identities.
+- [ ] After venue feasibility, design and independently review a narrowly scoped operator-authorized development permit with explicit generation, session, expiry, revocation and recovery semantics.
+- [ ] Qualify an authorized installed observation runtime, private dashboard, off-host terminal restore and genuine 48-hour soak before considering any controlled session.
+
+The release remains GET-only. F16 remains active and the protocol allowlist is empty. Follow the [paper pilot handover](handoffs/PAPER_PILOT_INTEGRATION_V1.md).

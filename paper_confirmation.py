@@ -31,6 +31,12 @@ def _check(ok, message):
         raise PaperEvidenceRejected(message)
 
 
+def _unique_fields(items):
+    fields = dict(items)
+    _check(len(fields) == len(items), 'duplicate paper confirmation key')
+    return fields
+
+
 def fingerprint(event):
     """Bind immutable source facts, allowing a successor to reissue the same event."""
     channel = event['channel']
@@ -59,12 +65,12 @@ class PaperConfirmation:
         _check(len(data) <= MAX_BYTES and sha256(data).hexdigest() == self.pin,
                'paper confirmation differs from independently pinned bytes')
         try:
-            body = json.loads(data)
+            body = json.loads(data, object_pairs_hook=_unique_fields)
             _check(isinstance(body, dict) and body.keys() == {'version', 'facts'} and body['version'] == VERSION
                    and isinstance(body['facts'], dict) and len(body['facts']) <= MAX_ENTRIES,
                    'invalid paper confirmation artifact')
             return body['facts']
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             if isinstance(exc, PaperEvidenceRejected):
                 raise
             raise PaperEvidenceRejected('invalid paper confirmation JSON') from exc
