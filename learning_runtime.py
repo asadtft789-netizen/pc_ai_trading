@@ -150,6 +150,8 @@ def observe_new_bars(path, settings, clock=None):
         raise LearningRecoveryRequired("journal_missing")
     with closing(CampaignLedger(sidecar, clock=clock)) as ledger:
         bind_store(path, ledger)
+        from research_outcomes import mirror_outcome_notes
+        mirrored = mirror_outcome_notes(path, ledger)
         lifecycle = prepare_campaign(ledger, settings)
         cfg = ledger._get("config")
         quote_campaign = cfg["risk"].get("policy_revision") == 3
@@ -160,7 +162,7 @@ def observe_new_bars(path, settings, clock=None):
         pending = [cut for day in cfg["sessions"] for cut in day["cuts"]
                    if cut <= clock() and cut not in receipts and lifecycle != "legacy_calendar_quarantined"]
         progress = {"campaign": cfg["start"], "lifecycle": lifecycle, "consumed": 0,
-                    "missing_batch": 0, "features_unavailable": 0}
+                    "missing_batch": 0, "features_unavailable": 0, "outcome_notes": mirrored}
         if pending:
             symbols = cfg["symbols"]
             frame = pending_frame(path, symbols, cfg["sessions"][0]["cuts"][0], pending[-1], clock())

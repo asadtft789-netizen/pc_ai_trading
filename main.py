@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def research_tick(path, settings, ingest, mutator, admission=None, *,
-                  research_origin="historical", proposal_provider=None, learning_clock=None):
+                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None):
     from research import ingest_observations, review
     from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
@@ -36,10 +36,18 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     by_time = {}
     if not train.empty or not test.empty:
         ingest_observations(path, train, test)
+    if outcome_intake is not None:
+        results['supervisor_outcomes'] = run_consumer(path, 'supervisor_outcomes', lambda: outcome_intake(path))
+        if results['supervisor_outcomes'].get('state') == 'store_unavailable':
+            return dict(results, tick=unavailable('consumer_store'))
     # A sidecar recovery incident must not suppress other research consumers.
     try:
         results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        if isinstance(exc, sqlite3.Error):
+            if sqlite_contended(exc):
+                return dict(results, tick=unavailable('learning_store'))
+            raise
         reason = str(exc) if isinstance(exc, LearningRecoveryRequired) else type(exc).__name__
         results['learning'] = {'reason': reason, 'state': 'recovery_required', 'at': now(),
                                'next_action': 'Verify the bound operational and learning databases before resuming.'}
@@ -66,14 +74,17 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     else:
         results['ingestion'] = 'insufficient_history'
     from campaign_evidence import expire_campaigns
-    results['closed_campaigns'] = run_consumer(path, 'closed_campaigns', lambda: expire_campaigns(path))
-    results['experience'] = run_consumer(path, 'experience', lambda: sync_experience(
-        path, origin='synthetic' if research_origin == 'synthetic' else None))
-    results['director'] = run_consumer(path, 'director', lambda: direct(
-        path, settings, train, by_time, origin=research_origin, provider=proposal_provider, admission=admission))
-    if any(isinstance(item, dict) and item.get('state') == 'store_unavailable' for item in results.values()):
-        results['tick'] = unavailable('consumer_store')
-        return results
+    consumers = (
+        ('closed_campaigns', lambda: expire_campaigns(path)),
+        ('experience', lambda: sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)),
+        ('director', lambda: direct(path, settings, train, by_time, origin=research_origin,
+                                    provider=proposal_provider, admission=admission)),
+    )
+    for name, consume in consumers:
+        results[name] = run_consumer(path, name, consume)
+        if isinstance(results[name], dict) and results[name].get('state') == 'store_unavailable':
+            results['tick'] = unavailable('consumer_store')
+            return results
     try:
         with db(path, True) as c:
             put(c, 'research_scope_status', json.dumps(results))
