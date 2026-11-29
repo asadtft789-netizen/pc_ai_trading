@@ -1,0 +1,268 @@
+"""Point-in-time collection, retained runtime artifacts and atomic replay seals."""
+from bisect import bisect_left
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
+from hashlib import sha256
+from pathlib import Path
+import time
+
+from campaign_registry import _record_session, frozen_campaign
+from config import PAPER_EQUITIES
+from experiment_store import append, needed, read
+from hourly_features import FEATURE_VERSION
+from learning_loop import digest, require
+from marked_session import SessionTape, replay_marked_session
+from paper_store import db
+from portfolio_events import Decision, ExecutionPolicy, MarketFrame, VERSION, quote_ok
+from strategy_worker import FEATURES, compile_strategy
+
+
+ARTIFACT = "portfolio_artifact"
+SEGMENT = "portfolio_input_segment"
+VERSION_TAG = "portfolio-lineage-v1"
+HOUR = timedelta(hours=1)
+PRECISION = 28
+
+
+def _canonical(item):
+    if isinstance(item, Decimal):
+        require(item.is_finite(), "nonfinite lineage value")
+        if not item:
+            return "0"
+        exact = format(item, "f")
+        return exact.rstrip("0").rstrip(".") if "." in exact else exact
+    if isinstance(item, datetime):
+        require(item.utcoffset() is not None, "naive lineage timestamp")
+        return item.astimezone(timezone.utc).isoformat()
+    if isinstance(item, dict):
+        return {_canonical(k): _canonical(v) for k, v in item.items()}
+    if isinstance(item, (tuple, list)):
+        return [_canonical(v) for v in item]
+    return item
+
+
+def _code_hashes(*names):
+    root = Path(__file__).resolve().parent
+    return {name: sha256((root / name).read_bytes()).hexdigest() for name in names}
+
+
+def _artifacts(policy, universe, delay_quotes, gap_atr):
+    require(type(policy) is ExecutionPolicy and bool(universe) and set(universe) <= PAPER_EQUITIES
+            and len(set(universe)) == len(universe), "unsupported runtime equity scope")
+    require(type(delay_quotes) is int and delay_quotes > 0
+            and Decimal(str(gap_atr)).is_finite() and Decimal(str(gap_atr)) > 0,
+            "invalid runtime stress policy")
+    runtime = asdict(policy)
+    costs = {key: runtime.pop(key) for key in ("fee_per_order", "scenario_bps")}
+    code = _code_hashes("portfolio_events.py", "portfolio_account.py", "portfolio_policy.py",
+                        "strategy_worker.py", "marked_session.py", "config.py",
+                        "market_time.py", "learning_loop.py", "portfolio_lineage.py",
+                        "campaign_registry.py", "requirements-verified.txt")
+    artifacts = {
+        "code": {"sources": code},
+        "feature_schema": {"version": FEATURE_VERSION, "flags": list(FEATURES),
+                           "atr": "ATR14 in USD", "sources": _code_hashes("hourly_features.py")},
+        "risk_policy": {"limits": runtime, "account": code["portfolio_account.py"]},
+        "execution_policy": {"version": VERSION, "scope": "equity", "universe": sorted(universe),
+                             "benchmark": "SPY", "delay_quotes": delay_quotes, "gap_atr": Decimal(str(gap_atr)),
+                             "engine": code["portfolio_events.py"],
+                             "decimal": {"precision": PRECISION, "rounding": ROUND_HALF_EVEN}},
+        "cost_policy": {"basis": "observed bid/ask and estimated fee per order and turnover",
+                        **costs, "engine": code["portfolio_events.py"]},
+        "producer": {"version": VERSION_TAG, "source": code["portfolio_lineage.py"]},
+    }
+    return {key: _canonical({"kind": key, **body}) for key, body in artifacts.items()}
+
+
+def retain_runtime_artifacts(path, policy, universe, *, delay_quotes, gap_atr):
+    """Retain content-addressed runtime artifacts before registering a new campaign."""
+    artifacts = _artifacts(policy, universe, delay_quotes, gap_atr)
+    with db(path, True) as conn:
+        for artifact in artifacts.values():
+            append(conn, ARTIFACT, digest(artifact), artifact)
+    return {**{key: digest(body) for key, body in artifacts.items()},
+            "universe": sorted(universe), "benchmark": "SPY", "base_fill_bps": float(policy.scenario_bps),
+            "delay_quotes": delay_quotes, "gap_atr": float(gap_atr)}
+
+
+def _resolve(conn, manifest, policy):
+    common = manifest["common"]
+    artifacts = _artifacts(policy, common["universe"], common["delay_quotes"], common["gap_atr"])
+    require(manifest["scope"] == "equity" and common["benchmark"] == "SPY"
+            and policy.capital == Decimal(str(manifest["protocol"]["capital"]))
+            and policy.scenario_bps == Decimal(str(common["base_fill_bps"])),
+            "registered scope or base cost disagrees with runtime")
+    for key, actual in artifacts.items():
+        registered = needed(conn, ARTIFACT, common[key])
+        require(digest(registered) == common[key] and registered == actual,
+                f"runtime {key} disagrees with retained artifact")
+
+
+@dataclass(frozen=True)
+class SourceStamp:
+    source: str
+    sequence: int
+    observed_at: datetime
+    available_at: datetime
+    quality: str
+
+
+@dataclass(frozen=True)
+class QuotePoll:
+    at: datetime
+    observations: tuple  # Ordered (Quote, SourceStamp) pairs.
+
+
+@dataclass(frozen=True)
+class CompletedFeatures:
+    symbol: str
+    atr: Decimal
+    flags: tuple  # In strategy_worker.FEATURES order.
+    decided_at: datetime
+    stamp: SourceStamp  # observed_at is the completed cut.
+
+
+@dataclass(frozen=True)
+class ObservedValue:
+    value: object
+    stamp: SourceStamp
+
+
+@dataclass(frozen=True)
+class SessionObservations:
+    polls: tuple
+    features: tuple
+    benchmark_open: ObservedValue
+    benchmark_close: ObservedValue
+    regimes: tuple  # Ordered (effective datetime, ObservedValue) pairs.
+
+
+def _stamp(stamp, observed, deadline):
+    require(isinstance(stamp, SourceStamp) and all(isinstance(t, datetime) and t.utcoffset() is not None
+            for t in (stamp.observed_at, stamp.available_at, observed, deadline))
+            and isinstance(stamp.source, str) and bool(stamp.source)
+            and type(stamp.sequence) is int and stamp.sequence >= 0 and stamp.quality == "verified"
+            and stamp.observed_at == observed <= stamp.available_at <= deadline,
+            "missing, invalid or unavailable source observation")
+
+
+def _evaluators(manifest):
+    result = {}
+    for spec in manifest["arms"].values():
+        if spec is None:
+            continue
+        require(set(spec) == {"source", "guard", "parameters", "weights"}
+                and spec["parameters"] == {} and spec["weights"] == {}
+                and (spec["guard"] is None or spec["guard"] in FEATURES),
+                "unresolved strategy evaluator")
+        guard = None if spec["guard"] is None else FEATURES.index(spec["guard"])
+        result[digest(spec)] = (compile_strategy(spec["source"]), guard)
+    require(not any(name.startswith("neighbor/") for scenarios in manifest["scenarios"].values()
+                    for name in scenarios), "unresolved parameter-neighborhood evaluator")
+    return result
+
+
+def _collect(raw, opened, close, universe, evaluators, accepted_at):
+    opening, closing = (datetime.fromtimestamp(t, timezone.utc) for t in (opened, close))
+    frames = []
+    sequence = {}
+    captured = {}
+    for poll in raw.polls:
+        require(poll.at.utcoffset() is not None and opening <= poll.at <= closing
+                and (not frames or frames[-1].at < poll.at), "invalid quote poll ordering")
+        quotes = []
+        for quote, stamp in poll.observations:
+            _stamp(stamp, quote.at, poll.at)
+            key = (stamp.source, stamp.sequence)
+            identity = (quote.symbol, quote.at, quote.bid, quote.ask, stamp)
+            if key in captured:
+                require(captured[key] == identity, "changed quote observation identity")
+            else:
+                require(stamp.sequence > sequence.get(stamp.source, -1), "out-of-order source observation")
+                sequence[stamp.source] = stamp.sequence
+                captured[key] = identity
+            require(quote_ok(quote, poll.at, entry=False) and type(quote.entry_ok) is bool,
+                    "missing or stale quote observation")
+            quotes.append(quote)
+        require({q.symbol for q in quotes} == universe, "missing quote cohort")
+        frames.append(MarketFrame(poll.at, opening, closing, quotes=quotes))
+
+    cut = opening + HOUR
+    required = set()
+    while cut < closing:
+        required.update((symbol, cut) for symbol in universe)
+        cut += HOUR
+    available = [frame.at for frame in frames]
+    decisions = {key: {} for key in evaluators}
+    for feature in raw.features:
+        stamp = feature.stamp
+        cut, decided = stamp.observed_at, feature.decided_at
+        _stamp(stamp, cut, decided)
+        require((feature.symbol, cut) in required and stamp.available_at - cut <= timedelta(seconds=120)
+                and decided - stamp.available_at <= timedelta(seconds=30)
+                and len(feature.flags) == len(FEATURES) and all(type(v) is bool for v in feature.flags)
+                and isinstance(feature.atr, Decimal) and feature.atr.is_finite() and feature.atr > 0,
+                "missing or invalid completed feature observation")
+        required.remove((feature.symbol, cut))
+        index = bisect_left(available, decided)
+        require(index < len(available) and available[index] <= cut + timedelta(seconds=300),
+                "missing timely decision poll")
+        for ident, (signal, guard) in evaluators.items():
+            target = int(bool(signal(*feature.flags)) and (guard is None or feature.flags[guard]))
+            decision = Decision(feature.symbol, ident, cut - HOUR, cut, stamp.available_at,
+                                decided, target, feature.atr)
+            decisions[ident].setdefault(available[index], []).append(decision)
+    require(not required, "missing completed feature cohort")
+    for value, event in ((raw.benchmark_open, opening), (raw.benchmark_close, closing)):
+        _stamp(value.stamp, event, accepted_at)
+        require(isinstance(value.value, Decimal) and value.value.is_finite() and value.value > 0,
+                "invalid benchmark observation")
+    regimes = []
+    for effective, value in raw.regimes:
+        _stamp(value.stamp, value.stamp.observed_at, effective)
+        require(effective.microsecond == 0, "regime effective time must be a whole second")
+        regimes.append((int(effective.timestamp()), value.value))
+    return SessionTape(tuple(frames), decisions, tuple(regimes),
+                       raw.benchmark_open.value, raw.benchmark_close.value)
+
+
+def record_bound_session(path, identity, day, observations, *, policy, clock=time.time):
+    """Build the registry receipt from a complete, immutable prefix of original observations."""
+    manifest = frozen_campaign(path, identity)
+    days = [row[0] for row in manifest["calendar"]]
+    require(day in days, "unregistered session")
+    prefix = days[:days.index(day) + 1]
+    require(set(observations) == set(prefix), "incomplete registered session prefix")
+    with db(path) as conn:
+        _resolve(conn, manifest, policy)
+    evaluators = _evaluators(manifest)
+    taken_at = clock()
+    accepted = datetime.fromtimestamp(taken_at, timezone.utc)
+    tapes, segments = {}, {}
+    for label, opened, close in manifest["calendar"][:len(prefix)]:
+        raw = observations[label]
+        tapes[label] = _collect(raw, opened, close, set(manifest["common"]["universe"]), evaluators, accepted)
+        segments[label] = digest(_canonical([VERSION_TAG, label, asdict(raw), asdict(tapes[label])]))
+    with localcontext(Context(prec=PRECISION, rounding=ROUND_HALF_EVEN)):
+        panel = replay_marked_session(manifest, day, tapes, policy=policy)
+    # Keep the registry panel shape. Link its normalized event hash to original source provenance.
+    from campaign_registry import replay_inputs
+    panel["event_digest"] = digest([panel["event_digest"], list(segments.items())])
+    panel["replay_inputs"] = replay_inputs(manifest, panel["event_digest"])
+    with db(path, True) as conn:
+        existing = read(conn, "shadow_session", identity + "/" + day)
+        for previous in prefix[:-1]:
+            key = identity + "/" + previous
+            seal = needed(conn, SEGMENT, key)
+            receipt = needed(conn, "shadow_session", key)
+            require(seal == {"segment": segments[previous], "panel": digest(receipt["panel"])},
+                    "sealed prior session input changed")
+        key = identity + "/" + day
+        seal = {"segment": segments[day], "panel": digest(panel)}
+        if existing is not None:
+            require(needed(conn, SEGMENT, key) == seal, "conflicting sealed session retry")
+        else:
+            append(conn, SEGMENT, key, seal)
+        _record_session(conn, manifest, identity, day, panel, clock=clock)
+    return panel

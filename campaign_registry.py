@@ -229,6 +229,12 @@ def replay_inputs(manifest, event_digest):
 def record_session(path, identity, day, payload, *, clock=time.time):
     """Trusted shadow adapter submits a single atomic panel for the full registered roster."""
     m = frozen_campaign(path, identity)
+    with db(path, True) as c:
+        _record_session(c, m, identity, day, payload, clock=clock)
+
+
+def _record_session(c, m, identity, day, payload, *, clock):
+    """Validate and write a panel within the caller's atomic receipt transaction."""
     times = {d:(a,b) for d,a,b in m["calendar"]}
     require(day in times, "unregistered session")
     opened, close = times[day]
@@ -253,13 +259,15 @@ def record_session(path, identity, day, payload, *, clock=time.time):
         for row in rows.values():
             check_portfolio(row, opened, close, m["common"]["universe"])
             require([t for t,_ in row["marks"]] == grid, "unmatched scenario event grid")
-    with db(path, True) as c:
-        key = identity + "/" + day
-        existing = read(c, "shadow_session", key)
-        if existing is not None:
-            require(existing["panel"] == payload, "conflicting session")
-            return
-        at = clock()
-        require(close <= at <= close + m["protocol"]["close_grace_seconds"], "missing timely closing receipt")
-        require(read(c, "decision", identity) is None, "campaign closed")
-        append(c, "shadow_session", key, {"at": at, "panel": payload})
+    key = identity + "/" + day
+    if read(c, "portfolio_artifact", m["common"].get("producer")) is not None:
+        seal = needed(c, "portfolio_input_segment", key)
+        require(seal["panel"] == digest(payload), "bound portfolio receipt requires its sealed inputs")
+    existing = read(c, "shadow_session", key)
+    if existing is not None:
+        require(existing["panel"] == payload, "conflicting session")
+        return
+    at = clock()
+    require(close <= at <= close + m["protocol"]["close_grace_seconds"], "missing timely closing receipt")
+    require(read(c, "decision", identity) is None, "campaign closed")
+    append(c, "shadow_session", key, {"at": at, "panel": payload})
