@@ -38,7 +38,7 @@ On the exact starting pin, the legacy authenticated receiver accepted an estimat
 
 ## Read-only paper owner checkpoint
 
-The exact application head `996a92497342623d53fc92e7b446bdd21ea73aff` implements a redacted GET-only account/instrument observation and a visible dispatch hold. Three independent tests intercepted the actual request construction with synthetic responses. A matched account with a fractionable asset still kept dispatch blocked, and submit raised before sending anything. The actual CLI refused a shared research/supervisor state directory before touching the transport. At a fixture price of $123.45, the floor quantity on the implemented grid was below the $1 venue minimum, while the next quantity exceeded the risk cap; the canonical sizer declined the order. The existing F16 admission and pending-consumption test passed on the baseline. This checkpoint supplies no development permit consumer, positive dispatch path or installed account evidence. Permit replay, revocation, runtime and writer-generation binding must be reviewed separately on the implementation that consumes a permit.
+The exact application head `996a92497342623d53fc92e7b446bdd21ea73aff` implements a redacted GET-only account/instrument observation and a visible dispatch hold. Three independent tests intercepted the actual request construction with synthetic responses. A matched account with a fractionable asset still kept dispatch blocked, and submit raised before sending anything. The actual CLI refused a shared research/supervisor state directory before touching the transport. At a fixture price of $123.45, the floor quantity on the implemented grid was below the $1 venue minimum, while the next quantity exceeded the risk cap; the canonical sizer declined the order. The last grid quantity (0.008100445) costs $0.99999993525, and the next costs $1.00000005870. The existing F16 admission and pending-consumption test passed on the baseline. This checkpoint supplies no development permit consumer, positive dispatch path or installed account evidence. Permit replay, revocation, runtime and writer-generation binding must be reviewed separately on the implementation that consumes a permit.
 
 Alpaca's public order documentation activates the bracket exits after full parent execution and acknowledges that both exits can execute before cancellation. The separately documented minimum starts at $1 and fractional orders use DAY terms. A valid account read and fractional flag do not independently demonstrate cap-safe first-partial protection. [Bracket semantics](https://docs.alpaca.markets/us/docs/orders-at-alpaca#bracket-orders) · [Fractional order profile](https://docs.alpaca.markets/us/docs/fractional-trading)
 
@@ -67,7 +67,9 @@ One independent rejection test failed. Changing a single persisted quote member 
 Owner checkpoint `c1311302a7d58c3b4cf471d199072a03edb7f550` correctly fences positive reconciliation writes, and distinguishes acknowledged orders from independently confirmed fills and from fee evidence. Its failure handlers do not consistently require the same fence. An independent fixture advanced `writer_generation` during a protection snapshot timeout. The old executor returned a blocked result, then overwrote the new owner's reconciled snapshot and verified protection, including its incident classification. It submitted zero orders. Agent 2 should fence protected mutations on every error path and return a local refusal after ownership loss. The defect remains relevant to handoff and restore while real dispatch is held.
 
 ```sh
-PYTHONPATH=../pilot-agent1:. python handoffs/paper_pilot_source_review.py -v
+PYTHONPATH=../pilot-agent1:. python handoffs/paper_pilot_source_review.py -v \
+  SourceReview.test_old_minute_uses_actual_arrival_separate_from_quote_and_protected_intake \
+  SourceReview.test_archive_rejects_quote_quality_incompatible_with_receipt_clock
 PYTHONPATH=../pilot-agent2-current:. python handoffs/paper_pilot_writer_review.py -v
 ```
 
@@ -81,4 +83,16 @@ Agent 2 published `8dfcdaaef2922fb872b69d974ea0167476a114af` (tree `13db2e3189cf
 # Point at the detached combined checkout for the cross-owner consumer.
 PYTHONPATH=../pilot-agent2-integrated:. python handoffs/paper_pilot_source_review.py -v
 PYTHONPATH=../pilot-agent2-integrated:. python handoffs/paper_pilot_authority_review.py -v
+```
+
+The combined repro also advances the writer generation after a local intent reservation and during the next broker snapshot. The stale executor changes the durable state from `reserved_local` to `rejected_locally`. It submits zero orders. The new writer must own the disposition of that outstanding reservation.
+
+## Actual paper learning receiver
+
+On `4fbe94038b2793c5f5e68e684e3604b64df4482d`, the real receiver refused a signed, economically coherent but fabricated entry and exit with no independent claim. An independently cataloged but conflicting exit scope failed atomically. A three-fill fixture returned gross $0.028 ($0.440 + $0.588 less $1.000), unknown net under $0.027 of estimates, then net $0.017 after $0.011 of confirmed fees. Repeats returned the original acknowledgments. The lot produced a single dependence group and zero supporting or challenging votes.
+
+Two independent rejection probes failed at that pin. A fee payload explicitly labeled `fee_basis=estimated` was persisted as a confirmed fee when the pinned claim contradicted it with `broker_fee`. A pinned confirmation JSON with a duplicate fact key containing both `revoked` and `confirmed` was accepted as confirmed by last-value parsing. Both cases use a fixture confirmation artifact and do not show that an unapproved sender can alter its pin. Agent 3 should reject internally contradictory fee inputs at admission and reject duplicate keys at every nesting level before interpreting an approved catalog. Until separately retained broker receipts, provenance and the installed confirmation custodian are verified, the software tests cannot establish genuine fills.
+
+```sh
+PYTHONPATH=../pilot-agent3:. python handoffs/paper_pilot_learning_review.py -v
 ```
