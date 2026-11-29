@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from experiment_store import append, needed
-from historical_validation import development_windows
+from experiment_store import ExperimentIntegrityError, append, needed
+from historical_validation import development_equity_panel, protected_equity_sessions
 from hourly_features import enrich, feature_column
 from paper_store import db, get, key, put
 from regime_detector import point_in_time_regimes
@@ -19,7 +19,7 @@ from research import REGIMES, _input_digest
 from research_exam import run_exam
 from research_jobs import (BATCH_SECONDS, close_candidate, install_jobs, job_record,
                            recover_jobs, register_job, reserve_candidate, run_next, terminal_records)
-from research_lab import endpoint, evaluate_experiment
+from research_lab import _calendar_masks, endpoint, evaluate_experiment
 from research_memory import (examine, install_memory, open_questions, priorities,
                              record_question, remember, resolve_question, retrieve)
 from research_proposal import select_proposal
@@ -67,9 +67,43 @@ def _window(path, train, routing, settings, origin):
         if 'interval_kind' not in panel:
             return panel.iloc[:0], {}, 'unknown', dict(reason='missing_interval_provenance', rows=0, symbols=symbols)
         panel = panel.loc[panel.interval_kind.eq('XNYS_1m')]
-        (panel,) = development_windows(path, (panel,))
+        if panel.empty:
+            return panel, {}, 'unknown', dict(reason='missing_development_data', rows=0, symbols=symbols)
+        panel, window = development_equity_panel(path, panel)
         if panel.empty:
             return panel, {}, 'unknown', dict(reason='no_unreserved_development_data', rows=0, symbols=symbols)
+        # Historical receipts can arrive after bar close, but must exist at the frozen replay cutoff.
+        # Prefer the original receipt for the same observation, so a repeat download cannot move it.
+        times = panel.index.get_level_values('timestamp')
+        with db(path) as c:
+            original = {(row['symbol'], pd.Timestamp(row['t'])): row['received_at']
+                        for row in c.execute("""SELECT b.symbol,b.t,b.received_at FROM usable_bars b
+                        JOIN experiment_records p ON p.kind='partition'
+                          AND p.id='equity/'||substr(b.t,1,10) AND p.body='{"role":"development"}'
+                        WHERE b.t BETWEEN ? AND ? AND b.interval_kind='XNYS_1m'
+                          AND NOT EXISTS (SELECT 1 FROM experiment_records e
+                              WHERE e.kind='consumption' AND e.id=p.id)""",
+                                             (times.min().isoformat(), times.max().isoformat()))}
+        if 'received_at' in panel:
+            panel = panel.assign(received_at=[original.get(index, receipt)
+                                             for index, receipt in panel.received_at.items()])
+        received = pd.to_datetime(panel.get('received_at', pd.Series(dtype=str)),
+                                  utc=True, format='ISO8601', errors='coerce')
+        cutoff = pd.Timestamp.now(tz='UTC')
+        if not received.empty and not received.isna().any() and received.max() <= cutoff:
+            cutoff = received.max()
+        window['available_by'] = cutoff.isoformat()
+        facts = dict(rows=len(panel), symbols=symbols, development_window=window)
+        try:
+            cohort = panel.loc[panel.index.get_level_values('symbol').isin([*symbols, 'SPY'])]
+            if cohort.empty or 'SPY' not in cohort.index.get_level_values('symbol'):
+                raise ValueError('anchor_regime_unavailable')
+            if len(cohort) != cohort.index.get_level_values('timestamp').nunique() * (len(symbols) + 1):
+                raise ValueError('incomplete_cohort')
+            _calendar_masks(cohort, origin, {}, window)
+            panel = panel.assign(received_at=received.map(lambda stamp: stamp.isoformat()))
+        except ValueError as exc:
+            return panel, {}, 'unknown', dict(facts, reason=str(exc))
         # Recompute readiness and routing using only unreserved observations.
         panel = enrich(panel)
         labels, _ = point_in_time_regimes(panel)
@@ -77,8 +111,9 @@ def _window(path, train, routing, settings, origin):
     times = panel.index.get_level_values('timestamp')
     with db(path) as c:
         quarantine = {r[0] for r in c.execute(
-            'SELECT DISTINCT symbol FROM bar_quarantine WHERE t BETWEEN ? AND ?',
-            (times.min().isoformat(), times.max().isoformat()))}
+            'SELECT DISTINCT symbol,t FROM bar_quarantine WHERE t BETWEEN ? AND ?',
+            (times.min().isoformat(), times.max().isoformat()))
+                      if origin != 'historical' or r[1][:10] not in window['protected']}
     found = set(panel.index.get_level_values('symbol'))
     allowed = sorted(set(symbols) & found - quarantine)
     panel = panel.loc[panel.index.get_level_values('symbol').isin(allowed)]
@@ -87,6 +122,9 @@ def _window(path, train, routing, settings, origin):
     facts = dict(rows=len(panel), symbols=symbols, available_symbols=allowed, unavailable_symbols=sorted(set(symbols)-set(allowed)),
                  quarantined=sorted(quarantine), feed=sorted(set(panel.feed)) if 'feed' in panel else [],
                  train_hash=_input_digest(panel), routing_hash=key(routes), regime_counts=dict(Counter(routes.values())))
+    if origin == 'historical':
+        facts['development_window'] = window
+        facts['receipt_hash'] = key(panel.received_at.tolist())
     if not len(dates) or 'SPY' in quarantine:
         return panel, {}, 'unknown', dict(facts, reason='missing_or_quarantined_market')
     scope = routes[dates[-1].isoformat()]
@@ -304,7 +342,7 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
         else:
             spec, provenance = select_proposal(plan['lane'], plan['variant'], provider)
         behavior = spec.behavior
-        declaration = endpoint(plan['experiment'])
+        declaration = endpoint(plan['experiment'], partitioned='development_window' in protocol)
         request = dict(registration_id=slot, producer='wp5-director', origin=origin, scope=scope, observation=observation,
                        input_id=protocol['input_id'], candidate_id=spec.identity, behavior=behavior,
                        lane=plan['lane'], mode=plan['mode'], spec=spec.to_dict(), proposal=provenance,
@@ -345,6 +383,8 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                     risk=asdict(settings.risk), feature_version=NUMERIC_VERSION, probes=PROBE_VERSION,
                     start=facts.get('first'), end=facts.get('last'), evidence_class='exploratory',
                     sample='training split only', market_observation=facts)
+    if 'development_window' in facts:
+        protocol['development_window'] = facts['development_window']
     batch = key('director-batch', origin, scope, protocol)
     with db(path, True) as c:
         observation = remember(c, origin=origin, scope=scope, subject='market conditions',
@@ -369,8 +409,14 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
         nonlocal features
         with db(path) as c:
             registered = needed(c, 'exploratory_registration', request['registration_id'])
+            window = registered['protocol'].get('development_window')
+            if window is not None:
+                days = [pd.Timestamp(window[k]).tz_convert('America/New_York').date()
+                        for k in ('first', 'last')]
+                if window['protected'] != protected_equity_sessions(c, *days):
+                    raise ExperimentIntegrityError('protected development partitions changed')
         if registered != request or request['input_id'] != input_id:
-            raise ValueError('frozen input mismatch')
+            raise ExperimentIntegrityError('frozen input mismatch')
         if features is None:
             features = research_features(panel)
         return evaluate_experiment(request, panel, features, routes, settings)

@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent
 def research_tick(path, settings, ingest, mutator, admission=None, *,
                   research_origin="historical", proposal_provider=None, learning_clock=None):
     from research import ingest_observations, review
+    from research_consumers import run_consumer
     from research_director import direct
     from research_experience import sync_experience
     train, test = ingest.get_train_test_split()
@@ -65,10 +66,11 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
     else:
         results['ingestion'] = 'insufficient_history'
     from campaign_evidence import expire_campaigns
-    results["closed_campaigns"] = expire_campaigns(path)
-    results['experience'] = sync_experience(path, origin='synthetic' if research_origin == 'synthetic' else None)
-    results['director'] = direct(path, settings, train, by_time, origin=research_origin,
-                                 provider=proposal_provider, admission=admission)
+    results['closed_campaigns'] = run_consumer(path, 'closed_campaigns', lambda: expire_campaigns(path))
+    results['experience'] = run_consumer(path, 'experience', lambda: sync_experience(
+        path, origin='synthetic' if research_origin == 'synthetic' else None))
+    results['director'] = run_consumer(path, 'director', lambda: direct(
+        path, settings, train, by_time, origin=research_origin, provider=proposal_provider, admission=admission))
     with db(path, True) as c:
         put(c, 'research_scope_status', json.dumps(results))
     return results

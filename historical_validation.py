@@ -101,28 +101,48 @@ def register_dataset(path, frame, *, scope, features, provenance, horizon_sessio
     return ident
 
 
+def _development_window(c, frame):
+    crypto = frame.index.get_level_values("symbol").str.contains("/", regex=False)
+    keep = np.zeros(len(frame), dtype=bool)
+    for scope, active in (("equity", ~crypto), ("crypto", crypto)):
+        if not active.any():
+            continue
+        days = _sessions(frame, scope)
+        permitted = set()
+        for day in set(days[active]):
+            key = scope + "/" + day
+            part = read(c, "partition", key)
+            if part is None:
+                append(c, "partition", key, {"role": "development"})
+            if part is None or part["role"] == "development":
+                permitted.add(day)
+        keep |= active & days.isin(permitted)
+    return frame.loc[keep]
+
+
 def development_windows(path, frames):
     """Mask reserved sessions before the legacy exploratory review can see outcomes."""
-    allowed = []
     with db(path, True) as c:
-        for frame in frames:
-            crypto = frame.index.get_level_values("symbol").str.contains("/", regex=False)
-            keep = np.zeros(len(frame), dtype=bool)
-            for scope, active in (("equity", ~crypto), ("crypto", crypto)):
-                if not active.any():
-                    continue
-                days = _sessions(frame, scope)
-                permitted = set()
-                for day in set(days[active]):
-                    key = scope + "/" + day
-                    part = read(c, "partition", key)
-                    if part is None:
-                        append(c, "partition", key, {"role": "development"})
-                    if part is None or part["role"] == "development":
-                        permitted.add(day)
-                keep |= active & days.isin(permitted)
-            allowed.append(frame.loc[keep])
-    return allowed
+        return [_development_window(c, frame) for frame in frames]
+
+
+def protected_equity_sessions(c, first, last):
+    """Read only partition records. Missing observations cannot create exclusions."""
+    return [day for day in calendar("equity", first, last)
+            if read(c, "partition", "equity/" + day) == {"role": "reserved"}
+            or read(c, "consumption", "equity/" + day) is not None]
+
+
+def development_equity_panel(path, frame):
+    """Freeze the original calendar bounds even when protected edge rows disappear."""
+    times = frame.index.get_level_values("timestamp").tz_convert("UTC")
+    days = times.tz_convert("America/New_York")
+    with db(path, True) as c:
+        protected = protected_equity_sessions(c, days.min().date(), days.max().date())
+        # Mask even consumed dates whose partition is inconsistent before reading their values.
+        permitted = frame.loc[~days.strftime("%Y-%m-%d").isin(protected)]
+        permitted = _development_window(c, permitted) if not permitted.empty else permitted
+    return permitted, dict(first=times.min().isoformat(), last=times.max().isoformat(), protected=protected)
 
 
 def _score_in_time_order(predict, frame, features, score):
