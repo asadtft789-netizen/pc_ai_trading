@@ -5,7 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from discovery_claims import Citation, FillFact, PairedFact, check_conclusion, closed_episode, matched_contrast
+from discovery_claims import (PAIR_CLAIM_V2, Citation, FillFact, PairedFact, audit_episode, audit_pair,
+                              check_conclusion, closed_episode, matched_contrast)
 from experiment_store import append
 from learning_loop import digest
 from paper_store import db, init
@@ -55,6 +56,34 @@ class EpisodeAttributionTests(unittest.TestCase):
                 _episode(c, "fixture", dict(facts, lot_id="lot-b"))
             with self.assertRaisesRegex(ValueError, "exits"):
                 _episode(c, "fixture", dict(facts, fill_ids=["sell1", "buy", "sell2"]))
+
+    def test_complete_and_inconclusive_replay_cannot_swap_attributed_outcomes(self):
+        shared = dict(kind="episode/v2", opportunity_id="cut-a", symbol="AAPL", cut="cut", at="poll", opened="open")
+        execution = [{"state": "filled", "fill_id": fill.identity, "side": fill.side, "qty": str(fill.quantity),
+                      "price": str(fill.price), "estimated_fee": str(fill.fee)} for fill in self.fills]
+        arm = dict(shared, id="arm-episode", arm="arm", complete=True, decision="enter",
+                   decision_reason="eligible", outcome="closed", net_usd=".017", execution=execution,
+                   costs={"estimated_fees": ".011"})
+        cash = dict(shared, id="cash-episode", arm="cash", complete=True, decision="abstain",
+                    decision_reason="cash", outcome="no_trade", net_usd="0", execution=[],
+                    costs={"estimated_fees": "0"})
+        pair = dict(kind="paired/v2", opportunity_id="cut-a", left_episode=arm["id"], right_episode=cash["id"],
+                    left_arm="arm", right_arm="cash", left_decision="enter", right_decision="abstain",
+                    completeness="observed_simulated_outcomes", left_minus_right_usd=".017", claim=PAIR_CLAIM_V2)
+        binding = dict(tape="tape", assumptions="assumptions", origin="synthetic")
+        self.assertEqual(audit_pair(pair, arm, cash, **binding), D(".017"))
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            audit_episode(dict(arm, costs={"estimated_fees": "0"}))
+        with self.assertRaisesRegex(ValueError, "unsupported paired replay claim"):
+            audit_pair(dict(pair, claim="proven causal 99%"), arm, cash, **binding)
+        unresolved = dict(arm, outcome="unresolved_position", complete=False, net_usd=None)
+        self.assertIsNone(audit_episode(unresolved))
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            audit_episode(dict(unresolved, net_usd="0"))
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            audit_pair(pair, unresolved, cash, **binding)
+        inconclusive = dict(pair, completeness="inconclusive", left_minus_right_usd=None)
+        self.assertIsNone(audit_pair(inconclusive, unresolved, cash, **binding))
 
     def test_paired_contrast_requires_matching_inputs_and_resolved_costs(self):
         arm = PairedFact("left", "learned", "cut-a", "tape", "fees-v2", "synthetic", D(".017"))

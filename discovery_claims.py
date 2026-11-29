@@ -110,3 +110,74 @@ def check_conclusion(*, citations, origin, claim, conclusion, groups, confidence
     if conclusion != expected or type(groups) is not int or groups != len(support | challenge):
         raise ValueError("conclusion or evidence coverage exceeds retained citations")
     return expected
+
+
+UNAVAILABLE_DECISIONS = {"missing_features", "unready_features", "missing_atr"}
+PAIR_CLAIM_V2 = ("Descriptive policy comparison under shared simulation assumptions. "
+                 "Overlapping opportunities are dependent and causal effects in markets are unestablished.")
+
+
+def _receipt_money(text):
+    if not isinstance(text, str) or not 0 < len(text) <= 96:
+        raise ValueError("invalid replay receipt money")
+    try:
+        amount = Decimal(text)
+    except ArithmeticError as error:
+        raise ValueError("invalid replay receipt money") from error
+    if not amount.is_finite() or abs(amount.as_tuple().exponent) > 48:
+        raise ValueError("invalid replay receipt money")
+    return amount
+
+
+def audit_episode(body):
+    """Check reported net cash against the original attributed fill rows."""
+    if body["kind"] != "episode/v2":
+        raise ValueError("expected replay episode")
+    state = body["outcome"]
+    fills = tuple(FillFact(event["fill_id"], event["side"], _receipt_money(event["qty"]),
+                           _receipt_money(event["price"]), _receipt_money(event["estimated_fee"]))
+                  for event in body["execution"] if event["state"] in {"filled", "partial_fill"})
+    if state in {"unresolved_position", "unresolved_order"}:
+        if body["complete"] is not False or body["net_usd"] is not None:
+            raise ValueError("unresolved replay reported a known net")
+        return None
+    if state not in {"closed", "no_trade"} or body["complete"] is not True:
+        raise ValueError("invalid replay outcome")
+    if state == "no_trade":
+        if fills:
+            raise ValueError("unattributed fills in a no-trade episode")
+        gross = fees = net = Decimal(0)
+    else:
+        if body["decision"] != "enter" or body["decision_reason"] in UNAVAILABLE_DECISIONS:
+            raise ValueError("closed fills lack an eligible decision")
+        attributed = closed_episode(fills)
+        gross, fees, net = (attributed[key] for key in ("gross", "fees", "net"))
+    if _receipt_money(body["net_usd"]) != net or _receipt_money(body["costs"]["estimated_fees"]) != fees:
+        raise ValueError("episode money disagrees with attributed fills")
+    return {"gross": gross, "fees": fees, "net": net}
+
+
+def audit_pair(body, left, right, *, tape, assumptions, origin):
+    """Reconcile comparison arms, decisions and money against both retained episodes."""
+    if (body["kind"] != "paired/v2"
+            or any(body["opportunity_id"] != ep["opportunity_id"]
+                   or body[f"{label}_episode"] != ep["id"]
+                   or body[f"{label}_arm"] != ep["arm"]
+                   or body[f"{label}_decision"] != ep["decision"]
+                   for label, ep in (("left", left), ("right", right)))
+            or any(left[key] != right[key] for key in ("symbol", "cut", "opened", "at"))):
+        raise ValueError("paired receipt does not match retained episode decisions or opportunity")
+    if body.get("claim") != PAIR_CLAIM_V2:
+        raise ValueError("unsupported paired replay claim")
+    arms = []
+    for episode in (left, right):
+        audited = audit_episode(episode)
+        eligible = audited is not None and episode["decision_reason"] not in UNAVAILABLE_DECISIONS
+        arms.append(PairedFact(episode["id"], episode["arm"], episode["opportunity_id"],
+                               tape, assumptions, origin, audited["net"] if eligible else None))
+    expected = matched_contrast(*arms)
+    actual = None if body["left_minus_right_usd"] is None else _receipt_money(body["left_minus_right_usd"])
+    completeness = "observed_simulated_outcomes" if expected is not None else "inconclusive"
+    if expected != actual or body["completeness"] != completeness:
+        raise ValueError("paired delta disagrees with retained episode outcomes")
+    return expected
