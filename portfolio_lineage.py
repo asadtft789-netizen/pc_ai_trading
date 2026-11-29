@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from campaign_registry import _record_session, frozen_campaign
+from campaign_strategy import evaluator
 from config import PAPER_EQUITIES
 from experiment_store import append, needed, read
 from hourly_features import FEATURE_VERSION
@@ -15,7 +16,7 @@ from learning_loop import digest, encode, require
 from marked_session import SessionTape, replay_marked_session
 from paper_store import db
 from portfolio_events import Decision, ExecutionPolicy, MarketFrame, VERSION, quote_ok
-from strategy_worker import FEATURES, compile_strategy
+from strategy_worker import FEATURES
 
 
 ARTIFACT = "portfolio_artifact"
@@ -62,11 +63,12 @@ def _artifacts(policy, universe, delay_quotes, gap_atr):
     code = _code_hashes("portfolio_events.py", "portfolio_account.py", "portfolio_policy.py",
                         "strategy_worker.py", "marked_session.py", "config.py",
                         "market_time.py", "learning_loop.py", "portfolio_lineage.py",
-                        "campaign_registry.py", "requirements-verified.txt")
+                        "campaign_registry.py", "campaign_strategy.py", "research_spec.py",
+                        "requirements-verified.txt")
     artifacts = {
         "code": {"sources": code},
         "feature_schema": {"version": FEATURE_VERSION, "flags": list(FEATURES),
-                           "atr": "ATR14 in USD", "sources": _code_hashes("hourly_features.py")},
+                           "atr": "ATR14 in USD", "sources": _code_hashes("hourly_features.py", "research_spec.py")},
         "risk_policy": {"limits": runtime, "account": code["portfolio_account.py"]},
         "execution_policy": {"version": VERSION, "scope": "equity", "universe": sorted(universe),
                              "benchmark": "SPY", "delay_quotes": delay_quotes, "gap_atr": Decimal(str(gap_atr)),
@@ -103,6 +105,16 @@ def _resolve(conn, manifest, policy):
                 f"runtime {key} disagrees with retained artifact")
 
 
+def resolve_registered_policy(conn, manifest):
+    """Validate all retained bindings before a typed campaign can spend its slot."""
+    common = manifest["common"]
+    risk = needed(conn, ARTIFACT, common["risk_policy"])["limits"]
+    costs = needed(conn, ARTIFACT, common["cost_policy"])
+    policy = ExecutionPolicy(**risk, fee_per_order=costs["fee_per_order"], scenario_bps=costs["scenario_bps"])
+    _resolve(conn, manifest, policy)
+    return policy
+
+
 @dataclass(frozen=True)
 class SourceStamp:
     source: str
@@ -125,6 +137,7 @@ class CompletedFeatures:
     flags: tuple  # In strategy_worker.FEATURES order.
     decided_at: datetime
     stamp: SourceStamp  # observed_at is the completed cut.
+    numeric: tuple = ()  # Ordered (registered feature, Decimal) pairs.
 
 
 @dataclass(frozen=True)
@@ -171,19 +184,13 @@ class SessionSources:
         return True
 
 def _evaluators(manifest):
-    result = {}
-    for spec in manifest["arms"].values():
-        if spec is None:
-            continue
-        require(set(spec) == {"source", "guard", "parameters", "weights"}
-                and spec["parameters"] == {} and spec["weights"] == {}
-                and (spec["guard"] is None or spec["guard"] in FEATURES),
-                "unresolved strategy evaluator")
-        guard = None if spec["guard"] is None else FEATURES.index(spec["guard"])
-        result[digest(spec)] = (compile_strategy(spec["source"]), guard)
-    require(not any(name.startswith("neighbor/") for scenarios in manifest["scenarios"].values()
-                    for name in scenarios), "unresolved parameter-neighborhood evaluator")
-    return result
+    specs = [spec for spec in manifest["arms"].values() if spec is not None]
+    for settings in manifest["scenarios"].values():
+        for name, setting in settings.items():
+            if name.startswith("neighbor/"):
+                require(set(setting) == {"spec"}, "unresolved parameter-neighborhood evaluator")
+                specs.append(setting["spec"])
+    return {digest(spec): evaluator(spec) for spec in specs}
 
 
 def _collect(raw, opened, close, universe, evaluators, accepted_at):
@@ -213,6 +220,7 @@ def _collect(raw, opened, close, universe, evaluators, accepted_at):
         cut += HOUR
     available = [frame.at for frame in frames]
     decisions = {key: {} for key in evaluators}
+    completed = []
     for feature in raw.features:
         stamp = feature.stamp
         cut, decided = stamp.observed_at, feature.decided_at
@@ -228,12 +236,16 @@ def _collect(raw, opened, close, universe, evaluators, accepted_at):
         index = bisect_left(available, decided)
         require(index < len(available) and available[index] <= cut + timedelta(seconds=300),
                 "missing timely decision poll")
-        for ident, (signal, guard) in evaluators.items():
-            target = int(bool(signal(*feature.flags)) and (guard is None or feature.flags[guard]))
-            decision = Decision(feature.symbol, ident, cut - HOUR, cut, stamp.available_at,
-                                decided, target, feature.atr)
-            decisions[ident].setdefault(available[index], []).append(decision)
+        completed.append((feature, available[index]))
     require(not required, "missing completed feature cohort")
+    for ident, model in evaluators.items():
+        targets = model.targets([feature for feature, _ in completed])
+        for (feature, poll_at), target in zip(completed, targets, strict=True):
+            stamp = feature.stamp
+            cut = stamp.observed_at
+            decision = Decision(feature.symbol, ident, cut - HOUR, cut, stamp.available_at,
+                                feature.decided_at, target, feature.atr)
+            decisions[ident].setdefault(poll_at, []).append(decision)
     for value, event in ((raw.benchmark_open, opening), (raw.benchmark_close, closing)):
         _stamp(value.stamp, event, accepted_at)
         require(isinstance(value.value, Decimal) and value.value.is_finite() and value.value > 0,
@@ -337,6 +349,6 @@ def retain_correction(path, campaign, day, *, kind, source, sequence, correction
     require(len(encode(body).encode()) <= 64 * 1024, "correction exceeds retention bound")
     with db(path, True) as conn:
         # A correction is attributable to a distinct source identity across all seal references.
-        key = digest([day, kind, stamp.source, stamp.sequence])
+        key = digest([campaign, day, kind, stamp.source, stamp.sequence])
         append(conn, CORRECTION, key, body)
     return key

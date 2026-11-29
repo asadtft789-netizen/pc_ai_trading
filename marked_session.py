@@ -57,7 +57,7 @@ def _scenario(policy, manifest, arm, scenario):
         elif name == "delay":
             delay = setting["eligible_quotes"]
         elif name.startswith("neighbor/"):
-            spec = {**spec, "parameters": setting}
+            spec = setting["spec"] if set(setting) == {"spec"} else {**spec, "parameters": setting}
         else:
             raise ValueError("unknown frozen campaign scenario")
     return base, None if spec is None else digest(spec), delay, gap
