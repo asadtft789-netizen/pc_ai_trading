@@ -1,5 +1,6 @@
 """Two independent processes: hourly research and a short-cadence paper supervisor."""
 import argparse
+from contextlib import nullcontext
 import json
 import logging
 import os
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parent
 
 
 def research_tick(path, settings, ingest, mutator, admission=None, *,
-                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None):
+                  research_origin="historical", proposal_provider=None, learning_clock=None, outcome_intake=None,
+                  observation_batch=None, measure_phase=nullcontext):
     from research import ingest_observations, review
     from research_consumers import run_consumer, sqlite_contended, unavailable
     from research_director import direct
@@ -34,15 +36,21 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
         put(c, 'ingestion_diagnostics', json.dumps(ingest.diagnostics))
     results = {}
     by_time = {}
-    if not train.empty or not test.empty:
-        ingest_observations(path, train, test)
+    if observation_batch is None:
+        observation_batch = train, test
+    elif research_origin != 'synthetic':
+        raise ValueError('observation overrides require an explicitly synthetic research tick')
+    if any(not part.empty for part in observation_batch):
+        with measure_phase('observations'):
+            ingest_observations(path, *observation_batch)
     if outcome_intake is not None:
         results['supervisor_outcomes'] = run_consumer(path, 'supervisor_outcomes', lambda: outcome_intake(path))
         if results['supervisor_outcomes'].get('state') == 'store_unavailable':
             return dict(results, tick=unavailable('consumer_store'))
     # A sidecar recovery incident must not suppress other research consumers.
     try:
-        results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
+        with measure_phase('learning'):
+            results['learning'] = observe_new_bars(path, settings, clock=learning_clock)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         if isinstance(exc, sqlite3.Error):
             if sqlite_contended(exc):
@@ -81,7 +89,8 @@ def research_tick(path, settings, ingest, mutator, admission=None, *,
                                     provider=proposal_provider, admission=admission, adaptive=True)),
     )
     for name, consume in consumers:
-        results[name] = run_consumer(path, name, consume)
+        with measure_phase(name):
+            results[name] = run_consumer(path, name, consume)
         if isinstance(results[name], dict) and results[name].get('state') == 'store_unavailable':
             results['tick'] = unavailable('consumer_store')
             return results
