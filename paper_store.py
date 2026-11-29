@@ -65,6 +65,8 @@ def db(path, write=False):
         c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         with c:
             yield c
+            if write:
+                require_installed_writer(path)
 
 @contextmanager
 def retain_wal_files(path):
