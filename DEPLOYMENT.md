@@ -32,3 +32,7 @@ The services use separate Linux identities. Research and supervision share SQLit
 The dashboard listens on `127.0.0.1:8787`. For Android use, an approved VPN reverse proxy can forward only authorized users to that address over TLS. Alternatively, use port forwarding in an Android SSH client with the verified host key and open `http://127.0.0.1:8787` on the handset. Do not publish port 8787 or enable public sharing. Check that a client outside the private path cannot reach it and verify the private session from Android. Service operation, health sampling, log rotation and backups run on Linux independently of the handset.
 
 After approved cutover gates and paper observation configuration, explicitly enable the supervisor, research, dashboard and the backup and monitor timers. Confirm loaded revision, heartbeats, evidence sequence, reconciliation and resource usage. Observe with `journalctl --namespace=phoenix`. The external heartbeat requires an independent receiver and an observed missed-ping test. A locally logged 2xx only confirms the endpoint accepted the request. Historical Oracle values above require fresh inventory in a separately authorized session.
+
+## Final private-store operations
+
+Use the final operations procedure for the installed paths, first-install authority, legacy migration holds, backup timer and read-only projections. The older shared-path notes above remain historical evidence. [Final operations](deploy/phoenix/OPERATIONS.md) · [Ubuntu acceptance](deploy/phoenix/UBUNTU_ACCEPTANCE.md).

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -72,6 +73,16 @@ class PostedViewTests(unittest.TestCase):
                 self.assertEqual(read(packet, "lessons", 1)[0]["lesson"], "Research lesson")
                 self.assertIn("research rule", read(packet, "rules")[0]["rule"])
                 self.assertEqual(read(packet, "symbols"), ["SPY"])
+                self.assertEqual(read(packet, "hourly")[0]["lessons"], 1)
+                current = research.read_bytes()
+                stale = json.loads(current)
+                stale["as_of"] = "2000-01-01T00:00:00+00:00"
+                write_status(research, stale)
+                with self.assertRaises(ValueError):
+                    read(packet, "lessons", 1)
+                self.assertEqual(read(packet, "health")["research_liveness"], "unknown")
+                self.assertIsNone(read(packet, "hourly")[0]["lessons"])
+                research.write_bytes(current)
                 self.assertTrue({"research_unhealthy", "learning_inputs_incomplete",
                                  "research_consumer_unhealthy"} <= set(status(packet, backup)["alerts"]))
                 with db(learner, True) as connection:

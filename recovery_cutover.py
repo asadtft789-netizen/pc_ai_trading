@@ -480,7 +480,9 @@ def online_snapshot(control, live, destination, revision):
                     pinned[name] = reader
                 else:
                     # Bound time with any reader that could delay a writer commit.
-                    if reader.execute("PRAGMA page_count").fetchone()[0] > 2048:
+                    pages = reader.execute("PRAGMA page_count").fetchone()[0]
+                    page_size = reader.execute("PRAGMA page_size").fetchone()[0]
+                    if pages * page_size > 8 * 1024 * 1024:
                         raise ValueError("large online backup source must use WAL")
                     remaining = deadline - time.monotonic()
                     require(remaining > 0, "online backup pin deadline exceeded")

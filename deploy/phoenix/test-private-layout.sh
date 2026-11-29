@@ -60,6 +60,37 @@ for role in phoenix-research phoenix-dashboard; do
 done
 runuser -u phoenix-dashboard -- test -r "$routing"
 runuser -u phoenix-supervisor -- test ! -w "${research%/*}"
+printf '%s\n' '{"state":"ready","attempt":"fixture","generation":2}' > "$state/recovery/status.json"
+chmod 0644 "$state/recovery/status.json"
+for role in phoenix-supervisor phoenix-research phoenix-dashboard; do
+    runuser -u "$role" -- test -r "$state/recovery/status.json"
+    runuser -u "$role" -- test ! -w "$state/recovery/status.json"
+done
+runuser -u phoenix-research -- python3 - "$state/recovery" <<'PYTHON'
+import fcntl, os, sys
+from pathlib import Path
+control = Path(sys.argv[1])
+holder = os.open(control / "lock", os.O_RDONLY)
+fcntl.flock(holder, fcntl.LOCK_SH)
+os.set_inheritable(holder, True)
+code = """
+import fcntl, json, os, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+hold = os.fstat(int(sys.argv[2]))
+lock = (root / 'lock').stat()
+assert (hold.st_dev, hold.st_ino) == (lock.st_dev, lock.st_ino)
+assert json.loads((root / 'status.json').read_text())['generation'] == 2
+with (root / 'lock').open('rb') as probe:
+    try:
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError('worker exec lost the recovery lease')
+"""
+os.execv(sys.executable, [sys.executable, "-c", code, str(control), str(holder)])
+PYTHON
 touch "${supervisor%/*}/stop"
 wait "$child"
 child=

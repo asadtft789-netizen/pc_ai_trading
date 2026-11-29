@@ -216,6 +216,22 @@ class RecoveryCutover(unittest.TestCase):
                 recovery.online_snapshot(self.control, self.stores, self.stage, "a" * 40)
         self.assertFalse(self.stage.exists())
 
+    def test_later_wal_commit_does_not_change_the_pinned_archive(self):
+        recovery.record(self.control, {"state": "ready", "files": recovery.file_identities(self.stores)})
+        real_copy = recovery.copy_connection
+
+        def after_pin(reader, target, **options):
+            if target.name == "supervisor.sqlite":
+                with db(self.supervisor, True) as connection:
+                    put(connection, "post_pin", "retained live")
+            return real_copy(reader, target, **options)
+
+        with patch("recovery_cutover.copy_connection", side_effect=after_pin):
+            recovery.online_snapshot(self.control, self.stores, self.stage, "a" * 40)
+        with db(self.stage / "supervisor.sqlite") as archived, db(self.supervisor) as live:
+            self.assertIsNone(archived.execute("SELECT v FROM meta WHERE k='post_pin'").fetchone())
+            self.assertEqual(live.execute("SELECT v FROM meta WHERE k='post_pin'").fetchone()[0], "retained live")
+
     @unittest.skipUnless(shutil.which("rclone"), "local encrypted transport requires rclone")
     def test_local_encrypted_transport_requires_pin_and_restores_only_in_isolation(self):
         from recovery_transport import fetch, send

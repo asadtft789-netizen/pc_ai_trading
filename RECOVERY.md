@@ -18,3 +18,7 @@ Recover a local set into a new, private directory with `python -m backup_sets re
 3. On disk or database incidents, preserve the original files. Restore a verified pair in isolation, compare schema, binding and checkpoints, then reconcile broker facts newer than the snapshot. A restore to the canonical production paths requires a separate authorized cutover.
 4. Use `sudo phoenix-control rollback PREVIOUS_FULL_SHA` only with the Phoenix units already stopped, their position ownership and protection accounted for, and the current database compatible with the previous release. Rollback switches code and keeps the current database. A schema disagreement requires a specific migration or recovery plan.
 5. Record recovery time, recovered checkpoint, cause, owner and follow-up. Reverify reconciliation, learning, external alert delivery, and the latest scheduled backup before clearing the operational incident.
+
+## Private-state authority
+
+Format 2 archives carry private-store identity and compatibility evidence. Scheduled archives may be taken online with a validated common SQLite boundary. Recovering protected writers still requires a new terminal seal from stopped, surviving authority. [Cutover](deploy/phoenix/RESTORE_CUTOVER.md) · [Online backups and encrypted transport](deploy/phoenix/OPERATIONS.md).

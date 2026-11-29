@@ -62,6 +62,9 @@ def publish_research(database, output, revision, attempt):
     limits = {"lessons": 200, "rules": 200, "symbols": 25}
     views = {route: read_view(route, limits.get(route), path=database) for route in RESEARCH}
     views["price"] = {symbol: read_view("price", symbol, path=database) for symbol in views["symbols"]}
+    with db(database) as connection:
+        views["lesson_hours"] = dict(connection.execute("""SELECT substr(created_at,1,13),count(*)
+            FROM lessons GROUP BY 1 ORDER BY 1 DESC LIMIT 48"""))
     health = read_view("health", path=database)
     report = {key: health[key] for key in RESEARCH_HEALTH if key in health}
     with db(database) as connection:
@@ -90,6 +93,17 @@ def read(path, route, arg=None):
     value = packet["views"][route]
     if route == "trades":
         return value[:arg]
+    if route == "hourly":
+        lessons = None
+        if research_file:
+            try:
+                lessons = checked(research_file, 3900)["views"]["lesson_hours"]
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        by_hour = {row["h"]: row for row in value}
+        hours = sorted(set(by_hour) | set(lessons or {}), reverse=True)[:48]
+        return [{**by_hour.get(hour, {"h": hour}), "lessons": lessons.get(hour, 0) if lessons is not None else None}
+                for hour in hours]
     if route == "health":
         telemetry_path = os.getenv("PHOENIX_STATUS_FILE")
         telemetry = read_status(telemetry_path) if telemetry_path else {}
