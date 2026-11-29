@@ -227,6 +227,28 @@ class ReplaySchedulerTests(unittest.TestCase):
         self.assertEqual(self.tick(catalog)["applied"], 3)
         self.assertEqual(self.count("SELECT count(*) FROM experiment_records WHERE kind=?", (RECEIPT,)), 3)
 
+    def test_interrupted_producer_reuses_its_queued_identity_and_checkpoint(self):
+        data, rules = scenario()
+        catalog, _ = approved(self.root, data, rules)
+        job = self.tick(catalog)["job"]
+        interrupted = None
+
+        def stop(path, replay, arms, assumptions):
+            nonlocal interrupted
+            interrupted = run_replay(path, replay, arms, assumptions, through=2)
+            raise SystemExit("disposable producer interrupted")
+
+        with patch("replay_scheduler.run_replay", side_effect=stop), self.assertRaises(SystemExit):
+            self.tick(catalog)
+        self.assertEqual(self.count("SELECT attempts FROM research_jobs WHERE id=?", (job,)), 1)
+        self.assertEqual(self.tick(catalog), {"state": "completed", "job": job, "reason": None})
+        self.assertEqual(self.count("SELECT attempts FROM research_jobs WHERE id=?", (job,)), 2)
+        self.assertEqual(self.tick(catalog)["applied"], 3)
+        with db(self.path) as c:
+            self.assertEqual(needed(c, DELIVERED, job)["experiment"], interrupted["id"])
+            day = datetime.now(timezone.utc).date().isoformat()
+            self.assertEqual(int(get(c, "development_reserved/" + day)), 1)
+
     def test_actual_callback_runs_discovery_to_verified_experience_and_learning(self):
         from main import research_tick
 

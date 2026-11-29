@@ -269,11 +269,12 @@ def advance(path, catalog, *, admission, clock=time.time):
         with db(path, True) as c:
             install_jobs(c)
             delivery = _next_delivery(c)
-            pending = c.execute("SELECT 1 FROM research_jobs WHERE batch=? AND state IN ('queued','running','retry')",
-                                (BATCH,)).fetchone()
+            pending = c.execute("""SELECT json_extract(request,'$.catalog') FROM research_jobs
+                WHERE batch=? AND state IN ('queued','running','retry')""", (BATCH,)).fetchone()
         if delivery:
             return _deliver(path, catalog, delivery[0])
         if pending:
+            check(pending[0] == catalog.pin, "finish or review the prior pinned replay catalog")
             result = run_next(path, lambda request: _evaluate(path, catalog, request), batch=BATCH, clock=clock)
             return {"state": result["state"], "job": result["id"], "reason": result["reason"]} if result else {
                 "state": "waiting", "reason": "worker_busy_or_expired"}
