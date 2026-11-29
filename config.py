@@ -43,6 +43,8 @@ class AlpacaConfig:
     api_key: str
     api_secret: str
     base_url: str
+    expected_account_id: str = ""
+    expected_asset_ids: tuple[tuple[str, str], ...] = ()
 
     @property
     def is_paper(self) -> bool:
@@ -119,7 +121,12 @@ class Settings:
             alpaca=AlpacaConfig(
                 api_key=_getenv("ALPACA_API_KEY", ""),
                 api_secret=_getenv("ALPACA_API_SECRET", ""),
-                base_url=_getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets"),
+                base_url=_getenv("ALPACA_BASE_URL", PAPER_ORIGIN),
+                expected_account_id=_getenv("PHOENIX_PAPER_ACCOUNT_ID", ""),
+                expected_asset_ids=tuple(
+                    (symbol, ident) for symbol in sorted(PAPER_EQUITIES)
+                    if (ident := _getenv(f"PHOENIX_PAPER_ASSET_ID_{symbol}", ""))
+                ),
             ),
             llm=LLMConfig(
                 provider=_getenv("LLM_PROVIDER", "openai"),

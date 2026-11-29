@@ -22,7 +22,7 @@ from paper_order_policy import EntryEvidence
 from paper_store import db, init, key, put
 from portfolio_events import Decision, ExecutionPolicy, MarketFrame, Quote
 from strategy_worker import FEATURES
-from test_hourly import Fake
+from test_hourly import Fake, SEED
 
 
 SECOND = timedelta(seconds=1)
@@ -57,6 +57,9 @@ class TapeBroker(Fake):
         q = self.quotes[symbol]
         return q.bid, q.ask, q.at.isoformat()
 
+    def order_capabilities(self, symbol):
+        return replace(super().order_capabilities(symbol), observed_at=self.frame.at.isoformat())
+
     def session_open(self, symbol):
         return self.frame.session_open.isoformat()
 
@@ -82,8 +85,8 @@ def prepare_store(path):
     with db(path, True) as c:
         put(c, "integrity_entries_paused", "NO")
         put(c, "entry_gate_trend_up", OWNER)
-        c.execute("""INSERT INTO strategies(id,status,regime,born)
-                      VALUES(?,'champion','trend_up',?)""", (OWNER, OPEN.isoformat()))
+        c.execute("""INSERT INTO strategies(id,status,regime,born,source)
+                      VALUES(?,'champion','trend_up',?,?)""", (OWNER, OPEN.isoformat(), SEED))
 
 
 def publish_decisions(path, decisions):
@@ -146,6 +149,9 @@ class PortfolioParity(unittest.TestCase):
         self.settings = Settings.load()
         self.settings = replace(self.settings, risk=replace(
             self.settings.risk, commission_per_order_usd=float(FEE)))
+        self.settings = replace(self.settings, alpaca=replace(
+            self.settings.alpaca, expected_account_id='acct',
+            expected_asset_ids=(('AAPL', 'asset-AAPL'), ('MSFT', 'asset-MSFT'))))
         self.policy = ExecutionPolicy(fee_per_order=FEE)
         self.stack = patch.dict(os.environ, {"PAPER_ENTRIES_ENABLED": "YES"})
         self.stack.start()
@@ -155,6 +161,7 @@ class PortfolioParity(unittest.TestCase):
         """Compare each prefix against the broker journal and an independent expected path."""
         from shadow_campaign import replay_shadow
         with tempfile.TemporaryDirectory() as work:
+            self.enterContext(patch('supervisor_fence.fence_root', return_value=Path(work) / 'fence'))
             path = Path(work) / "paper.sqlite"
             prepare_store(path)
             broker = TapeBroker()
@@ -164,7 +171,7 @@ class PortfolioParity(unittest.TestCase):
                     broker.advance(frame)
                     publish_decisions(path, frame.decisions)
                     # A fresh supervisor reconstructs state from durable broker facts at every poll.
-                    executor = StrategyExecutor(path, broker, self.settings, clock=lambda: frame.at)
+                    executor = StrategyExecutor.for_simulation(path, broker, self.settings, clock=lambda: frame.at)
                     offset = len(broker.submits)
                     result = executor.sync_positions()
                     self.assertNotIn("unknown", result)
@@ -174,6 +181,7 @@ class PortfolioParity(unittest.TestCase):
                         price = q.ask if order.side == "buy" else q.bid
                         broker.fill(cid, order.qty, price, frame.at.isoformat())
                     _, reconciled = executor.reconcile_trades()
+                    executor.close()
                     self.assertTrue(reconciled)
                     with db(path) as c:
                         rows = c.execute("""SELECT i.symbol,i.side,f.qty,f.price,f.at
@@ -238,12 +246,14 @@ class PortfolioParity(unittest.TestCase):
         self.assertEqual(simulated.account.equity, D("9.997"))
 
         with tempfile.TemporaryDirectory() as work:
+            self.enterContext(patch('supervisor_fence.fence_root', return_value=Path(work) / 'fence'))
             path = Path(work) / "paper.sqlite"
             prepare_store(path)
             publish_decisions(path, [d])
             broker = TapeBroker()
             broker.advance(f)
-            supervisor = StrategyExecutor(path, broker, self.settings, clock=lambda: at)
+            supervisor = StrategyExecutor.for_simulation(path, broker, self.settings, clock=lambda: at)
+            self.addCleanup(supervisor.close)
             self.assertEqual(supervisor.sync_positions(), "entry submitted")
             self.assertTrue(supervisor.reconcile_trades()[1])
 
@@ -253,11 +263,11 @@ class PortfolioParity(unittest.TestCase):
             self.assertEqual(money("reserved_cash"), D("1.002"))
             self.assertEqual(money("marked_allocated_equity"), D(10))
             cid, = broker.submits
-            broker.fill(cid, ".004", 101, at.isoformat())
+            broker.fill(cid, ".004", "99.8", at.isoformat())
             self.assertTrue(supervisor.reconcile_trades()[1])
             self.assertEqual(money("reserved_cash"), D(".6012"))
             self.assertEqual(money("estimated_fees"), D(".0008"))
-            self.assertEqual(money("marked_allocated_equity"), D("9.9948"))
+            self.assertEqual(money("marked_allocated_equity"), D("9.9996"))
 
             at += SECOND
             broker.orders[cid].status = "canceled"
@@ -268,7 +278,7 @@ class PortfolioParity(unittest.TestCase):
             self.assertEqual(money("reserved_cash"), D(0))
             self.assertEqual(money("confirmed_fees"), D(".003"))
             self.assertEqual(money("estimated_fees"), D(0))
-            self.assertEqual(money("marked_allocated_equity"), D("9.9926"))
+            self.assertEqual(money("marked_allocated_equity"), D("9.9974"))
             self.assertTrue(supervisor.reconcile_trades()[1])
             self.assertEqual(money("confirmed_fees"), D(".003"))
 
