@@ -39,3 +39,13 @@ The shared envelope v1 will carry a kind, source and destination role-bound stor
 | Production and statistical release | BLOCKED | Independent statistical calibration and replay, installed service/cgroup drill, authenticated off-host recovery, broker capability, alert delivery and elapsed soak. |
 
 The branch stays review-only. Alpaca transport is GET-only. The $10 allocation, $1 entry and position limits, $0.50 daily loss and persistent 10% drawdown halt remain in force.
+
+## Transfer API for Agent 3 and Agent 5
+
+`execution_transfer.Channel` v1 pins direction, the role-bound source and destination store IDs, dedicated account hash, frozen policy digest, owner generation, recovery generation and a directional authentication key. Use separate secrets for each direction. Configure the binding from trusted service state. The packet cannot choose the channel or keys.
+
+- Sender `stage(c, channel, fact=..., event_at=..., published_at=..., routing_generation=..., payload=...)` commits an immutable outbox entry with its source fact. After commit, open a local read transaction and enumerate `pending(c, channel)`. Publish through `publish(directory, packet)`.
+- Receiver `receive(c, channel, packet, apply, checked_at=...)` calls the local intake callback as `apply(c, body)`. Store durable research intake and its local checkpoint in that callback. Replay to a separate learning database from that checkpoint. Return an acknowledgment only after the outer SQLite transaction commits. Publish acknowledgments with the same publication primitive. Accept them with `acknowledge(c, channel, acknowledgment)` in the sender's own write transaction.
+- `execution_fact/v1` payloads have `type` equal to `fill` or `fee`. Each carries `fill_id`, `client_order_id`, `lot_id`, `symbol`, `side`, `strategy`, `fill_at`, `quantity` and `price`. Fee payloads also carry `fee` and `observed_at`. Amounts are Decimal strings. A fee correction confirms or replaces the earlier estimate for the exact fill. Confirmed fee records are immutable. Neither downstream sidecar writes nor inferred outcomes acknowledge a missing source event.
+
+Both stores' append-only experiment projections cover the outboxes, inboxes, acknowledgments and applied-fact IDs. Retain protected publication files until acknowledged and terminal recovery coverage is verified. After a generation change, old packets fail closed. Reissue unsettled facts through the new trusted binding using their original stable fact IDs. Agent 5 owns publication directory ACLs and installed key delivery.
