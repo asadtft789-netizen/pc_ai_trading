@@ -17,6 +17,7 @@ from learning_loop import digest
 from market_time import equity_sessions
 from paper_store import db
 from research import REGIMES
+from research_jobs import heavy_worker
 
 APPROVAL_VERSION = "phoenix-retained-replay-approval/1"
 
@@ -47,7 +48,7 @@ def _require(ok, reason):
 
 
 def _load_tape(source, approval):
-    row = source.execute("""SELECT manifest, length(tape) FROM replay_experiments WHERE id=?""",
+    row = source.execute("""SELECT manifest, length(CAST(tape AS BLOB)) FROM replay_experiments WHERE id=?""",
                          (approval.experiment,)).fetchone()
     _require(row and row[1] <= MAX_ARCHIVE_BYTES, "missing or oversized approved replay experiment")
     manifest = json.loads(row[0])
@@ -93,6 +94,12 @@ def compare_journals(source, fresh, experiment):
 
 
 def audit_retained_replay(path, replay_store, experiment, scope, *, approval, after=0, limit=100):
+    """Audit a separately pinned retained source without committing research effects."""
+    with heavy_worker(path):
+        return _audit(path, replay_store, experiment, scope, approval=approval, after=after, limit=limit)
+
+
+def _audit(path, replay_store, experiment, scope, *, approval, after, limit):
     """Read-only operator audit of an independently pinned retained replay.
 
     The approval must come from an independently retained operator-controlled

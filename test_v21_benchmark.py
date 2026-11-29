@@ -131,12 +131,15 @@ class ScreeningAndUncertaintyTests(unittest.TestCase):
                     c.execute("CREATE TABLE trials(strategy,cut,phase,metrics)")
                     c.executemany("INSERT INTO trials VALUES('s','2025-01-02',?,?)", [
                         ("development_validation", '{"total_trades":16,"pnl":0}'),
-                        ("development_validation", '{"total_trades":4,"pnl":-0.025,"_reason":"proxy"}'),
+                        ("validation", '{"total_trades":4,"pnl":-0.025,"_reason":"proxy"}'),
                         ("development_training", '{"sensitive":"unused"}'),
+                        ("validation", '{"total_trades":40,"pnl":0,"pnl":50}'),
                     ])
             expected = sha256(path.read_bytes()).hexdigest()
             report = summarize_snapshot(path)
-            self.assertEqual((report["evaluations"], report["max_completed_trades"], report["positive_pnl"]), (2, 16, 0))
+            self.assertEqual((report["evaluations"], report["max_completed_trades"], report["positive_pnl"]), (3, 16, 0))
+            self.assertEqual((report["valid_evaluations"], report["invalid_evaluations"]), (2, 1))
+            self.assertEqual(report["recorded_validation_phases"], {"validation": 2, "development_validation": 1})
             self.assertEqual(sha256(path.read_bytes()).hexdigest(), expected)
 
     def test_missing_dates_cannot_shrink_the_calendar_or_supply_confidence_interval(self):

@@ -7,15 +7,17 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from adaptive_episodes import checkpoint, receive_rows
 from discovery_claims import audit_episode, audit_pair
 from experiment_store import ExperimentIntegrityError, append, read
-from experience_replay import read_evidence, read_manifest, run_replay
+from experience_replay import read_evidence, read_manifest, resume_replay, run_replay
 from handoffs.v2_experience_independent import ARMS, COSTS, tape, tick
 from learning_loop import digest, encode
 from paper_store import db, init
 from replay_admission import ReplayApproval, audit_retained_replay
+from research_jobs import WorkerBusy, heavy_worker
 
 
 class RetainedReplayTests(unittest.TestCase):
@@ -36,8 +38,9 @@ class RetainedReplayTests(unittest.TestCase):
                            features=tuple(replace(s, stamp=replace(s.stamp, quality="verified")) for s in t.features))
 
         archive = digest("independently retained fixture archive")
-        replay = replace(original, origin="retained_development", archive=archive, ticks=tuple(map(verified, original.ticks)))
-        run = run_replay(self.source, replay, ARMS, COSTS)
+        self.replay = replace(original, origin="retained_development", archive=archive,
+                              ticks=tuple(map(verified, original.ticks)))
+        run = run_replay(self.source, self.replay, ARMS, COSTS)
         self.experiment = run["id"]
         manifest = read_manifest(self.source, self.experiment)
         self.approval = ReplayApproval(self.experiment, archive, manifest["tape"], "trend_up",
@@ -75,6 +78,30 @@ class RetainedReplayTests(unittest.TestCase):
             append(c, "consumption", f"equity/{self.day}", {"fixture": True})
         with self.assertRaisesRegex(ValueError, "consumed"):
             self.pull()
+
+    def test_restarted_journal_is_complete_and_resource_fenced(self):
+        self.source = self.root / "interrupted.sqlite"
+        begun = run_replay(self.source, self.replay, ARMS, COSTS, through=1)
+        self.assertEqual(begun["id"], self.experiment)
+        with self.assertRaisesRegex(ExperimentIntegrityError, "regenerated checkpoints"):
+            self.pull()
+        self.assertTrue(resume_replay(self.source, self.experiment)["complete"])
+        with heavy_worker(self.ledger), self.assertRaises(WorkerBusy):
+            self.pull()
+        self.assertEqual(len(self.pull()), 3)
+        self.assert_untouched()
+
+    def test_consumption_between_reconstruction_and_return_closes_audit(self):
+        def verify_then_consume(*args, **kwargs):
+            result = run_replay(*args, **kwargs)
+            with db(self.ledger, True) as c:
+                append(c, "consumption", f"equity/{self.day}", {"fixture": True})
+            return result
+
+        with patch("replay_admission.run_replay", side_effect=verify_then_consume):
+            with self.assertRaisesRegex(ValueError, "consumed"):
+                self.pull()
+        self.assert_untouched()
 
     def test_changed_source_manifest_and_rebased_approval(self):
         manifest = read_manifest(self.source, self.experiment)
