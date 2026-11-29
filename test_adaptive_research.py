@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from adaptive_episodes import receive_rows
+from adaptive_episodes import pull_replay, receive_rows
 from adaptive_exam import periodic
 from adaptive_research import EXAM, LINK, RECEIPT, meta, records
 from config import Settings, UniverseConfig
@@ -126,20 +126,23 @@ class AdaptiveResearchTests(unittest.TestCase):
 
     def test_episode_receipts_are_atomic_scoped_and_influence_next_research(self):
         experiment = digest('retained-fixture')
-        def row(seq, state, outcome=None, kind='episode/v2'):
-            body = dict(kind=kind, opportunity_id=f'opportunity-{seq}', strategy='fixed-strategy',
-                        decision={'state': state}, outcome=outcome)
-            return dict(sequence=seq, id=digest(body), body=body)
-        first = row(1, 'entered', {'complete': True, 'net_usd': '-0.010'})
-        late = row(3, 'missed')
+        def row(seq, state, **fields):
+            ident = digest([experiment, seq])
+            body = dict(kind='episode/v2', id=ident, opportunity_id=f'opportunity-{seq}',
+                        strategy='fixed-strategy', decision=state, **fields)
+            return dict(sequence=seq, id=ident, experiment_id=experiment, body=body, body_hash=digest(body))
+
+        first = row(1, 'enter', complete=True, outcome='closed', net_usd='-0.010')
+        late = row(3, 'enter', complete=True, outcome='no_trade')
         with self.assertRaisesRegex(ExperimentIntegrityError, 'sequence gap'):
             receive_rows(self.path, experiment, 'synthetic', 'trend_up', [first, late])
-        rows = [first, row(2, 'flat'), late, row(4, 'rejected'),
-                row(5, 'entered', {'complete': False, 'net_usd': '-0.1'}), row(6, 'flat', kind='paired/v2')]
+        rows = [first, row(2, 'abstain'), late, row(4, 'enter', outcome='no_trade', execution=['cancelled']),
+                row(5, 'enter', complete=False, net_usd=None), row(6, 'abstain', decision_reason='missing_features')]
         self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows),
                          {'checkpoint': 6, 'applied': 6})
         self.assertEqual(receive_rows(self.path, experiment, 'synthetic', 'trend_up', rows)['applied'], 0)
-        changed = dict(first, body=dict(first['body'], decision={'state': 'flat'}))
+        changed = dict(first, body=dict(first['body'], decision='abstain'))
+        changed['body_hash'] = digest(changed['body'])
         with self.assertRaisesRegex(ExperimentIntegrityError, 'changed'):
             receive_rows(self.path, experiment, 'synthetic', 'trend_up', [changed])
         self.cycle()
@@ -151,3 +154,50 @@ class AdaptiveResearchTests(unittest.TestCase):
             outcome_id = result['counterexamples'][0]
             self.assertTrue(any(link['relation'] == 'motivated_by' and link['right'] == ['evidence', outcome_id]
                                 for _, link in records(c, LINK, limit=250)))
+
+    def test_native_experimental_episodes_arrive_via_verified_producer_feed(self):
+        import test_experience_replay as fixture
+        from experience_replay import run_replay
+
+        replay_path = self.path.with_name('replay.sqlite')
+        data, assumptions = fixture.ReplayExperience().scenario()
+        run = run_replay(replay_path, data, (fixture.CANDIDATE, fixture.CASH), assumptions)
+        result = pull_replay(self.path, replay_path, run['id'], 'synthetic', 'trend_up')
+        self.assertEqual(result, {'checkpoint': 3, 'applied': 3})
+        self.assertEqual(pull_replay(self.path, replay_path, run['id'], 'synthetic', 'trend_up')['applied'], 0)
+        with self.assertRaisesRegex(ExperimentIntegrityError, 'origin or endpoint'):
+            pull_replay(self.path, replay_path, run['id'], 'retained_development', 'trend_up')
+        self.cycle()
+        with db(self.path) as c:
+            loss, = c.execute("SELECT id,facts FROM research_evidence WHERE kind='loss'").fetchall()
+            self.assertEqual(json.loads(loss['facts'])['episode']['net_usd'], '-0.0309697625')
+            report = snapshot(c, 'synthetic', 'trend_up')
+            self.assertTrue(any(x['classification'] == 'paired_contrast' for x in report['attributed_episodes']))
+            self.assertTrue(any(x['classification'] == 'failure_investigation' for x in report['attributed_episodes']))
+            self.assertTrue(any(link['right'] == ['evidence', loss['id']] and link['relation'] == 'motivated_by'
+                                for _, link in records(c, LINK, limit=250)))
+
+    def test_matched_missed_opportunity_is_a_question_without_a_second_win(self):
+        import test_experience_replay as fixture
+        from experience_replay import ReplayAssumptions, run_replay
+
+        replay = self.path.with_name('matched.sqlite')
+        start = fixture.tick(1, features=(fixture.feature(fixture.CUT + fixture.T),), decision=True)
+        data = fixture.tape(start, fixture.tick(2), fixture.tick(3, "109", "109.02"),
+                            fixture.tick(4, "109", "109.02"), fixture.tick(5, "109", "109.02"))
+        run = run_replay(replay, data, (fixture.CANDIDATE, fixture.CASH), ReplayAssumptions())
+        self.assertEqual(pull_replay(self.path, replay, run['id'], 'synthetic', 'trend_up')['applied'], 3)
+        with db(self.path) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM research_evidence WHERE kind='win'").fetchone()[0], 1)
+            self.assertTrue(c.execute("""SELECT 1 FROM research_questions WHERE reason='missed_opportunity'""").fetchone())
+
+    def test_adaptive_discovery_cannot_use_a_second_daily_budget(self):
+        from paper_store import put
+
+        utc_day = datetime.now(timezone.utc).date().isoformat()
+        with db(self.path, True) as c:
+            put(c, 'development_reserved/' + utc_day, 99)
+        self.cycle()
+        with db(self.path) as c:
+            self.assertEqual(int(get(c, 'development_reserved/' + utc_day)), 100)
+            self.assertEqual(c.execute("SELECT count(*) FROM research_candidate_slots").fetchone()[0], 1)

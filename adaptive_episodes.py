@@ -18,32 +18,42 @@ def _need(value, reason):
         raise ExperimentIntegrityError(reason)
 
 
+def _money(text):
+    _need(isinstance(text, str) and len(text) <= 96, 'invalid experimental episode money')
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        raise ExperimentIntegrityError('invalid experimental episode money') from None
+    _need(amount.is_finite(), 'invalid experimental episode money')
+    return amount
+
+
 def _classify(body):
-    """Give unmeasured and counterfactual cases distinct research meanings."""
+    """Distinguish a policy decision, simulated execution and a matched alternative."""
     if body['kind'] == 'paired/v2':
-        # Both arms share one opportunity; the pair cannot add independent wins.
+        if body.get('completeness') == 'observed_simulated_outcomes':
+            delta = _money(body.get('left_minus_right_usd'))
+            left, right = body.get('left_decision'), body.get('right_decision')
+            if (left, right) == ('abstain', 'enter') and delta < 0 or (
+                    (left, right) == ('enter', 'abstain') and delta > 0):
+                return 'observation', 'unknown', 'missed_opportunity'
         return 'observation', 'unknown', 'paired_contrast'
-    outcome = body.get('outcome') or {}
-    decision = body.get('decision') or {}
-    status = decision.get('state')
-    amount = outcome.get('net_usd')
-    if outcome.get('complete') is True and isinstance(amount, str) and len(amount) <= 96:
-        try:
-            net = Decimal(amount)
-        except InvalidOperation:
-            raise ExperimentIntegrityError('invalid experimental episode money') from None
-        if not net.is_finite():
-            raise ExperimentIntegrityError('invalid experimental episode money')
+    finished = body.get('outcome')
+    if body.get('complete') is True and finished == 'closed':
+        net = _money(body.get('net_usd'))
         if net < 0:
             return 'loss', 'challenges', 'failure_investigation'
         if net > 0:
             return 'win', 'supports', 'outcome_retest'
-    if status in ('abstained', 'flat', 'cash', 'blocked', 'vetoed'):
+        return 'observation', 'unknown', 'flat_result'
+    if body.get('decision_reason') in ('missing_features', 'unready_features', 'missing_atr'):
+        return 'observation', 'unknown', 'entry_attribution'
+    if body.get('decision') == 'abstain':
         return 'abstention', 'unknown', 'abstention_counterfactual'
-    if status in ('missed', 'expired'):
+    if finished == 'no_trade':
+        if body.get('execution'):
+            return 'rejection', 'unknown', 'failure_investigation'
         return 'observation', 'unknown', 'missed_opportunity'
-    if status in ('rejected', 'failed'):
-        return 'rejection', 'unknown', 'failure_investigation'
     return 'observation', 'unknown', 'entry_attribution'
 
 
@@ -103,6 +113,8 @@ def receive_rows(path, experiment, origin, scope, rows):
                   and body.get('kind') in ('episode/v2','paired/v2'), 'invalid replay evidence envelope')
             position = experiment + f'/{seq:020d}'
             content = digest(body)
+            _need(row.get('experiment_id') == experiment and row.get('body_hash') == content
+                  and body.get('id') == ident, 'changed experimental evidence binding')
             if seq <= cursor:
                 old = needed(c, RECEIPT, position)
                 _need((old['source_id'], old['body_digest']) == (ident, content),
@@ -111,8 +123,15 @@ def receive_rows(path, experiment, origin, scope, rows):
             _need(seq == cursor + 1, 'experimental evidence sequence gap')
             unique = digest([experiment, ident])
             _need(read(c, IDENTITY, unique) is None, 'experimental evidence identity reused')
+            if body['kind'] == 'paired/v2':
+                for peer in ('left_episode', 'right_episode'):
+                    related = read(c, IDENTITY, digest([experiment, body.get(peer)]))
+                    _need(related and related['kind'] == 'episode/v2'
+                          and related['opportunity'] == body.get('opportunity_id'),
+                          'paired evidence does not match retained episodes')
             evidence = _effect(c, experiment, domain, scope, ident, body)
-            append(c, IDENTITY, unique, {'sequence': seq, 'body_digest': content})
+            append(c, IDENTITY, unique, dict(sequence=seq, body_digest=content, kind=body['kind'],
+                                             opportunity=body['opportunity_id']))
             append(c, RECEIPT, position, dict(source_id=ident, body_digest=content, evidence_id=evidence))
             cursor = seq
             applied += 1
@@ -125,7 +144,11 @@ def pull_replay(path, replay_store, experiment, origin, scope, *, limit=100):
         raise ValueError('invalid replay receipt limit')
     if Path(path).samefile(replay_store):
         raise ValueError('experience replay and research must use separate stores')
-    from experience_replay import read_evidence
+    from experience_replay import ENDPOINT, read_evidence, read_manifest
+
+    manifest = read_manifest(replay_store, experiment)
+    _need(manifest.get('endpoint') == ENDPOINT and manifest.get('origin') == origin
+          and manifest.get('claim') == 'experimental_simulation_only', 'replay origin or endpoint mismatch')
 
     with db(path) as c:
         after = checkpoint(c, experiment)

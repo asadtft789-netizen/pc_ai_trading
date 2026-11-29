@@ -99,6 +99,7 @@ def register(c, request):
     relation = hypothesis_relation(request)
     ident = hypothesis_id(request)
     body = dict(origin=origin, scope=scope, claim=request['hypothesis'], relation=relation,
+                source_identity=ident,
                 uncertainty='Exploratory paired simulation with dependent windows and proxy execution.',
                 falsification='A ready, matched comparison with a negative incremental result challenges the claim. '
                               'Unknown readiness or insufficient differences leaves the claim unresolved.')
