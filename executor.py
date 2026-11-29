@@ -38,6 +38,7 @@ class StrategyExecutor:
         self.evidence_trust = evidence_trust
         self.execution_channel = execution_channel
         self._simulation_broker = None
+        self._transfer_supervisor = False
         self.risk = settings.risk
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.policy = ExecutionPolicy(capital=amt(self.risk.max_capital_usd, True),
@@ -98,8 +99,12 @@ class StrategyExecutor:
     def close(self):
         self._fence.close()
 
+    def enable_transfer_supervision(self):
+        """Acquire account authority for observing and transferring confirmed facts."""
+        self._transfer_supervisor = True
+
     def _writer_operation(self):
-        if self._simulated_writer:
+        if self._simulated_writer or self._transfer_supervisor:
             return self._fence.operation()
         return writer_lock(self.path)
 
@@ -427,8 +432,9 @@ class StrategyExecutor:
             from supervisor_transfers import active_policy
             fact = self._decision_fact(c, symbol, decision, strategy)
             spec = active_policy(c, fact['regime'], strategy) if fact else None
-            origin = (dict(source=spec['source'], spec=spec, regime=fact['regime'],
-                           content_hash=fact['content_hash'], feature_version=fact['feature_version'])
+            origin = (dict(source=spec.get('source', 'declarative'), spec=spec, regime=fact['regime'],
+                           content_hash=fact['content_hash'], feature_version=fact['feature_version'],
+                           route_generation=fact['routing_generation'])
                       if spec else None)
         else:
             origin = c.execute("""select s.source,s.rule_ids,b.feature_version,b.content_hash,b.regime

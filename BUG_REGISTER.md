@@ -38,3 +38,11 @@ Status applies to this development branch. Open rows describe the required repro
 - Open source-review risk: campaign expiry and experience/director calls in main.research_tick are sequential without independent error boundaries. Add tests distinguishing consumer-specific failures from global store-integrity stops.
 
 The 219-test result does not close F16, the shared writable authorization boundary, stale-snapshot recovery or runtime release gates.
+
+## Final candidate dispositions
+
+- F06/F18. Portfolio lineage rejects reused source identities and observes sealed prefixes. The reviewed compatibility path preserves original campaign meanings. Actual source authenticity and independent point-in-time replay remain open.
+- F07/F08/F09/F12/F22. Fake reconciliation, partial protection, uncertain acknowledgment, immutable attribution, restart and late fee evidence pass the software contracts. Account-specific protection and confirmed live paper fee coverage remain open.
+- F11/F20/F24. Research sidecar/replaced inode, real SQLite contention and stale learning projection findings have integrated rejection tests in PR #15. Systemd and live read-side qualification remain open.
+- F16/F21. Full artifact closure, three-principal approval, final fence and reuse rejection are tested. Routes use the frozen spec digest and retain the separate enrollment ID. F16 blocks production provisioning and activation.
+- F23. The stopped-source restore requires authenticated terminal authority. A detached old backup alone remains insufficient. Independently retained off-host terminal coverage and installed successor mailbox/sidecar admission remain open.

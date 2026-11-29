@@ -31,7 +31,7 @@ def _certificate(path, c, cert_id, routing, checked):
             or any(v is not None and not _sha(v) for v in [routing['global'], *routing['scopes'].values()])
             or target not in {'global'} | scopes):
         raise ValueError('invalid supervisor routing')
-    parent = routing['scopes'].get(target) or routing['global']
+    parent = routing['scopes'].get(target) or routing['global'] or digest(None)
     if (cert['type'] != 'EvidenceCertificate/v1' or cert['scope'] != 'equity'
             or cert['evidence_class'] != 'prospective_shadow'
             or cert['status'] != 'eligible' or cert['reasons']
@@ -89,6 +89,11 @@ def _recovery(c):
     return int(os.environ.get('PHOENIX_RECOVERY_GENERATION', get(c, 'recovery_generation', '0')))
 
 
+def authority(c):
+    return {'account': get(c, 'writer_account_hash'), 'ledger': get(c, 'writer_ledger_identity'),
+            'writer_generation': int(get(c, 'writer_generation')), 'recovery_generation': _recovery(c)}
+
+
 def admit(executor, cert_id):
     """Import only an independently provisioned bundle. The request is a digest."""
     if not _sha(cert_id):
@@ -102,7 +107,7 @@ def admit(executor, cert_id):
             return 'consumed'
         bundle = _approved_bundle(executor.path, cert_id)
         receipt = validate(bundle, executor.evidence_trust, executor.policy,
-                           recovery_generation=_recovery(c))
+                           authority=authority(c), checked=int(executor.clock().timestamp()))
         cert = bundle['certificate']
         campaign = cert['campaign']
         if not _sha(campaign) or digest(cert) != cert_id:
@@ -143,7 +148,7 @@ def advance(executor, cert_id):
             cert = _certificate(executor.path, c, cert_id, routing, checked)
             bundle = needed(c, 'supervisor_approved_bundle', cert_id)
             if (validate(bundle, executor.evidence_trust, executor.policy,
-                         recovery_generation=_recovery(c)) != approval
+                         authority=authority(c), checked=int(executor.clock().timestamp())) != approval
                     or any(bundle[k] != needed(c, k, cert_id if k == 'certificate' else cert['campaign'])
                            for k in ('certificate', 'campaign', 'decision', 'verification'))):
                 raise ValueError('approval no longer matches the ledger')
@@ -164,7 +169,12 @@ def advance(executor, cert_id):
             return 'blocked'
         if checked.timestamp() < pending['boundary']:
             return 'scheduled'
-        if not executor._fence_current(c) or not statistical_release.released(cert['protocol']):
+        final_time = executor.clock().timestamp()
+        if (not executor._fence_current(c) or not statistical_release.released(cert['protocol'])
+                or not 0 <= final_time - pending['boundary'] < 30
+                or not 0 <= final_time - cert['endpoint'] <= cert['protocol']['verification_seconds']
+                or any(final_time > item['body']['expires_at']
+                       for item in approval['proof']['body']['statements'].values())):
             return 'blocked'
         target = cert['routing']['target']
         strategy_id = digest(bundle['campaign']['candidates'][cert['candidate']]['spec'])

@@ -1,5 +1,6 @@
 """Exercise the real campaign, certificate and supervisor code with fake evidence."""
-from dataclasses import replace
+from dataclasses import asdict, replace
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 import os
@@ -7,12 +8,11 @@ import json
 import unittest
 from unittest.mock import patch
 
-from experiment_store import append, needed, read
-from evidence_provision import EvidenceTrust, provision
-from execution_transfer import Channel, acknowledge, authenticate, pending, policy_id, receive, stage
-from portfolio_lineage import _artifacts, retain_runtime_artifacts
-from campaign_registry import record_session
-from learning_loop import digest
+from experiment_store import needed, read
+from evidence_provision import EvidenceTrust, Principal, prepare, provision
+from execution_transfer import Channel, authenticate, pending, policy_id, stage
+from learning_loop import Ledger, digest
+from learning_runtime import bind_store
 from market_time import equity_sessions
 from paper_store import db, get, init, put, stamp
 from executor import StrategyExecutor
@@ -20,7 +20,9 @@ from hourly_features import FEATURE_VERSION
 from paper_order_policy import EntryEvidence
 from strategy_worker import FEATURES
 import statistical_release
-import test_experiment_validation as evidence
+import test_statistical_evidence as evidence
+from research_outcomes import mirror_outcome_notes
+from transfer_service import ResearchMailbox, SupervisorMailbox
 import test_hourly as fixtures
 
 
@@ -29,60 +31,24 @@ class SupervisorActivation(unittest.TestCase):
         execution = fixtures.Hourly()
         execution.setUp()
         self.addCleanup(execution.doCleanups)
-        source = evidence.Tournament()
+        self.e, self.b, self.s = execution.e, execution.b, execution.s
+        source = evidence.EvidencePackage()
+        source.runtime_policy = self.e.policy
+        source.fixture_release = True
         source.setUp()
         self.addCleanup(source.doCleanups)
-        self.e, self.b, self.s = execution.e, execution.b, execution.s
         self.research = init(source.path, role='research')
         init(self.e.path, role='supervisor')
-        runtime = retain_runtime_artifacts(
-            source.path, self.e.policy, ['AAPL'], delay_quotes=1, gap_atr=2)
-        verifier = {'synthetic_fixture': 'independent evaluator'}
-        source.kw['common'].update(runtime, verifier=digest(verifier))
-        artifacts = {digest(body): body for body in _artifacts(self.e.policy, ['AAPL'], 1, 2).values()}
-        artifacts.update({digest(verifier): verifier, digest(source.model): source.model,
-                          digest('verified test artifact'): 'verified test artifact'})
-        self.trust = EvidenceTrust(runtime['producer'], digest(verifier), b'P' * 32, b'V' * 32)
-        self.e.evidence_trust = self.trust
-        campaign, self.manifest, self.candidate = source.start()
-
-        def synthetic_seal(path, identity, day, payload, *, clock):
-            raw = ['portfolio-lineage-v1', day, {'synthetic': True}, {'synthetic': True}]
-            artifacts[digest(raw)] = raw
-            with db(path, True) as c:
-                append(c, 'portfolio_input_segment', identity + '/' + day,
-                       {'segment': digest(raw), 'panel': digest(payload)})
-            return record_session(path, identity, day, payload, clock=clock)
-
-        with patch.object(evidence, 'record_session', side_effect=synthetic_seal):
-            panels = source.fill(campaign, self.manifest, self.candidate)
-        model = source.model
-        effect = self.manifest['common']['minimum_effect']
-        impl = self.manifest['protocol']['implementation']
-        study = dict(design=digest(model), model=model, family_size=len(self.manifest['family']),
-                     effect=effect, bootstrap_seed=self.manifest['seed'], implementation=impl,
-                     null_upper=.001, power_lower=.9)
-        calibration = digest([model, study['family_size'], effect, study['bootstrap_seed'], impl])
-        with db(source.path, True) as c:
-            append(c, 'calibration', calibration, study)
-        source.checks(campaign, self.manifest, panels, calibration)
-        self.released = frozenset({digest(self.manifest['protocol'])})
-        # The corpus and temporary release override are synthetic. All registry,
-        # adjudication, authentication and activation predicates are real.
-        with self.release():
-            report = source.finish(campaign, self.manifest)
-        self.cid = report['certificates'][self.candidate]
+        self.source = source
+        self.cid, self.candidate = source.certificate, source.candidate
         with db(source.path) as c:
-            self.bundle = {
-                kind: needed(c, kind, self.cid if kind == 'certificate' else campaign)
-                for kind in ('certificate', 'campaign', 'decision', 'verification')
-            }
-            self.bundle['dependencies'] = dict(
-                dataset=needed(c, 'dataset', self.manifest['dataset']), artifacts=artifacts,
-                calibration_id=calibration, calibration=study,
-                sessions={d: needed(c, 'shadow_session', campaign + '/' + d) for d in panels},
-                segments={d: needed(c, 'portfolio_input_segment', campaign + '/' + d) for d in panels})
-        self.bundle['binding'] = {'format': 1, 'recovery_generation': 0}
+            self.manifest = needed(c, 'campaign', source.campaign)
+        common = self.manifest['common']
+        self.trust = EvidenceTrust(Principal('fixture producer', common['producer'], b'P' * 32),
+                                   Principal('fixture verifier', common['verifier'], b'V' * 32),
+                                   Principal('fixture approver', source.approver, b'A' * 32))
+        self.e.evidence_trust = self.trust
+        self.released = frozenset({digest(self.manifest['protocol'])})
         endpoint = self.manifest['calendar'][-1][2]
         self.checked = datetime.fromtimestamp(endpoint + 121, tz=timezone.utc)
         sessions = equity_sessions(self.checked.date(), self.checked.date() + timedelta(days=8))
@@ -99,15 +65,28 @@ class SupervisorActivation(unittest.TestCase):
     def release(self):
         return patch.object(statistical_release, 'RELEASED_PROTOCOLS', self.released)
 
-    def signed(self):
-        statement = {k: v for k, v in self.bundle.items() if k != 'attestations'}
-        return {**statement, 'attestations': {
-            role: authenticate(self.trust.key(role), 'phoenix-evidence/v1/' + role, statement)
-            for role in ('producer', 'verifier')
-        }}
+    def approval_inputs(self):
+        from supervisor_activation import authority
+        with self.e._writer_operation(), db(self.e.path) as c:
+            binding = authority(c)
+        producer = next(att for att in self.source.attested.values() if att.role == 'producer')
+        subject = producer.subject
+        stmts = {}
+        for role in ('producer', 'verifier', 'approval'):
+            issuer = getattr(self.trust, role).issuer
+            payload = subject if role != 'approval' else digest([
+                'phoenix-evidence-admission-v1', subject, binding])
+            body = dict(role=role, issuer=issuer, subject=payload,
+                        issued_at=self.source.endpoint + 121, expires_at=int(self.boundary.timestamp()) + 30)
+            stmts[role] = {'body': body, 'mac': authenticate(
+                self.trust.key(role), 'phoenix-evidence-statement/v1', body)}
+        return {**{k: self.source.inputs[k] for k in ('resolve', 'load_dataset')},
+                'trust': self.trust, 'authority': binding, 'statements': stmts,
+                'checked': int(self.checked.timestamp()), 'policy': self.e.policy}
 
     def approve(self):
-        provision(self.artifact.parent, self.signed(), self.trust, self.e.policy, recovery_generation=0)
+        with self.release():
+            provision(self.artifact.parent, self.research, self.cid, **self.approval_inputs())
 
     def install_unverified(self, packet):
         self.artifact.touch(mode=0o600)
@@ -133,6 +112,8 @@ class SupervisorActivation(unittest.TestCase):
         self.unchanged()
 
     def test_default_f16_blocks_admission_and_pending_consumption(self):
+        with self.assertRaisesRegex(ValueError, 'F16'):
+            prepare(self.research, self.cid, **self.approval_inputs())
         self.approve()
         self.assertEqual(self.e.admit_activation_evidence(self.cid), 'blocked')
         with db(self.e.path) as c:
@@ -145,14 +126,13 @@ class SupervisorActivation(unittest.TestCase):
         self.unchanged()
 
     def test_corrupt_and_stale_artifacts_rollback_admission(self):
-        old = self.bundle['verification']['safety']
-        self.bundle['verification']['safety'] = {'passed': True, 'artifact': '0' * 64}
-        self.install_unverified(self.signed())
+        self.approve()
+        original = json.loads(self.artifact.read_text())
+        modified = {**original, 'verification': dict(original['verification'], replay={})}
+        self.install_unverified(modified)
         with self.release():
             self.assertEqual(self.e.admit_activation_evidence(self.cid), 'blocked')
-            self.bundle['verification']['safety'] = old
-            self.artifact.unlink()
-            self.approve()
+            self.install_unverified(original)
             self.checked += timedelta(days=2)
             self.assertEqual(self.e.admit_activation_evidence(self.cid), 'blocked')
         with db(self.e.path) as c:
@@ -160,17 +140,16 @@ class SupervisorActivation(unittest.TestCase):
         self.unchanged()
 
     def test_directory_and_signatures_do_not_replace_closed_dependencies(self):
+        inputs = self.approval_inputs()
         with self.release():
-            unsigned = self.signed()
-            unsigned['attestations']['verifier'] = '0' * 64
-            self.install_unverified(unsigned)
-            self.assertEqual(self.e.admit_activation_evidence(self.cid), 'blocked')
-            day = self.manifest['calendar'][-1][0]
-            del self.bundle['dependencies']['sessions'][day]
-            with self.assertRaisesRegex(ValueError, 'incomplete'):
-                self.approve()
-            self.install_unverified(self.signed())
-            self.assertEqual(self.e.admit_activation_evidence(self.cid), 'blocked')
+            inputs['statements']['verifier']['mac'] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'untrusted'):
+                prepare(self.research, self.cid, **inputs)
+            inputs = self.approval_inputs()
+            original = inputs['resolve']
+            inputs['resolve'] = lambda role, key: None if role == 'source_segment' else original(role, key)
+            with self.assertRaisesRegex(ValueError, 'artifact'):
+                prepare(self.research, self.cid, **inputs)
         self.unchanged()
 
     def test_policy_and_recovery_generation_rechecked_in_final_transaction(self):
@@ -236,7 +215,20 @@ class SupervisorActivation(unittest.TestCase):
             policy = policy_id(self.e.policy)
             proposal = Channel('decision', research, identity, account, policy, owner, 0, b'D' * 32)
             outcomes = Channel('execution_fact', identity, research, account, policy, owner, 0, b'E' * 32)
-            self.e.execution_channel = outcomes
+            maildirs = {name: self.e.path.parent / name for name in ('decisions', 'decision_acks', 'facts', 'fact_acks')}
+            for directory in maildirs.values():
+                directory.mkdir()
+            supervisor = SupervisorMailbox(self.e, {
+                'research_store': research, 'decision_key': proposal.key.hex(), 'execution_key': outcomes.key.hex(),
+                'decision_in': str(maildirs['decisions']), 'decision_ack_out': str(maildirs['decision_acks']),
+                'execution_out': str(maildirs['facts']), 'execution_ack_in': str(maildirs['fact_acks']),
+            })
+            research_mail = ResearchMailbox({
+                'decisions': {**asdict(proposal), 'key': proposal.key.hex()},
+                'execution': {**asdict(outcomes), 'key': outcomes.key.hex()},
+                'decision_out': str(maildirs['decisions']), 'decision_ack_in': str(maildirs['decision_acks']),
+                'execution_in': str(maildirs['facts']), 'execution_ack_out': str(maildirs['fact_acks']),
+            })
             end = self.boundary + timedelta(hours=1)
             close = self.boundary + timedelta(hours=6, minutes=30)
             self.checked = end + timedelta(seconds=1)
@@ -270,31 +262,40 @@ class SupervisorActivation(unittest.TestCase):
             ack = self.e.receive_decision(proposal, packet)
             self.assertEqual(ack['body']['result'], 'accepted')
             self.assertEqual(self.e.receive_decision(proposal, packet), ack)
-            with db(self.research, True) as c:
-                acknowledge(c, proposal, ack)
+            research_mail.poll(self.research, origin='synthetic', checked_at=self.checked)
+            supervisor.poll()
+            research_mail.poll(self.research, origin='synthetic', checked_at=self.checked)
+            with db(self.research) as c:
+                self.assertEqual(list(pending(c, proposal)), [])
             self.assertEqual(self.e.sync_positions(), 'entry submitted')
             cid, = self.b.submits
             self.b.fill(cid, '.004', '100', stamp(self.checked))
             self.assertTrue(self.e.reconcile_trades()[1])
             self.checked += timedelta(seconds=1)
             self.b.activity[0]['fee'] = '.0007'
+            self.b.orders[cid].status = 'canceled'
             self.assertTrue(self.e.reconcile_trades()[1])
             with db(self.e.path) as c:
                 facts = list(pending(c, outcomes))
-            self.assertEqual([p['body']['payload']['type'] for p in facts], ['fill', 'fee'])
+            self.assertEqual([p['body']['payload']['type'] for p in facts], ['fill', 'fee', 'cancel'])
             self.assertEqual(D(facts[1]['body']['payload']['fee']), D('.0007'))
-            for item in facts:
-                with db(self.research, True) as c:
-                    ack = receive(c, outcomes, item, lambda conn, event: append(
-                        conn, 'synthetic_research_intake', event['fact'], event['payload']), checked_at=self.checked)
-                with db(self.e.path, True) as c:
-                    acknowledge(c, outcomes, ack)
+            self.assertEqual(D(facts[2]['body']['payload']['remaining_quantity']), D('.006'))
+            supervisor.poll()
+            self.assertEqual(research_mail.poll(self.research, origin='synthetic',
+                                                checked_at=self.checked)['acknowledged'], 3)
+            # Retry the same files after a lost acknowledgment notification.
+            research_mail.poll(self.research, origin='synthetic', checked_at=self.checked)
+            supervisor.poll()
+            with closing(Ledger(self.research.with_name('learning_loop.sqlite'))) as learner:
+                bind_store(self.research, learner)
+                self.assertEqual(mirror_outcome_notes(self.research, learner), 3)
+                self.assertEqual(mirror_outcome_notes(self.research, learner), 0)
             self.assertTrue(self.e.reconcile_trades()[1])
             with db(self.e.path) as c:
                 self.assertEqual(list(pending(c, outcomes)), [])
                 self.assertEqual(c.execute('SELECT count(*) FROM fills').fetchone()[0], 1)
             with db(self.research) as c:
-                self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='synthetic_research_intake'").fetchone()[0], 2)
+                self.assertEqual(c.execute("SELECT count(*) FROM experiment_records WHERE kind='supervisor_learning_note'").fetchone()[0], 3)
 
     def test_changed_route_generation_rejects_in_flight_certificate(self):
         self.approve()

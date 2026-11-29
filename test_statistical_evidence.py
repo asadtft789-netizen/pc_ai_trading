@@ -1,6 +1,7 @@
 """Test the provisioner verification boundary with disposable, synthetic evidence."""
 from dataclasses import replace
 from hashlib import sha256
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -25,9 +26,19 @@ class EvidencePackage(TestCase):
         bodies = dict(risk_policy={"limits":{"capital":"10"}},cost_policy={k:runtime[k] for k in
                            ("fee_per_order","scenario_bps")},execution_policy={"scope":"equity",
                            "benchmark":"SPY","universe":["AAPL"],"delay_quotes":1,"gap_atr":"2"})
+        policy = getattr(self, 'runtime_policy', None)
+        if policy is not None:
+            from portfolio_lineage import _artifacts
+            runtime = {k: str(v) for k, v in vars(policy).items()}
+            exact = _artifacts(policy, ['AAPL'], 1, 2)
+            f.kw['common']['base_fill_bps'] = float(policy.scenario_bps)
         for role in ("code","feature_schema","risk_policy","execution_policy","cost_policy","producer"):
             artifact = {"kind":role,"fixture":True,**bodies.get(role,{})}
-            if role in ("code","feature_schema"):
+            if policy is not None:
+                artifact = exact[role]
+                for name, identity in artifact.get('sources', {}).items():
+                    self.artifacts['source_bytes', identity] = Path(__file__).with_name(name).read_bytes()
+            elif role in ("code","feature_schema"):
                 content = f"synthetic {role}".encode()
                 sha = sha256(content).hexdigest()
                 self.artifacts["source_bytes",sha] = content
@@ -81,7 +92,11 @@ class EvidencePackage(TestCase):
         record_verification(self.path,cid,replay_panels={day:digest(panel) for day,panel in panels.items()},
                             producer=m["common"]["producer"],verifier=m["common"]["verifier"],
                             calibration=study_id,clock=lambda:self.endpoint+60,**checks)
-        decision = f.finish(cid,m)
+        if getattr(self, 'fixture_release', False):
+            with patch('statistical_release.RELEASED_PROTOCOLS', frozenset({digest(m['protocol'])})):
+                decision = f.finish(cid,m)
+        else:
+            decision = f.finish(cid,m)
         self.certificate = decision["certificates"][candidate]
         authority = dict(account=digest("fixture-account"),ledger=digest("fixture-ledger"),
                          writer_generation=9,recovery_generation=2)

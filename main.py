@@ -199,13 +199,26 @@ def run_role(args, s, path):
         from research_admission import MemoryAdmission
         admission = MemoryAdmission(path)
         mut = LLMMutator(s)
+        from transfer_service import configured_research
+        transfer = configured_research()
 
         def tick():
-            return research_tick(path, s, ingest, mut, admission)
+            return research_tick(path, s, ingest, mut, admission,
+                                 outcome_intake=transfer.poll if transfer else None)
     else:
         from executor import StrategyExecutor, AlpacaPaper
+        from transfer_service import configured_supervisor
         adapter = StrategyExecutor(path, AlpacaPaper(s), s)
-        tick = adapter.sync_positions
+        transfer = configured_supervisor(adapter)
+
+        def tick():
+            result = adapter.sync_positions()
+            if transfer:
+                try:
+                    transfer.poll()
+                except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, WriterBusy) as error:
+                    log.warning('supervisor_transfer_waiting (%s)', type(error).__name__)
+            return result
     consecutive_errors = 0
     while True:
         try:

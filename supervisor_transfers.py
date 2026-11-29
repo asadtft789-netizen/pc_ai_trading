@@ -1,6 +1,8 @@
 """Convert authenticated proposals and broker facts to the shared transfer contract."""
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
+from types import SimpleNamespace
 import hmac
+import json
 
 from config import PAPER_EQUITIES
 from evidence_provision import supported_strategy
@@ -51,7 +53,7 @@ def record_observation(executor, observation, signature):
         require(executor._fence_current(c) and get(c, 'state_role') == 'supervisor',
                 'feature intake requires supervisor authority')
         require(set(observation) == {'feature', 'account', 'policy', 'owner_generation', 'recovery_generation'}
-                and set(observation['feature']) == OBSERVATION_FIELDS
+                and set(observation['feature']) - {'numeric'} == OBSERVATION_FIELDS
                 and observation['account'] == get(c, 'writer_account_hash')
                 and observation['policy'] == policy_id(executor.policy)
                 and observation['owner_generation'] == int(get(c, 'writer_generation'))
@@ -67,13 +69,13 @@ def record_observation(executor, observation, signature):
 
 def _validated_fact(c, event, checked):
     payload = event['payload']
-    require(set(payload) == DECISION_FIELDS and payload['symbol'] in PAPER_EQUITIES
+    require(set(payload) - {'numeric'} == DECISION_FIELDS and payload['symbol'] in PAPER_EQUITIES
             and type(payload['target']) is int and payload['target'] in (0, 1)
             and sha(payload['observation']) and payload['feature_version'] == FEATURE_VERSION,
             'unsupported decision payload')
     observation = needed(c, 'supervisor_feature', payload['observation'])
     channel = event['channel']
-    require(observation['feature'] == {k: payload[k] for k in OBSERVATION_FIELDS}
+    require(observation['feature'] == {k: payload[k] for k in set(payload) - {'strategy', 'target', 'observation'}}
             and all(observation[field] == channel[field] for field in
                     ('account', 'policy', 'owner_generation', 'recovery_generation')),
             'decision differs from independently verified features')
@@ -85,8 +87,11 @@ def _validated_fact(c, event, checked):
     require(set(flags) == set(FEATURES) and all(type(v) is bool for v in flags.values()),
             'incomplete decision feature flags')
     compiled = supported_strategy(spec, payload['strategy'])
-    expected = int(bool(compiled(*(flags[feature] for feature in FEATURES)))
-                   and (spec['guard'] is None or flags[spec['guard']]))
+    numeric = payload.get('numeric', {})
+    require(isinstance(numeric, dict) and all(isinstance(v, str) and len(v) <= 80 for v in numeric.values()),
+            'invalid numeric features')
+    expected, = compiled.targets([SimpleNamespace(flags=tuple(flags[name] for name in FEATURES),
+                                                   numeric=tuple((k, Decimal(v)) for k, v in numeric.items()))])
     require(payload['target'] == expected, 'decision differs from independently evaluated strategy')
     start, end, published, decided = (stamp(payload[name]) for name in
                                       ('interval_start', 'interval_end', 'published_at', 'decided_at'))
@@ -108,7 +113,7 @@ def import_decision(executor, channel, packet):
     require(channel.kind == 'decision' and channel.policy == policy_id(executor.policy),
             'unexpected proposal channel or execution policy')
     with executor._writer_operation(), db(executor.path, True) as c:
-        require(executor._simulated_writer and executor._fence_current(c), 'supervisor fence required')
+        require(executor._fence_current(c), 'supervisor fence required')
         acquire = executor.clock()
 
         def apply(c, event):
@@ -139,16 +144,40 @@ def export_facts(c, channel, activities, at, policy):
     """Stage only corroborated fill and fee facts, without recalculating money."""
     require(channel.kind == 'execution_fact' and channel.policy == policy_id(policy),
             'unexpected execution export channel or policy')
-    routing = _routing(c)
     for activity in activities:
         fill = c.execute("""SELECT f.id AS fill_id,i.id AS client_order_id,i.lot AS lot_id,i.symbol,
-            i.side,i.strategy,f.at AS fill_at,f.qty AS quantity,f.price
-            FROM fills f JOIN intents i ON f.intent=i.id WHERE f.id=?""", (activity['id'],)).fetchone()
+            i.side,i.strategy,f.at AS fill_at,f.qty AS quantity,f.price,e.manifest
+            FROM fills f JOIN intents i ON f.intent=i.id
+            LEFT JOIN execution_limits e ON i.id=e.intent WHERE f.id=?""", (activity['id'],)).fetchone()
         require(fill is not None, 'export cannot precede fill confirmation')
         fact = dict(fill)
+        manifest = json.loads(fact.pop('manifest') or '{}')
+        generation = manifest.get('route_generation', 0)
+        if manifest.get('regime'):
+            fact['regime'] = manifest['regime']
         stage(c, channel, fact=digest(['fill', fill['fill_id']]), event_at=fill['fill_at'], published_at=at,
-              routing_generation=routing['generation'], payload={'type': 'fill', **fact})
+              routing_generation=generation, payload={'type': 'fill', **fact})
         fee = c.execute('SELECT fee,observed_at FROM portfolio_fees WHERE fill=?', (fill['fill_id'],)).fetchone()
         if fee is not None:
             stage(c, channel, fact=digest(['fee', fill['fill_id']]), event_at=fee['observed_at'], published_at=at,
-                  routing_generation=routing['generation'], payload={'type': 'fee', **fact, **dict(fee)})
+                  routing_generation=generation, payload={'type': 'fee', **fact, **dict(fee)})
+
+
+    for order in c.execute("""SELECT i.id, i.symbol, i.strategy, i.qty, e.manifest
+            FROM intents i LEFT JOIN execution_limits e ON i.id=e.intent
+            WHERE i.state='canceled' AND i.broker IS NOT NULL ORDER BY i.id"""):
+        identity = digest(['cancel', order['id']])
+        fact = read(c, 'supervisor_cancel_fact', identity)
+        if fact is None:
+            filled = sum((Decimal(r[0]) for r in c.execute('SELECT qty FROM fills WHERE intent=?',
+                                                     (order['id'],))), Decimal(0))
+            remaining = amt(order['qty'], True) - filled
+            require(remaining >= 0, 'cancellation exceeds original quantity')
+            manifest = json.loads(order['manifest'] or '{}')
+            fact = {'at': at, 'routing': manifest.get('route_generation', 0),
+                    'payload': {'type': 'cancel', 'client_order_id': order['id'], 'symbol': order['symbol'],
+                                'strategy': order['strategy'], 'remaining_quantity': str(remaining),
+                                'regime': manifest.get('regime', 'unknown')}}
+            append(c, 'supervisor_cancel_fact', identity, fact)
+        stage(c, channel, fact=identity, event_at=fact['at'], published_at=at,
+              routing_generation=fact['routing'], payload=fact['payload'])

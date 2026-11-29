@@ -95,6 +95,14 @@ def _verify(channel, domain, packet):
     return data
 
 
+def valid_packet(channel, packet, *, acknowledgments=False):
+    try:
+        _verify(channel, 'phoenix-ack/v1' if acknowledgments else 'phoenix-transfer/v1', packet)
+        return True
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def _position(c, kind, channel):
     prefix = channel.identity + '/'
     return c.execute('SELECT count(*) FROM experiment_records WHERE kind=? AND id LIKE ?',
@@ -183,14 +191,15 @@ def acknowledge(c, channel, ack):
     append(c, 'transfer_ack', identity, ack)
 
 
-def publish(directory, packet):
+def publish(directory, packet, *, mode=0o600):
     """Fsync exact committed bytes, then publish atomically without replacement."""
     data = canonical(packet)
-    require(len(data) <= MAX_WIRE, 'transfer envelope too large')
+    require(len(data) <= MAX_WIRE and mode in (0o600, 0o640), 'invalid publication size or mode')
     target = Path(directory) / (digest(packet) + '.json')
     fd, temp = tempfile.mkstemp(prefix='.pending-', dir=target.parent)
     try:
         with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), mode)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())

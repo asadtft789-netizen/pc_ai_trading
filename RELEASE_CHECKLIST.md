@@ -16,3 +16,7 @@
 ## Draft integration evidence — 2026-11-29
 
 The combined four-PR application tree passes 219 offline tests without skips. This satisfies the exercised cross-branch software contracts only. The supervisor-only authorization store, certificate activation transaction, stale-but-valid snapshot cutover gate, production policy/tape binding, independent replay, installed Ubuntu isolation/rollback and final 48-hour soak remain open. F16 is still release-blocking; RELEASED_PROTOCOLS remains empty. Existing paper-baseline release conditions are not waived. No Oracle change or broker operation occurred.
+
+## Final engineering candidate
+
+The [candidate acceptance matrix](coordination/FINAL_PHASE.md) records combined software evidence and remaining gates. Supervisor provisioning, exchange of facts and research-side receipt processing are exercised using detached synthetic authorities and fake orders. Production authorization stays held until F16, real data and broker evidence, installed service/rollback and successor key delivery, authenticated off-host terminal recovery, private access, alerts and continuous elapsed qualification pass.

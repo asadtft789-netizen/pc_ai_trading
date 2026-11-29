@@ -12,3 +12,11 @@
 | WP8 | Strict-key Oracle inventory only. | All release gates, 48 elapsed hours on a frozen eligible candidate, two actual controlled sessions, 21-day evaluation and 30-session campaign. |
 
 Continue from handoffs/INTEGRATION_REVIEW_20261129.md. Preserve the five existing work-package owners. Prioritize the supervisor authority boundary, recovery cutover, producer lineage and research fault handling. No deployment or dispatch is released by this integration preview.
+
+## Final integration candidate
+
+PR #12 combines the six pinned reviewed inputs. It incorporates the corrected portfolio lineage and compatibility work in PR #13, independent verifier in PR #14 and private research intake in PR #15. Configuration and source cutover remain review-held. See the [final acceptance matrix](coordination/FINAL_PHASE.md).
+
+- WP3/WP5. Frozen compatibility, first-admission source identity, exact Decimal portfolio parity and the protected research calendar are exercised offline.
+- WP4/WP6. Synthetic authenticated provisioning, activation, independent feature intake, fake transport reconciliation and committed fill and fee intake run through the combined code. The real gateway stays GET-only. F16 remains held.
+- WP7/WP8. Private-store permissions were exercised on disposable Ubuntu. Installed systemd runtime, successor mailbox credentials and external terminal archive, off-host restore, real market/broker evidence and elapsed qualification remain open.
