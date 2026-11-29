@@ -19,3 +19,23 @@ A genuine local component soak started from the clean detached aa8149a revision 
 Debian 13, CPython 3.12.14 and requirements-verified.txt. The common base e955019656e5bf101982bb4f0e5623bed09dd894 reproduced 104/104 with python offline_suite.py in 4.646 seconds. python -m pip check reported no broken requirements. The branch passed 125/125 in 6.977 seconds. The focused command python offline_suite.py test_experiment_validation test_campaign_statistics test_learning_loop passed 51/51 in 3.994 seconds.
 
 python campaign_calibration.py --replicates 256 --family 3 simulated separate null and positive-effect families with 100,000 draws per block length. Under independent daily noise, 3/256 null families had a false rejection. Under AR(1) with rho 0.7, 25/256 did. The 97.5% upper bounds both exceed the campaign budget. Positive shifts yielded 254/256 and 168/256 full-family detections, respectively. These results leave market advantage unestablished. handoffs/AGENT_4.md describes the protocol, test-double evidence, failure found on certificate round-trip, and open integration dependencies.
+
+## Linux WP7 development
+
+At the common commit, the pinned CPython 3.12 environment passed pip check and all 104 offline tests in 7.768 seconds with loopback enabled. The first sandboxed run returned one socket permission error. Archived whole-tree discovery returned 601 tests, 371 errors and 52 skips. The imported MT5 test module replaced the application dashboard name during mixed discovery. The isolated vendored diagnostic returned 538 tests, 368 errors and 52 skips under application dependencies. All Phoenix application tests remain in the separate release suite.
+
+At development revision 8e55bc5, all 111 offline tests passed in 7.594 seconds. The local encrypted-storage drill restored both databases. Unit definitions passed static systemd 257 user-mode parsing with executable stubs and sysusers dry run. Chromium at a Pixel 7 viewport passed layout, health rendering, paper labeling and navigation. Dependency audit and redacted Gitleaks scans passed after six scoped vendored false positives were reviewed.
+
+Integrated smoke at 8e55bc5 reached receipt sequence 1, verified one killed supervisor and fake broker recovery, and restored both databases after 16.21 continuous elapsed seconds. This does not satisfy the 48-hour acceptance gate. No Oracle, private Android route, real systemd runtime, off-host storage or external alert was exercised. See handoffs/AGENT_5.md.
+
+The corrected GitHub Actions run passed the application tests, Ubuntu 24.04 static systemd check, dependency audit and secret scan. [Run 46147266471](https://github.com/asadtft789-netizen/pc_ai_trading/actions/runs/46147266471).
+
+## Combined integration review — 2026-11-29
+
+Pinned inputs: PR #1 c4d76369c6f01a6692564884b9d00cdf5489a1e4, PR #2 276b02b9c187f916dff6be4afdb9732e5abed725, PR #3 6f55c879b3ef05d1d947a8c520e2c87c5da39843 and PR #4 19a5a2737c66cc2ed619a021cd8cbe373fa59db3. Common target remains e955019656e5bf101982bb4f0e5623bed09dd894.
+
+A fresh isolated CPython 3.12.14 environment installed requirements-verified.txt with --only-binary=:all: --no-deps. pip check passed. The first resolved combined tree ran 217 tests in 10.381 seconds and returned failures=37, errors=11. These are unittest failure/error records including subtests, not a count of independent root causes. Repairs addressed the missing observation clock reference, schema-v3 Decimal text consumers, schema fixtures and the research laboratory's explicit frozen exploratory replay model. No safety check was removed.
+
+The affected research run passed 17 tests in 1.177 seconds. A new precision test initially expected an overstrong lesson status; the assertion was corrected to tentative_support for one positive episode. The complete repaired command python offline_suite.py passed all 219 tests in 11.975 seconds with no skips. The full run includes real registry/marked-panel and registry/paired-restore tests, F16 certificate rejection, quote parity, partial fills, late fees, frozen shadow policies and recovery. bash -n on the three deployment scripts, node --check on the combined dashboard JavaScript and git diff --check passed.
+
+First/final run logs and the final targeted log are retained under handoffs/integration_20261129/. Trailing spaces were normalized in the first log; result content is unchanged. The final run preceded only documentation/evidence updates; no application code was changed afterwards for publication. Runtime systemd, rollback, off-host cutover, real 48-hour endurance, independent market evidence and broker protection were not tested here. Oracle was not contacted.

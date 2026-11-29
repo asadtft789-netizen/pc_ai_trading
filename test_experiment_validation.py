@@ -621,6 +621,6 @@ class IndependentChecks(unittest.TestCase):
             review = needed(c,"drift_review",key)
             self.assertEqual(review["counts"],[20,20])
             self.assertEqual(review["status"],"investigate")
-            self.assertAlmostEqual(review["gross_means"][0],1.025)
+            self.assertEqual(Decimal(str(review["gross_means"][0])), Decimal('1.025'))
             self.assertEqual(c.execute("SELECT count(*) FROM reflections").fetchone()[0],1)
             self.assertEqual(c.execute("SELECT status FROM strategies").fetchone()[0],"champion")

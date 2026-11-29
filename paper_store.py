@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from sqlite_snapshot import copy_verified
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds')
@@ -40,6 +40,16 @@ def db(path, write=False):
         c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         with c:
             yield c
+
+@contextmanager
+def retain_wal_files(path):
+    """Keep WAL and SHM available to read-only processes between short transactions."""
+    uri = Path(path).resolve().as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)) as connection:
+        connection.execute("SELECT name FROM sqlite_schema LIMIT 1").fetchone()
+        yield
+
+
 SCHEMA = "\nCREATE TABLE meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);\nCREATE TABLE bars(symbol TEXT,t TEXT,o REAL,h REAL,l REAL,c REAL,v REAL,PRIMARY KEY(symbol,t));\nCREATE TABLE decisions(symbol TEXT,t TEXT,strategy TEXT,target INTEGER,atr REAL,regime TEXT,PRIMARY KEY(symbol,t));\nCREATE TABLE watermarks(symbol TEXT PRIMARY KEY,t TEXT NOT NULL);\nCREATE TABLE strategies(id TEXT PRIMARY KEY,name TEXT,source TEXT,rule_ids TEXT,parent_id TEXT,generation INTEGER,status TEXT,regime TEXT,born TEXT);\nCREATE UNIQUE INDEX one_champ_per_regime ON strategies(status,regime) WHERE status='champion' AND regime IS NOT NULL;\nCREATE UNIQUE INDEX one_champ_global ON strategies(status) WHERE status='champion' AND regime IS NULL;\nCREATE UNIQUE INDEX one_child_per_regime ON strategies(status,regime) WHERE status='challenger' AND regime IS NOT NULL;\nCREATE TABLE trials(strategy TEXT,cut TEXT,phase TEXT,metrics TEXT,PRIMARY KEY(strategy,cut,phase));\nCREATE TABLE rules(id TEXT PRIMARY KEY,text TEXT,feature TEXT,state TEXT,created_at TEXT,parent TEXT);\nCREATE TABLE lessons(id TEXT PRIMARY KEY,lot TEXT,rule_id TEXT,lesson TEXT,created_at TEXT);\nCREATE TABLE reflections(id TEXT PRIMARY KEY,subject TEXT,message TEXT,at TEXT);\nCREATE TABLE regimes(t TEXT PRIMARY KEY,label TEXT,indicators TEXT);\nCREATE TABLE intents(id TEXT PRIMARY KEY,lot TEXT,symbol TEXT,strategy TEXT,side TEXT,qty TEXT,stop_gap TEXT,state TEXT,broker TEXT UNIQUE,created TEXT);\nCREATE TABLE fills(id TEXT PRIMARY KEY,intent TEXT NOT NULL REFERENCES intents(id),qty TEXT,price TEXT,at TEXT);\nCREATE TABLE outcomes(id TEXT PRIMARY KEY,lot TEXT,strategy TEXT,symbol TEXT,qty TEXT,entry REAL,exit REAL,gross REAL,at TEXT);\nCREATE TABLE lots(id TEXT PRIMARY KEY,symbol TEXT,strategy TEXT,qty TEXT,basis TEXT,opened TEXT,gap TEXT);\nCREATE TABLE unsolved_failures(id TEXT PRIMARY KEY,lot TEXT,symbol TEXT,regime TEXT,strategy TEXT,pnl REAL,cause TEXT,attempts INTEGER,status TEXT,created_at TEXT,report TEXT);\n"
 
 def init(path):
@@ -52,15 +62,15 @@ def init(path):
         with c:
             tables = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
             version = c.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 2, SCHEMA_VERSION):
                 raise ValueError('unsupported operational schema version')
             if tables:
                 if 'meta' not in tables or c.execute("select v from meta where k='schema'").fetchone() != ('hourly-paper-1',):
                     raise ValueError('use a separate new operational database')
-                if version == 0:
+                if version < SCHEMA_VERSION:
                     # BEGIN IMMEDIATE fences competing migrations. A second read connection
                     # sees the committed state preceding any schema changes.
-                    copy_verified(path, path.parent / 'backups' / f'{path.name}.pre-v2-{uuid4().hex}.sqlite')
+                    copy_verified(path, path.parent / 'backups' / f'{path.name}.pre-v{SCHEMA_VERSION}-{uuid4().hex}.sqlite')
                 cols = {r[1] for r in c.execute("PRAGMA table_info(strategies)")}
                 if 'regime' not in cols:
                     c.execute("ALTER TABLE strategies ADD COLUMN regime TEXT")
@@ -99,6 +109,9 @@ def init(path):
                         put(c, 'integrity_entries_paused', 'YES')
                 from market_observations import install_observation_contract
                 install_observation_contract(c)
+            if version < SCHEMA_VERSION:
+                from operational_account import install_accounting
+                install_accounting(c)
                 c.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
             from experiment_store import install
             install(c)
@@ -146,7 +159,7 @@ def rebuild(c):
             if q > held or owners[lot][0] != r['symbol']:
                 raise ValueError('exit has no matched entry')
             cost = basis if q == held else q * basis / held
-            c.execute('insert into outcomes(id,lot,strategy,symbol,qty,entry,exit,gross,at) values(?,?,?,?,?,?,?,?,?)', (r['id'], lot, owners[lot][1], r['symbol'], str(q), float(cost / q), float(p), float(p * q - cost), r['at']))
+            c.execute('insert into outcomes(id,lot,strategy,symbol,qty,entry,exit,gross,at) values(?,?,?,?,?,?,?,?,?)', (r['id'], lot, owners[lot][1], r['symbol'], str(q), str(cost / q), str(p), str(p * q - cost), r['at']))
             held -= q
             basis -= cost
         else:

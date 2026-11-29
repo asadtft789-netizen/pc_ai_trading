@@ -12,3 +12,7 @@
 - [ ] Confirm dedicated account, existing positions/orders, fractional capabilities and independent protection.
 - [ ] Establish no-order PAPER_OBSERVE operation and hold two controlled equity paper sessions before broad campaigns.
 - [ ] Complete 21 calendar day operational assessment and distinct 30-session prospective campaign.
+
+## Draft integration evidence — 2026-11-29
+
+The combined four-PR application tree passes 219 offline tests without skips. This satisfies the exercised cross-branch software contracts only. The supervisor-only authorization store, certificate activation transaction, stale-but-valid snapshot cutover gate, production policy/tape binding, independent replay, installed Ubuntu isolation/rollback and final 48-hour soak remain open. F16 is still release-blocking; RELEASED_PROTOCOLS remains empty. Existing paper-baseline release conditions are not waived. No Oracle change or broker operation occurred.

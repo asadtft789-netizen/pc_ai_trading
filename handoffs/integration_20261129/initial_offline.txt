@@ -1,0 +1,738 @@
+test_missing_and_flat_are_inconclusive (test_campaign_statistics.ComparisonTests.test_missing_and_flat_are_inconclusive) ... ok
+test_noise_allowance_and_full_family (test_campaign_statistics.ComparisonTests.test_noise_allowance_and_full_family) ... ok
+test_null_with_serial_dependence_and_alternative (test_campaign_statistics.ComparisonTests.test_null_with_serial_dependence_and_alternative) ... ok
+test_direct_reservation_rechecks_qty_policy_and_universe (test_execution_contract.ExecutionContract.test_direct_reservation_rechecks_qty_policy_and_universe) ... FAIL
+test_exit_ignores_entry_pause_and_wide_spread (test_execution_contract.ExecutionContract.test_exit_ignores_entry_pause_and_wide_spread) ... ERROR
+test_foreign_lot_or_oversized_reduction_cannot_sell (test_execution_contract.ExecutionContract.test_foreign_lot_or_oversized_reduction_cannot_sell) ... ERROR
+test_future_fill_is_quarantined (test_execution_contract.ExecutionContract.test_future_fill_is_quarantined) ... ERROR
+test_halt_between_reservation_and_dispatch (test_execution_contract.ExecutionContract.test_halt_between_reservation_and_dispatch) ... FAIL
+test_learning_identity_checkpoint_and_restore (test_execution_contract.ExecutionContract.test_learning_identity_checkpoint_and_restore) ... ok
+test_missing_capability_or_unusable_timestamp_blocks (test_execution_contract.ExecutionContract.test_missing_capability_or_unusable_timestamp_blocks) ... ok
+test_production_adapter_has_zero_order_transport (test_execution_contract.ExecutionContract.test_production_adapter_has_zero_order_transport) ... ok
+test_quote_boundaries_and_nonfinite_amounts (test_execution_contract.ExecutionContract.test_quote_boundaries_and_nonfinite_amounts) ... ok
+test_restart_only_releases_provably_local_reservation (test_execution_contract.ExecutionContract.test_restart_only_releases_provably_local_reservation) ... FAIL
+test_source_correction_between_reservation_and_dispatch (test_execution_contract.ExecutionContract.test_source_correction_between_reservation_and_dispatch) ... FAIL
+test_unknown_reconciles_by_original_id_without_replaying (test_execution_contract.ExecutionContract.test_unknown_reconciles_by_original_id_without_replaying) ... FAIL
+test_unrecognized_paper_origins_and_oversized_budget (test_execution_contract.ExecutionContract.test_unrecognized_paper_origins_and_oversized_budget) ... ok
+test_writer_exclusion_across_processes_and_release (test_execution_contract.ExecutionContract.test_writer_exclusion_across_processes_and_release) ... ok
+test_restored_registry_retains_consumption_budget_and_immutable_evidence (test_experiment_restore.ExperimentRestore.test_restored_registry_retains_consumption_budget_and_immutable_evidence) ... ok
+test_folds_and_no_future_fit_or_evaluation (test_experiment_validation.History.test_folds_and_no_future_fit_or_evaluation) ... ok
+test_future_feature_horizon_and_revision (test_experiment_validation.History.test_future_feature_horizon_and_revision) ... ok
+test_holdout_success_is_a_historical_result_only (test_experiment_validation.History.test_holdout_success_is_a_historical_result_only) ... ok
+test_missing_history_or_fit_failure_has_no_claim (test_experiment_validation.History.test_missing_history_or_fit_failure_has_no_claim) ... ok
+test_previously_seen_dates_cannot_become_pristine (test_experiment_validation.History.test_previously_seen_dates_cannot_become_pristine) ... ok
+test_reserved_dates_and_family_consumed_even_on_error (test_experiment_validation.History.test_reserved_dates_and_family_consumed_even_on_error) ... ok
+test_drift_fixed_windows_and_complete_lot_attribution (test_experiment_validation.IndependentChecks.test_drift_fixed_windows_and_complete_lot_attribution) ... ok
+test_reference_bootstrap_draws_and_holm (test_experiment_validation.IndependentChecks.test_reference_bootstrap_draws_and_holm) ... ok
+test_agent1_replay_through_registered_campaign_and_sealed_decision (test_experiment_validation.Tournament.test_agent1_replay_through_registered_campaign_and_sealed_decision) ... ok
+test_agent5_backup_set_restore_preserves_statistical_ledger (test_experiment_validation.Tournament.test_agent5_backup_set_restore_preserves_statistical_ledger) ... ok
+test_calendar_budget_retries_cross_scope_identity_and_endpoint (test_experiment_validation.Tournament.test_calendar_budget_retries_cross_scope_identity_and_endpoint) ... ok
+test_comparisons_without_calibration_cannot_validate (test_experiment_validation.Tournament.test_comparisons_without_calibration_cannot_validate) ... ok
+test_crypto_calendar_uses_same_utc_budget_as_equity (test_experiment_validation.Tournament.test_crypto_calendar_uses_same_utc_budget_as_equity) ... ok
+test_frozen_inputs_wrong_mark_grid_and_automatic_expiry (test_experiment_validation.Tournament.test_frozen_inputs_wrong_mark_grid_and_automatic_expiry) ... ok
+test_global_budget_race_between_different_families (test_experiment_validation.Tournament.test_global_budget_race_between_different_families) ... ok
+test_identity_dedup_ablation_and_cap (test_experiment_validation.Tournament.test_identity_dedup_ablation_and_cap) ... ok
+test_incomplete_and_late_results_are_terminal (test_experiment_validation.Tournament.test_incomplete_and_late_results_are_terminal) ... ok
+test_old_eligible_certificate_is_blocked_at_consumption (test_experiment_validation.Tournament.test_old_eligible_certificate_is_blocked_at_consumption) ... ok
+test_parameter_duplicates_use_frozen_behavioral_probes (test_experiment_validation.Tournament.test_parameter_duplicates_use_frozen_behavioral_probes) ... ok
+test_real_calibration_insufficient_despite_large_effect (test_experiment_validation.Tournament.test_real_calibration_insufficient_despite_large_effect) ... ok
+test_replay_mismatch_and_receipt_retry (test_experiment_validation.Tournament.test_replay_mismatch_and_receipt_retry) ... ok
+test_shared_market_correlation_is_not_an_increment (test_experiment_validation.Tournament.test_shared_market_correlation_is_not_an_increment) ... ok
+test_sqlite_backup_restore_preserves_statistical_ledger (test_experiment_validation.Tournament.test_sqlite_backup_restore_preserves_statistical_ledger) ... ok
+test_supervisor_contract_with_synthetic_verifier_fixture (test_experiment_validation.Tournament.test_supervisor_contract_with_synthetic_verifier_fixture) ... ok
+test_gap_in_held_bid_leaves_endpoint_unresolved (test_historical_tape.HistoricalTapeTests.test_gap_in_held_bid_leaves_endpoint_unresolved) ... ok
+test_observed_run_joins_asof_and_uses_shared_policy (test_historical_tape.HistoricalTapeTests.test_observed_run_joins_asof_and_uses_shared_policy) ... ok
+test_proxy_abstains_on_non_executable_spread_or_rounding (test_historical_tape.HistoricalTapeTests.test_proxy_abstains_on_non_executable_spread_or_rounding) ... ok
+test_proxy_close_boundary_and_missing_held_bar (test_historical_tape.HistoricalTapeTests.test_proxy_close_boundary_and_missing_held_bar) ... ok
+test_session_data_never_falls_back_to_ohlc_proxy (test_historical_tape.HistoricalTapeTests.test_session_data_never_falls_back_to_ohlc_proxy) ... ok
+test_session_ohlc_models_an_explicit_later_open_and_takes_gap_bid (test_historical_tape.HistoricalTapeTests.test_session_ohlc_models_an_explicit_later_open_and_takes_gap_bid) ... ok
+test_warmup_and_late_publication_abstain (test_historical_tape.HistoricalTapeTests.test_warmup_and_late_publication_abstain) ... ok
+test_ambiguous_submission_not_replayed (test_hourly.Hourly.test_ambiguous_submission_not_replayed) ... FAIL
+test_autonomous_entry_and_supervised_exit (test_hourly.Hourly.test_autonomous_entry_and_supervised_exit) ... FAIL
+test_bad_holdout_does_not_promote (test_hourly.Hourly.test_bad_holdout_does_not_promote) ... ok
+test_bad_quote_or_missing_offset (test_hourly.Hourly.test_bad_quote_or_missing_offset) ... ok
+test_confirmed_partial_across_midnight_and_restart (test_hourly.Hourly.test_confirmed_partial_across_midnight_and_restart) ... FAIL
+test_conflicting_fill_blocks (test_hourly.Hourly.test_conflicting_fill_blocks) ... FAIL
+test_dashboard_reader_cannot_create_table (test_hourly.Hourly.test_dashboard_reader_cannot_create_table) ... ok
+test_external_hold_blocks (test_hourly.Hourly.test_external_hold_blocks) ... ok
+test_flat_is_not_a_pass (test_hourly.Hourly.test_flat_is_not_a_pass) ... ok
+test_flat_signals_not_carried (test_hourly.Hourly.test_flat_signals_not_carried) ... ok
+test_foreign_account_cannot_resume (test_hourly.Hourly.test_foreign_account_cannot_resume) ... FAIL
+test_health_is_readability_not_broker_status (test_hourly.Hourly.test_health_is_readability_not_broker_status) ... ok
+test_live_locked_before_sdk_import (test_hourly.Hourly.test_live_locked_before_sdk_import) ... ok
+test_minute_ingestion_excludes_forming_interval_and_isolates_crypto_outage (test_hourly.Hourly.test_minute_ingestion_excludes_forming_interval_and_isolates_crypto_outage) ... ok
+test_missing_database_does_not_get_created (test_hourly.Hourly.test_missing_database_does_not_get_created) ... ok
+test_negative_cost_not_a_subsidy (test_hourly.Hourly.test_negative_cost_not_a_subsidy) ... ok
+test_no_mixing_legacy_and_paper (test_hourly.Hourly.test_no_mixing_legacy_and_paper) ... ok
+test_no_secret_in_log_record (test_hourly.Hourly.test_no_secret_in_log_record) ... ok
+test_outage_no_closes_or_orders (test_hourly.Hourly.test_outage_no_closes_or_orders) ... FAIL
+test_pending_order_not_a_position (test_hourly.Hourly.test_pending_order_not_a_position) ... FAIL
+test_position_snapshot_alone_does_not_confirm_reported_fill (test_hourly.Hourly.test_position_snapshot_alone_does_not_confirm_reported_fill) ... FAIL
+test_prefix_stability (test_hourly.Hourly.test_prefix_stability) ... ok
+test_profitable_development_fixture_requires_independent_promotion_evidence (test_hourly.Hourly.test_profitable_development_fixture_requires_independent_promotion_evidence) ... ok
+test_review_idempotence_and_no_orders (test_hourly.Hourly.test_review_idempotence_and_no_orders) ... ok
+test_second_symbol_cannot_overlap (test_hourly.Hourly.test_second_symbol_cannot_overlap) ... FAIL
+test_tampered_snapshot_blocks_realization (test_hourly.Hourly.test_tampered_snapshot_blocks_realization) ... FAIL
+test_terminal_cancel_releases_only_remainder (test_hourly.Hourly.test_terminal_cancel_releases_only_remainder) ... FAIL
+test_worker_accepts_real_python (test_hourly.Hourly.test_worker_accepts_real_python) ... ok
+test_worker_rejects_out_of_contract (test_hourly.Hourly.test_worker_rejects_out_of_contract) ... ok
+test_all_gates_and_rollback (test_learning_loop.Case.test_all_gates_and_rollback) ... ok
+test_branch_in_cash_has_zero_pnl (test_learning_loop.Case.test_branch_in_cash_has_zero_pnl) ... ok
+test_consumed_sidecar_holdout_does_not_change_after_late_receipts (test_learning_loop.Case.test_consumed_sidecar_holdout_does_not_change_after_late_receipts) ... ok
+test_cost_drawdown_splits_and_legacy_gates (test_learning_loop.Case.test_cost_drawdown_splits_and_legacy_gates) ... ok
+test_end_to_end_month_and_restart_refusal (test_learning_loop.Case.test_end_to_end_month_and_restart_refusal) ... ok
+test_feature_contract_and_atomic_diff (test_learning_loop.Case.test_feature_contract_and_atomic_diff) ... ok
+test_final_holdout_cannot_be_used_for_learning (test_learning_loop.Case.test_final_holdout_cannot_be_used_for_learning) ... ok
+test_late_bar_cannot_count_as_forward_evidence (test_learning_loop.Case.test_late_bar_cannot_count_as_forward_evidence) ... ok
+test_missed_activation_not_replayed (test_learning_loop.Case.test_missed_activation_not_replayed) ... ok
+test_missing_data_inconclusive_and_does_not_replace_champion (test_learning_loop.Case.test_missing_data_inconclusive_and_does_not_replace_champion) ... ok
+test_new_rule_is_removed_on_rollback (test_learning_loop.Case.test_new_rule_is_removed_on_rollback) ... ok
+test_no_fill_at_signal_close_or_short_stub (test_learning_loop.Case.test_no_fill_at_signal_close_or_short_stub) ... ok
+test_no_promotion_from_single_loss (test_learning_loop.Case.test_no_promotion_from_single_loss) ... ok
+test_noop_invalid_expression_and_guards (test_learning_loop.Case.test_noop_invalid_expression_and_guards) ... ok
+test_observations_and_corrections_are_append_only (test_learning_loop.Case.test_observations_and_corrections_are_append_only) ... ok
+test_overlapping_evidence_disallowed (test_learning_loop.Case.test_overlapping_evidence_disallowed) ... ok
+test_partial_missing_and_conflicting_bar (test_learning_loop.Case.test_partial_missing_and_conflicting_bar) ... ok
+test_readonly_and_refuse_daemon_database (test_learning_loop.Case.test_readonly_and_refuse_daemon_database) ... ok
+test_real_source_mapping_must_preserve_all_feature_vectors (test_learning_loop.Case.test_real_source_mapping_must_preserve_all_feature_vectors) ... ok
+test_register_needs_prospective_unique_window (test_learning_loop.Case.test_register_needs_prospective_unique_window) ... ok
+test_restart_does_not_duplicate_hour (test_learning_loop.Case.test_restart_does_not_duplicate_hour) ... ok
+test_runtime_cannot_redefine_frozen_cost_model (test_learning_loop.Case.test_runtime_cannot_redefine_frozen_cost_model) ... ok
+test_snapshot_31_seconds_old_is_not_current (test_learning_loop.Case.test_snapshot_31_seconds_old_is_not_current) ... ok
+test_stale_parent_cannot_activate (test_learning_loop.Case.test_stale_parent_cannot_activate) ... ok
+test_unknown_gates_block_a_perfect_backtest (test_learning_loop.Case.test_unknown_gates_block_a_perfect_backtest) ... ok
+test_unverified_spread_stays_unverified (test_learning_loop.Case.test_unverified_spread_stays_unverified) ... ok
+test_violation_has_priority_over_insufficient_evidence (test_learning_loop.Case.test_violation_has_priority_over_insufficient_evidence) ... ok
+test_zero_disagreements_even_with_many_fills (test_learning_loop.Case.test_zero_disagreements_even_with_many_fills) ... ok
+test_crash_between_sidecar_write_and_receipt_reuses_frozen_batch (test_learning_runtime.LearningRuntimeTests.test_crash_between_sidecar_write_and_receipt_reuses_frozen_batch) ... ok
+test_independent_review_progress_and_rollback (test_learning_runtime.LearningRuntimeTests.test_independent_review_progress_and_rollback) ... ok
+test_missing_history_is_a_diagnostic_and_can_be_repaired (test_learning_runtime.LearningRuntimeTests.test_missing_history_is_a_diagnostic_and_can_be_repaired) ... ok
+test_restart_replays_each_cut_once_independent_of_all_review_marks (test_learning_runtime.LearningRuntimeTests.test_restart_replays_each_cut_once_independent_of_all_review_marks) ... ok
+test_restore_detects_stale_or_missing_sidecar (test_learning_runtime.LearningRuntimeTests.test_restore_detects_stale_or_missing_sidecar) ... ok
+test_rollover_preserves_halt_history_and_immutable_observations (test_learning_runtime.LearningRuntimeTests.test_rollover_preserves_halt_history_and_immutable_observations) ... ok
+test_holiday_early_close_and_dst (test_learning_runtime.MarketTimeTests.test_holiday_early_close_and_dst) ... ok
+test_minute_aggregation_session_alignment_and_partial_cut (test_learning_runtime.MarketTimeTests.test_minute_aggregation_session_alignment_and_partial_cut) ... ok
+test_missing_duplicate_future_and_boolean_input (test_learning_runtime.MarketTimeTests.test_missing_duplicate_future_and_boolean_input) ... ok
+test_regime_fixed_anchor_confirmation_gap_and_prefix (test_learning_runtime.MarketTimeTests.test_regime_fixed_anchor_confirmation_gap_and_prefix) ... ok
+test_actual_registry_accepts_and_deduplicates_panel (test_marked_session.MarkedSessionTests.test_actual_registry_accepts_and_deduplicates_panel) ... ok
+test_common_grid_cost_scenarios_continuity_and_zero_trade_session (test_marked_session.MarkedSessionTests.test_common_grid_cost_scenarios_continuity_and_zero_trade_session) ... ok
+test_missing_stale_and_changed_source (test_marked_session.MarkedSessionTests.test_missing_stale_and_changed_source) ... ok
+test_a_missing_crypto_interval_restarts_warmup (test_market_observations.Observations.test_a_missing_crypto_interval_restarts_warmup) ... ok
+test_boolean_ohlcv_and_invalid_values_rejected_before_storage (test_market_observations.Observations.test_boolean_ohlcv_and_invalid_values_rejected_before_storage) ... ok
+test_duplicate_and_conflicting_source_revision_preserve_first_facts (test_market_observations.Observations.test_duplicate_and_conflicting_source_revision_preserve_first_facts) ... ok
+test_failure_diagnosis_preserves_missing_entry_evidence (test_market_observations.Observations.test_failure_diagnosis_preserves_missing_entry_evidence) ... ok
+test_per_feature_readiness_and_warmup_block_negated_rule (test_market_observations.Observations.test_per_feature_readiness_and_warmup_block_negated_rule) ... ok
+test_quarantine_only_ambiguous_pre_migration_volume (test_market_observations.Observations.test_quarantine_only_ambiguous_pre_migration_volume) ... ok
+test_raw_numerics_and_boolean_compatibility_across_round_trip (test_market_observations.Observations.test_raw_numerics_and_boolean_compatibility_across_round_trip) ... ok
+test_regimes_consume_same_data_independently_and_route_once (test_market_observations.Observations.test_regimes_consume_same_data_independently_and_route_once) ... ok
+test_symbol_with_source_conflict_excluded_from_development (test_market_observations.Observations.test_symbol_with_source_conflict_excluded_from_development) ... ok
+test_backup_rejects_unbound_or_regressed_sidecar (test_operational.OperationalTests.test_backup_rejects_unbound_or_regressed_sidecar) ... ok
+test_dashboard_separates_foreign_broker_state_from_local_ledger (test_operational.OperationalTests.test_dashboard_separates_foreign_broker_state_from_local_ledger) ... ERROR
+test_health_uses_backup_age_and_distinguishes_unknown_account (test_operational.OperationalTests.test_health_uses_backup_age_and_distinguishes_unknown_account) ... ok
+test_heartbeat_blocks_non_https_and_uses_explicit_failure_route (test_operational.OperationalTests.test_heartbeat_blocks_non_https_and_uses_explicit_failure_route) ... ok
+test_retention_spans_seven_days_and_four_iso_weeks (test_operational.OperationalTests.test_retention_spans_seven_days_and_four_iso_weeks) ... ok
+test_wal_backup_restores_bound_pair_and_rejects_tampering (test_operational.OperationalTests.test_wal_backup_restores_bound_pair_and_rejects_tampering) ... FAIL
+test_wal_keeper_permits_idle_read_only_dashboard (test_operational.OperationalTests.test_wal_keeper_permits_idle_read_only_dashboard) ... ok
+test_day_and_lifetime_loss_latches_even_after_price_recovery (test_operational_account.OperationalAccountTests.test_day_and_lifetime_loss_latches_even_after_price_recovery) ... ok
+test_decimal_outcome_and_equal_time_pre_exit_peak_survive_restart (test_operational_account.OperationalAccountTests.test_decimal_outcome_and_equal_time_pre_exit_peak_survive_restart) ... ok
+test_missing_legacy_estimate_blocks_funds_until_confirmed (test_operational_account.OperationalAccountTests.test_missing_legacy_estimate_blocks_funds_until_confirmed) ... ok
+test_pending_cash_partial_fill_and_late_fee_confirmation (test_operational_account.OperationalAccountTests.test_pending_cash_partial_fill_and_late_fee_confirmation) ... ok
+test_previous_version_migrates_once_with_original_snapshot (test_operational_account.OperationalAccountTests.test_previous_version_migrates_once_with_original_snapshot) ... ok
+test_dashboard_and_health (test_paper_http.PaperHTTP.test_dashboard_and_health) ... ok
+test_broker_fill_price_and_fee_can_exceed_reservation (test_portfolio_account.PortfolioAccountTests.test_broker_fill_price_and_fee_can_exceed_reservation) ... ok
+test_daily_halt_marks_boundary_and_exact_threshold (test_portfolio_account.PortfolioAccountTests.test_daily_halt_marks_boundary_and_exact_threshold) ... ok
+test_decimal_basis_gross_realized_and_cost_identity (test_portfolio_account.PortfolioAccountTests.test_decimal_basis_gross_realized_and_cost_identity) ... ok
+test_drawdown_latch_and_high_water_mark_survive_days (test_portfolio_account.PortfolioAccountTests.test_drawdown_latch_and_high_water_mark_survive_days) ... ok
+test_fee_updates_and_duplicate_deliveries_survive_restore (test_portfolio_account.PortfolioAccountTests.test_fee_updates_and_duplicate_deliveries_survive_restore) ... ok
+test_fractional_fee_shares_cancel_exactly_in_any_settlement_order (test_portfolio_account.PortfolioAccountTests.test_fractional_fee_shares_cancel_exactly_in_any_settlement_order) ... ok
+test_inconsistent_reservation_or_fee_checkpoint_is_rejected (test_portfolio_account.PortfolioAccountTests.test_inconsistent_reservation_or_fee_checkpoint_is_rejected) ... ok
+test_missing_mark_does_not_book_fictitious_gain_or_loss (test_portfolio_account.PortfolioAccountTests.test_missing_mark_does_not_book_fictitious_gain_or_loss) ... ok
+test_reservation_and_mark_validation_leave_account_unchanged (test_portfolio_account.PortfolioAccountTests.test_reservation_and_mark_validation_leave_account_unchanged) ... ok
+test_reservation_partial_and_cancel_then_mark (test_portfolio_account.PortfolioAccountTests.test_reservation_partial_and_cancel_then_mark) ... ok
+test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) ...
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc), exit_bid='92') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc), exit_bid='92') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc), exit_bid='92') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (exit_bid='92') ... ERROR
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc), exit_bid='107') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc), exit_bid='107') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc), exit_bid='107') ... FAIL
+  test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (exit_bid='107') ... ERROR
+test_broker_partial_slippage_cancel_and_late_fee_are_evidence (test_portfolio_parity.PortfolioParity.test_broker_partial_slippage_cancel_and_late_fee_are_evidence) ... FAIL
+test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) ...
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 14, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 15, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=4, at=datetime.datetime(2026, 11, 27, 15, 30, 16, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=5, at=datetime.datetime(2026, 11, 27, 16, 30, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=6, at=datetime.datetime(2026, 11, 27, 16, 30, 1, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=7, at=datetime.datetime(2026, 11, 27, 16, 30, 2, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=8, at=datetime.datetime(2026, 11, 27, 17, 54, 59, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=9, at=datetime.datetime(2026, 11, 27, 17, 55, tzinfo=datetime.timezone.utc)) ... FAIL
+test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) ... ERROR
+test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) ...
+  test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc)) ... FAIL
+  test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=3, at=datetime.datetime(2026, 11, 30, 15, 30, 1, tzinfo=datetime.timezone.utc)) ... FAIL
+test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) ... ERROR
+test_frozen_shadow_campaign_preserves_target_semantics (test_portfolio_policy.PortfolioPolicyTests.test_frozen_shadow_campaign_preserves_target_semantics) ... ok
+test_missing_held_mark_aborts_replay (test_portfolio_policy.PortfolioPolicyTests.test_missing_held_mark_aborts_replay) ... ok
+test_shared_cash_and_stable_tie_break (test_portfolio_policy.PortfolioPolicyTests.test_shared_cash_and_stable_tie_break) ... ok
+test_stop_target_and_caps (test_portfolio_policy.PortfolioPolicyTests.test_stop_target_and_caps) ... ok
+test_concurrent_budget (test_research_admission.AdmissionTests.test_concurrent_budget) ... ok
+test_low_memory_restart_and_continuity (test_research_admission.AdmissionTests.test_low_memory_restart_and_continuity) ... ok
+test_cycle_known_winner_failed_hypothesis_outage_and_next_experiment (test_research_director.DirectorCycleTests.test_cycle_known_winner_failed_hypothesis_outage_and_next_experiment) ... ok
+test_measured_reversal_creates_a_contradiction_across_disjoint_inputs (test_research_director.DirectorCycleTests.test_measured_reversal_creates_a_contradiction_across_disjoint_inputs) ... ok
+test_missing_configured_peer_cannot_generate_positive_findings (test_research_director.DirectorCycleTests.test_missing_configured_peer_cannot_generate_positive_findings) ... ok
+test_missing_observations_and_anchor_record_an_open_question (test_research_director.DirectorCycleTests.test_missing_observations_and_anchor_record_an_open_question) ... ok
+test_paper_abstention_selects_a_frozen_policy_guard_counterfactual (test_research_director.DirectorCycleTests.test_paper_abstention_selects_a_frozen_policy_guard_counterfactual) ... ok
+test_registry_excludes_reserved_dates_before_observation_and_features (test_research_director.DirectorCycleTests.test_registry_excludes_reserved_dates_before_observation_and_features) ... ok
+test_restart_between_committed_result_and_lesson (test_research_director.DirectorCycleTests.test_restart_between_committed_result_and_lesson) ... ok
+test_three_unsuccessful_comparisons_trigger_cooldown_and_do_not_reissue (test_research_director.DirectorCycleTests.test_three_unsuccessful_comparisons_trigger_cooldown_and_do_not_reissue) ... ok
+test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts (test_research_experience.ExperienceTests.test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts) ... ERROR
+test_historical_rejected_and_inconclusive_trials_stay_distinct (test_research_experience.ExperienceTests.test_historical_rejected_and_inconclusive_trials_stay_distinct) ... ok
+test_legacy_lesson_projection_never_invokes_provider (test_research_experience.ExperienceTests.test_legacy_lesson_projection_never_invokes_provider) ... ERROR
+test_null_target_and_flat_decision_are_different_observations (test_research_experience.ExperienceTests.test_null_target_and_flat_decision_are_different_observations) ... ok
+test_owned_wins_and_losses_retain_entry_evidence_and_conflicting_outcomes (test_research_experience.ExperienceTests.test_owned_wins_and_losses_retain_entry_evidence_and_conflicting_outcomes) ... ERROR
+test_external_shortlist_freezes_all_four_manifests_once (test_research_experience.NominationTests.test_external_shortlist_freezes_all_four_manifests_once) ... ok
+test_ineligible_or_duplicate_shortlist_does_not_freeze_partial_state (test_research_experience.NominationTests.test_ineligible_or_duplicate_shortlist_does_not_freeze_partial_state) ... ok
+test_deadlines_before_claim_across_batches_and_after_callback (test_research_jobs.JobTests.test_deadlines_before_claim_across_batches_and_after_callback) ... ok
+test_issued_slots_charge_before_proposal_and_survive_interruption (test_research_jobs.JobTests.test_issued_slots_charge_before_proposal_and_survive_interruption) ... ok
+test_legacy_and_durable_evaluation_share_a_process_lock (test_research_jobs.JobTests.test_legacy_and_durable_evaluation_share_a_process_lock) ... ok
+test_oracle_worker_interrupts_overdue_python_callback (test_research_jobs.JobTests.test_oracle_worker_interrupts_overdue_python_callback) ... ok
+test_priorities_retries_and_isolated_failure_receipts (test_research_jobs.JobTests.test_priorities_retries_and_isolated_failure_receipts) ... ok
+test_process_dies_while_running_recover_under_lock_once (test_research_jobs.JobTests.test_process_dies_while_running_recover_under_lock_once) ... ok
+test_registration_and_budget_share_one_transaction (test_research_jobs.JobTests.test_registration_and_budget_share_one_transaction) ... ok
+test_two_interruptions_exhaust_retries_without_starving_sibling (test_research_jobs.JobTests.test_two_interruptions_exhaust_retries_without_starving_sibling) ... ok
+test_ablation_compares_same_calendar_and_costs (test_research_lab.DevelopmentLabTests.test_ablation_compares_same_calendar_and_costs) ... ok
+test_common_cohort_warmup_and_late_symbol (test_research_lab.DevelopmentLabTests.test_common_cohort_warmup_and_late_symbol) ... ok
+test_conflicting_symbol_signals_cannot_manufacture_differing_exposure (test_research_lab.DevelopmentLabTests.test_conflicting_symbol_signals_cannot_manufacture_differing_exposure) ... ok
+test_guard_ablation_replays_cash_abstention_against_original_signal (test_research_lab.DevelopmentLabTests.test_guard_ablation_replays_cash_abstention_against_original_signal) ... ok
+test_historical_provenance_and_short_session (test_research_lab.DevelopmentLabTests.test_historical_provenance_and_short_session) ... FAIL
+test_incomplete_feature_calendar_and_cohort_are_inconclusive (test_research_lab.DevelopmentLabTests.test_incomplete_feature_calendar_and_cohort_are_inconclusive) ... ok
+test_known_return_and_extra_delay_have_opposite_signs (test_research_lab.DevelopmentLabTests.test_known_return_and_extra_delay_have_opposite_signs) ... ok
+test_sparse_regime_and_endpoint_change (test_research_lab.DevelopmentLabTests.test_sparse_regime_and_endpoint_change) ... ok
+test_context_and_contradiction_survive_many_recent_unrelated_results (test_research_memory.ResearchMemoryTests.test_context_and_contradiction_survive_many_recent_unrelated_results) ... ok
+test_exam_detects_corrupt_lesson_independently (test_research_memory.ResearchMemoryTests.test_exam_detects_corrupt_lesson_independently) ... ok
+test_frozen_intelligence_examination_is_isolated_and_detects_bad_reasoning (test_research_memory.ResearchMemoryTests.test_frozen_intelligence_examination_is_isolated_and_detects_bad_reasoning) ... ok
+test_meta_learning_uses_information_and_distinct_inputs (test_research_memory.ResearchMemoryTests.test_meta_learning_uses_information_and_distinct_inputs) ... ok
+test_replay_retains_identity_and_rejects_changed_measurement (test_research_memory.ResearchMemoryTests.test_replay_retains_identity_and_rejects_changed_measurement) ... ok
+test_resolution_requires_a_new_scoped_observation_and_preserves_history (test_research_memory.ResearchMemoryTests.test_resolution_requires_a_new_scoped_observation_and_preserves_history) ... ok
+test_three_unique_failures_cool_one_evidence_set_and_generate_investigation (test_research_memory.ResearchMemoryTests.test_three_unique_failures_cool_one_evidence_set_and_generate_investigation) ... ok
+test_unattributed_narratives_and_unknown_origins_are_ineligible (test_research_memory.ResearchMemoryTests.test_unattributed_narratives_and_unknown_origins_are_ineligible) ... ok
+test_concurrent_local_responses_are_consumed_once (test_research_proposal.ProposalSelectionTests.test_concurrent_local_responses_are_consumed_once) ... ok
+test_default_and_unsupported_providers_have_no_remote_calls (test_research_proposal.ProposalSelectionTests.test_default_and_unsupported_providers_have_no_remote_calls) ... ok
+test_permanent_failure_outage_and_rate_limit_fall_back (test_research_proposal.ProposalSelectionTests.test_permanent_failure_outage_and_rate_limit_fall_back) ... ok
+test_timeout_and_recovery_have_bounded_attributed_attempts (test_research_proposal.ProposalSelectionTests.test_timeout_and_recovery_have_bounded_attributed_attempts) ... ok
+test_frozen_behavior_unknown_and_exploration (test_research_spec.ResearchSpecTests.test_frozen_behavior_unknown_and_exploration) ... ok
+test_gap_resets_prior_knowledge_without_crossing_instruments (test_research_spec.ResearchSpecTests.test_gap_resets_prior_knowledge_without_crossing_instruments) ... ok
+test_language_bounds_and_canonical_identity (test_research_spec.ResearchSpecTests.test_language_bounds_and_canonical_identity) ... ok
+test_temporal_prefix_readiness_and_units (test_research_spec.ResearchSpecTests.test_temporal_prefix_readiness_and_units) ... ok
+test_backup_failure_rolls_back_without_advancing_schema (test_store_contracts.StoreContracts.test_backup_failure_rolls_back_without_advancing_schema) ... ok
+test_legacy_migration_preserves_original_and_takes_one_verified_snapshot (test_store_contracts.StoreContracts.test_legacy_migration_preserves_original_and_takes_one_verified_snapshot) ... ok
+test_partial_exit_cannot_replace_lot_owner_or_change_initial_gap (test_store_contracts.StoreContracts.test_partial_exit_cannot_replace_lot_owner_or_change_initial_gap) ... ok
+test_snapshot_sees_committed_wal_and_never_clobbers_existing_file (test_store_contracts.StoreContracts.test_snapshot_sees_committed_wal_and_never_clobbers_existing_file) ... ok
+test_unknown_version_is_refused (test_store_contracts.StoreContracts.test_unknown_version_is_refused) ... ok
+test_absent_stale_mismatched_and_writable_projections_remain_unknown (test_strategy_status.StrategyStatusTests.test_absent_stale_mismatched_and_writable_projections_remain_unknown) ... ok
+test_f16_hold_does_not_promote_or_hide_observed_routing (test_strategy_status.StrategyStatusTests.test_f16_hold_does_not_promote_or_hide_observed_routing) ... ok
+test_legacy_champion_is_exploratory_and_cannot_fake_a_route (test_strategy_status.StrategyStatusTests.test_legacy_champion_is_exploratory_and_cannot_fake_a_route) ... ok
+test_released_validation_is_distinct_from_an_active_route (test_strategy_status.StrategyStatusTests.test_released_validation_is_distinct_from_an_active_route) ... ok
+
+======================================================================
+ERROR: test_exit_ignores_entry_pause_and_wide_spread (test_execution_contract.ExecutionContract.test_exit_ignores_entry_pause_and_wide_spread)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 129, in test_exit_ignores_entry_pause_and_wide_spread
+    self.b.fill(order.client_order_id, '.01', '100', now())
+                ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'client_order_id'
+
+======================================================================
+ERROR: test_foreign_lot_or_oversized_reduction_cannot_sell (test_execution_contract.ExecutionContract.test_foreign_lot_or_oversized_reduction_cannot_sell)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 139, in test_foreign_lot_or_oversized_reduction_cannot_sell
+    self.b.fill(order.client_order_id, '.01', '100', now())
+                ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'client_order_id'
+
+======================================================================
+ERROR: test_future_fill_is_quarantined (test_execution_contract.ExecutionContract.test_future_fill_is_quarantined)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 192, in test_future_fill_is_quarantined
+    self.b.fill(order.client_order_id, '.01', '100', (instant(now())+timedelta(hours=1)).isoformat())
+                ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'client_order_id'
+
+======================================================================
+ERROR: test_dashboard_separates_foreign_broker_state_from_local_ledger (test_operational.OperationalTests.test_dashboard_separates_foreign_broker_state_from_local_ledger)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_operational.py", line 92, in test_dashboard_separates_foreign_broker_state_from_local_ledger
+    self.assertEqual(report["broker_observation"]["positions"], {"AAPL": "1"})
+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+KeyError: 'positions'
+
+======================================================================
+ERROR: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (exit_bid='92')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 229, in test_adverse_gap_and_favorable_gap_use_observed_bid
+    self.exercise(tape, expected)
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 202, in exercise
+    return actual, metrics
+                   ^^^^^^^
+UnboundLocalError: cannot access local variable 'metrics' where it is not associated with a value
+
+======================================================================
+ERROR: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (exit_bid='107')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 229, in test_adverse_gap_and_favorable_gap_use_observed_bid
+    self.exercise(tape, expected)
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 202, in exercise
+    return actual, metrics
+                   ^^^^^^^
+UnboundLocalError: cannot access local variable 'metrics' where it is not associated with a value
+
+======================================================================
+ERROR: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 208, in test_competing_entries_owner_exit_and_early_close
+    fills, metrics = self.exercise(tape, expected)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 202, in exercise
+    return actual, metrics
+                   ^^^^^^^
+UnboundLocalError: cannot access local variable 'metrics' where it is not associated with a value
+
+======================================================================
+ERROR: test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 290, in test_gap_latches_drawdown_across_restart_and_new_session
+    _, metrics = self.exercise(tape, expected)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 202, in exercise
+    return actual, metrics
+                   ^^^^^^^
+UnboundLocalError: cannot access local variable 'metrics' where it is not associated with a value
+
+======================================================================
+ERROR: test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts (test_research_experience.ExperienceTests.test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_experience.py", line 110, in test_drift_assigns_closed_lots_to_windows_and_requires_two_populated_cohorts
+    self.episode(c, str(i), 110 if i<20 else 102, start)
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_experience.py", line 31, in episode
+    c.execute("""INSERT INTO decision_snapshots VALUES('AAPL',?,'policy',?,
+sqlite3.OperationalError: table decision_snapshots has 13 columns but 12 values were supplied
+
+======================================================================
+ERROR: test_legacy_lesson_projection_never_invokes_provider (test_research_experience.ExperienceTests.test_legacy_lesson_projection_never_invokes_provider)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_experience.py", line 130, in test_legacy_lesson_projection_never_invokes_provider
+    learn_from_closes(self.path, mutator)
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/rule_review.py", line 31, in learn_from_closes
+    return _learn_episode(c, 'paper', now())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/research_experience.py", line 98, in _learn_episode
+    gross = sum(row['gross'] for row in outcomes) if matched else None
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: unsupported operand type(s) for +: 'int' and 'str'
+
+======================================================================
+ERROR: test_owned_wins_and_losses_retain_entry_evidence_and_conflicting_outcomes (test_research_experience.ExperienceTests.test_owned_wins_and_losses_retain_entry_evidence_and_conflicting_outcomes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_experience.py", line 50, in test_owned_wins_and_losses_retain_entry_evidence_and_conflicting_outcomes
+    start, end = self.episode(c, 'W', 110)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_experience.py", line 31, in episode
+    c.execute("""INSERT INTO decision_snapshots VALUES('AAPL',?,'policy',?,
+sqlite3.OperationalError: table decision_snapshots has 13 columns but 12 values were supplied
+
+======================================================================
+FAIL: test_direct_reservation_rechecks_qty_policy_and_universe (test_execution_contract.ExecutionContract.test_direct_reservation_rechecks_qty_policy_and_universe)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 71, in test_direct_reservation_rechecks_qty_policy_and_universe
+    self.assertIsNotNone(self.enter())
+AssertionError: unexpectedly None
+
+======================================================================
+FAIL: test_halt_between_reservation_and_dispatch (test_execution_contract.ExecutionContract.test_halt_between_reservation_and_dispatch)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 82, in test_halt_between_reservation_and_dispatch
+    self.assertEqual(self.states(), ['rejected_locally'])
+AssertionError: Lists differ: [] != ['rejected_locally']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'rejected_locally'
+
+- []
++ ['rejected_locally']
+
+======================================================================
+FAIL: test_restart_only_releases_provably_local_reservation (test_execution_contract.ExecutionContract.test_restart_only_releases_provably_local_reservation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 119, in test_restart_only_releases_provably_local_reservation
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_source_correction_between_reservation_and_dispatch (test_execution_contract.ExecutionContract.test_source_correction_between_reservation_and_dispatch)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 95, in test_source_correction_between_reservation_and_dispatch
+    self.assertEqual(self.states(), ['rejected_locally'])
+AssertionError: Lists differ: [] != ['rejected_locally']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'rejected_locally'
+
+- []
++ ['rejected_locally']
+
+======================================================================
+FAIL: test_unknown_reconciles_by_original_id_without_replaying (test_execution_contract.ExecutionContract.test_unknown_reconciles_by_original_id_without_replaying)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_execution_contract.py", line 105, in test_unknown_reconciles_by_original_id_without_replaying
+    self.assertEqual(self.states(), ['submission_unknown'])
+AssertionError: Lists differ: [] != ['submission_unknown']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'submission_unknown'
+
+- []
++ ['submission_unknown']
+
+======================================================================
+FAIL: test_ambiguous_submission_not_replayed (test_hourly.Hourly.test_ambiguous_submission_not_replayed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 163, in test_ambiguous_submission_not_replayed
+    self.assertIsNone(self.start())
+                      ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_autonomous_entry_and_supervised_exit (test_hourly.Hourly.test_autonomous_entry_and_supervised_exit)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 256, in test_autonomous_entry_and_supervised_exit
+    self.assertEqual(self.e.sync_positions(), 'entry submitted')
+AssertionError: 'unknown: no order' != 'entry submitted'
+- unknown: no order
++ entry submitted
+
+
+======================================================================
+FAIL: test_confirmed_partial_across_midnight_and_restart (test_hourly.Hourly.test_confirmed_partial_across_midnight_and_restart)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 128, in test_confirmed_partial_across_midnight_and_restart
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_conflicting_fill_blocks (test_hourly.Hourly.test_conflicting_fill_blocks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 173, in test_conflicting_fill_blocks
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_foreign_account_cannot_resume (test_hourly.Hourly.test_foreign_account_cannot_resume)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 355, in test_foreign_account_cannot_resume
+    self.start();original=self.b.snapshot;self.b.snapshot=lambda:('different',*original()[1:]);self.assertFalse(self.e.reconcile_trades()[1])
+    ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_outage_no_closes_or_orders (test_hourly.Hourly.test_outage_no_closes_or_orders)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 147, in test_outage_no_closes_or_orders
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_pending_order_not_a_position (test_hourly.Hourly.test_pending_order_not_a_position)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 157, in test_pending_order_not_a_position
+    self.start()
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_position_snapshot_alone_does_not_confirm_reported_fill (test_hourly.Hourly.test_position_snapshot_alone_does_not_confirm_reported_fill)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 353, in test_position_snapshot_alone_does_not_confirm_reported_fill
+    o=self.start();self.b.fill(o.client_order_id,'.01',100,now());self.b.activity=[];self.assertFalse(self.e.reconcile_trades()[1]);self.assertEqual(read_view('trades',10,self.p),[])
+      ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_second_symbol_cannot_overlap (test_hourly.Hourly.test_second_symbol_cannot_overlap)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 311, in test_second_symbol_cannot_overlap
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_tampered_snapshot_blocks_realization (test_hourly.Hourly.test_tampered_snapshot_blocks_realization)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 304, in test_tampered_snapshot_blocks_realization
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_terminal_cancel_releases_only_remainder (test_hourly.Hourly.test_terminal_cancel_releases_only_remainder)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 181, in test_terminal_cancel_releases_only_remainder
+    o = self.start()
+        ^^^^^^^^^^^^
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_hourly.py", line 122, in start
+    self.assertTrue(self.e.reconcile_trades()[1])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_wal_backup_restores_bound_pair_and_rejects_tampering (test_operational.OperationalTests.test_wal_backup_restores_bound_pair_and_rejects_tampering)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_operational.py", line 61, in test_wal_backup_restores_bound_pair_and_rejects_tampering
+    self.assertEqual(pair_state(restored / self.database.name, restored / self.learning.name),
+AssertionError: {'schema': 3, 'operational_sequence': 1, 'learning_sequence': 2} != {'schema': 2, 'operational_sequence': 1, 'learning_sequence': 2}
+- {'learning_sequence': 2, 'operational_sequence': 1, 'schema': 3}
+?                                                               ^
+
++ {'learning_sequence': 2, 'operational_sequence': 1, 'schema': 2}
+?                                                               ^
+
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc), exit_bid='92')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc), exit_bid='92')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc), exit_bid='92')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc), exit_bid='107')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc), exit_bid='107')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_adverse_gap_and_favorable_gap_use_observed_bid (test_portfolio_parity.PortfolioParity.test_adverse_gap_and_favorable_gap_use_observed_bid) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc), exit_bid='107')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_broker_partial_slippage_cancel_and_late_fee_are_evidence (test_portfolio_parity.PortfolioParity.test_broker_partial_slippage_cancel_and_late_fee_are_evidence)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 247, in test_broker_partial_slippage_cancel_and_late_fee_are_evidence
+    self.assertEqual(supervisor.sync_positions(), "entry submitted")
+AssertionError: 'unknown: no order' != 'entry submitted'
+- unknown: no order
++ entry submitted
+
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 14, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=3, at=datetime.datetime(2026, 11, 27, 15, 30, 15, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=4, at=datetime.datetime(2026, 11, 27, 15, 30, 16, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=5, at=datetime.datetime(2026, 11, 27, 16, 30, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=6, at=datetime.datetime(2026, 11, 27, 16, 30, 1, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=7, at=datetime.datetime(2026, 11, 27, 16, 30, 2, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=8, at=datetime.datetime(2026, 11, 27, 17, 54, 59, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_competing_entries_owner_exit_and_early_close (test_portfolio_parity.PortfolioParity.test_competing_entries_owner_exit_and_early_close) (poll=9, at=datetime.datetime(2026, 11, 27, 17, 55, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=1, at=datetime.datetime(2026, 11, 27, 15, 30, 1, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=2, at=datetime.datetime(2026, 11, 27, 15, 30, 2, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_gap_latches_drawdown_across_restart_and_new_session (test_portfolio_parity.PortfolioParity.test_gap_latches_drawdown_across_restart_and_new_session) (poll=3, at=datetime.datetime(2026, 11, 30, 15, 30, 1, tzinfo=datetime.timezone.utc))
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_portfolio_parity.py", line 170, in exercise
+    self.assertNotIn("unknown", result)
+AssertionError: 'unknown' unexpectedly found in 'unknown: no order'
+
+======================================================================
+FAIL: test_historical_provenance_and_short_session (test_research_lab.DevelopmentLabTests.test_historical_provenance_and_short_session)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/114a5f230ada/phoenix_integration_20261129/test_research_lab.py", line 138, in test_historical_provenance_and_short_session
+    self.assertEqual(result["reason"], "insufficient_differing_decisions_or_episodes")
+AssertionError: 'missing_quote_tape' != 'insufficient_differing_decisions_or_episodes'
+- missing_quote_tape
++ insufficient_differing_decisions_or_episodes
+
+
+----------------------------------------------------------------------
+Ran 217 tests in 10.381s
+
+FAILED (failures=37, errors=11)
+Testing Price Action Detector...
+Patterns detected: 1
+
+Testing Market Structure...
+BOS/CHOCH detected: 0 BOS, 0 CHoCH
+
+Testing Support/Resistance...
+Zones found: 2
+
+Testing Fibonacci...
+Fibonacci levels: [{'symbol': 'AAPL', 'low': np.float64(152.202), 'high': np.float64(154.798), 'range_pct': np.float64(1.6641025641025664), 'current_at_zone': np.False_}]
+
+Testing Volume Analysis...
+Volume POC: {'AAPL': 150.24489795918367}
+
+All modules loaded successfully!
