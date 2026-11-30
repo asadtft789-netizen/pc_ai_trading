@@ -19,6 +19,10 @@ class WriterBusy(RuntimeError):
     pass
 
 
+class DispatchRefused(ValueError):
+    """The transport refused locally before issuing any broker mutation."""
+
+
 @contextmanager
 def writer_lock(database_path, *, suffix=".writer.lock"):
     """Reconciliation and dispatch must agree on one serialized view of this ledger."""

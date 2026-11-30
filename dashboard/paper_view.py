@@ -33,6 +33,10 @@ def read_view(route, arg=None, path=None):
             telemetry = read_status(os.getenv('PHOENIX_STATUS_FILE', file.parent / 'health.json'))
             broker = json.loads(meta.get('broker_observation', '{}'))
             broker_freshness = freshness(broker.get('observed_at'), 45)
+            experimental = json.loads(meta.get('experimental_paper_status', '{}'))
+            if experimental and freshness(experimental.get('at'), 45) != 'current':
+                experimental = {**experimental, 'state': 'unresolved_supervisor_heartbeat',
+                                'exposure': 'unknown', 'broker_protection_confirmed': False}
             data = rows("""SELECT symbol,max(t) AS latest_bar,max(received_at) AS latest_received
                 FROM usable_bars GROUP BY symbol ORDER BY symbol""")
             batches = rows("""SELECT consumer,cut,results FROM development_batches
@@ -50,6 +54,7 @@ def read_view(route, arg=None, path=None):
                         learning_progress=json.loads(meta.get('learning_progress','{}')),
                         entries='unreleased', **strategies,
                         paper_pilot=dispatch_status(),
+                        experimental_paper=experimental,
                         **account_metrics(c, meta),
                         allocation_limit_usd=meta.get('allocation_limit_usd'),
                         broker_observation=broker, broker_observation_freshness=broker_freshness,
@@ -80,7 +85,7 @@ def read_view(route, arg=None, path=None):
                         risk={'entry_halt':meta.get('integrity_entries_paused', 'YES'),
                               'daily_halt_utc':meta.get('daily_halt_utc'),
                               'allocated_drawdown_halt':meta.get('allocated_drawdown_halt'),
-                              'position_protection':'unverified'},
+                              'position_protection':'software_managed' if experimental else 'unverified'},
                         telemetry=telemetry, telemetry_freshness=freshness(telemetry.get('at'), 90),
                         research_scopes=json.loads(meta.get('research_scope_status','{}')),
                         development_batches=batches,

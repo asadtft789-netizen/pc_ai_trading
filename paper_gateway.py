@@ -60,14 +60,8 @@ class AlpacaPaper:
             raise ValueError("incomplete account snapshot")
         if self.s.alpaca.expected_account_id and a["id"] != self.s.alpaca.expected_account_id:
             raise ValueError("unexpected paper account")
-        positions = self._get(PAPER_ORIGIN, "/v2/positions")
+        holdings = self.holdings()
         orders = self.get_active_orders()
-        if (not isinstance(positions, list) or any(not isinstance(p, dict) or p.get("side") != "long"
-                                                   for p in positions)):
-            raise ValueError("unsupported or incomplete position")
-        holdings = {p["symbol"]: amt(p["qty"], True) for p in positions}
-        if len(holdings) != len(positions):
-            raise ValueError("duplicate position in snapshot")
         self.order_observations = []
         for order in orders:
             symbol = str(getattr(order, "symbol", ""))
@@ -84,6 +78,16 @@ class AlpacaPaper:
                    or a["trading_blocked"] or a["account_blocked"])
         return (a["id"], amt(a["equity"], True), min(amt(a["buying_power"]), amt(a["cash"])),
                 holdings, [o.client_order_id for o in orders], blocked)
+
+    def holdings(self):
+        positions = self._get(PAPER_ORIGIN, "/v2/positions")
+        if (not isinstance(positions, list) or any(not isinstance(p, dict) or p.get("side") != "long"
+                                                   for p in positions)):
+            raise ValueError("unsupported or incomplete position")
+        holdings = {p["symbol"]: amt(p["qty"], True) for p in positions}
+        if len(holdings) != len(positions):
+            raise ValueError("duplicate position in snapshot")
+        return holdings
 
     def get_active_orders(self):
         orders = self._get(PAPER_ORIGIN, "/v2/orders", {"status": "open", "limit": 500})

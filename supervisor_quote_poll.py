@@ -22,6 +22,14 @@ def _hex(value, length):
 
 
 def validate_poll(packet, *, source, generation, checked_at):
+    validated_quotes(packet, source=source, generation=generation, checked_at=checked_at)
+    return {"state": "observed_fresh", "authority": "observation_only", "origin_label": packet["origin"],
+            "source": source, "session": packet["session"], "poll_at": packet["poll_at"],
+            "symbols": sorted(PAPER_EQUITIES)}
+
+
+def validated_quotes(packet, *, source, generation, checked_at, symbol=None):
+    """Derive an entry cohort or an individually executable reduction quote."""
     if (source not in SOURCES or not _hex(generation, 32)
             or packet["version"] != QUOTE_VERSION or packet["source"] != source
             or packet["generation"] != generation or packet["origin"] not in ("synthetic", "authorized_equity")
@@ -40,11 +48,13 @@ def validate_poll(packet, *, source, generation, checked_at):
             and at.value - poll.value <= 10**10):
         raise ValueError("collector poll stale or outside its regular session")
 
-    sequences = set()
-    for symbol in sorted(PAPER_EQUITIES):
-        row = packet["quotes"][symbol]
+    if symbol is not None and symbol not in PAPER_EQUITIES:
+        raise ValueError("unsupported reduction symbol")
+    sequences, quotes = set(), {}
+    for name in [symbol] if symbol is not None else sorted(PAPER_EQUITIES):
+        row = packet["quotes"][name]
         if (row["quality"] != "observed" or row["revision_of"] is not None
-                or row["source"] != f"{source}/{generation}/{symbol}"
+                or row["source"] != f"{source}/{generation}/{name}"
                 or type(row["sequence"]) is not int or row["sequence"] <= 0 or row["sequence"] in sequences
                 or not all(_hex(row[key], 64) for key in ("receipt", "payload_sha256", "observation_sha256"))):
             raise ValueError("collector quote incomplete or disputed")
@@ -58,13 +68,11 @@ def validate_poll(packet, *, source, generation, checked_at):
         # Check nanosecond chronology before conversion to the shared policy clock.
         if not session.opened * 10**9 <= event.value <= acquired.value <= poll.value:
             raise ValueError("collector quote chronology mismatch")
-        quote = Quote(symbol, event.to_pydatetime(warn=False), Decimal(row["bid"]), Decimal(row["ask"]))
-        if not quote_ok(quote, checked_at, entry=True):
+        quote = Quote(name, event.to_pydatetime(warn=False), Decimal(row["bid"]), Decimal(row["ask"]))
+        if not quote_ok(quote, checked_at, entry=symbol is None):
             raise ValueError("collector quote fails portfolio quote policy")
-
-    return {"state": "observed_fresh", "authority": "observation_only", "origin_label": packet["origin"],
-            "source": source, "session": packet["session"], "poll_at": packet["poll_at"],
-            "symbols": sorted(PAPER_EQUITIES)}
+        quotes[name] = quote
+    return quotes
 
 
 def main(argv=None):

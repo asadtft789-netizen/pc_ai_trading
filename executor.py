@@ -11,7 +11,8 @@ from config import PAPER_ORIGIN as PAPER, PAPER_EQUITIES
 from paper_gateway import AlpacaPaper
 from paper_reconciliation import (MismatchReason, ReconciliationMismatch, orders_to_check, read_order,
                                   record_fill, record_order_state, safe_failure_reason, verify_order_identity)
-from paper_order_policy import EntryEvidence, OfflinePaperTransport, OrderCapabilities, WriterBusy, age, fresh, instant, writer_lock
+from paper_order_policy import (DispatchRefused, EntryEvidence, OfflinePaperTransport, OrderCapabilities,
+                                WriterBusy, age, fresh, instant, writer_lock)
 from portfolio_policy import STOP_ATR, protection_prices
 from paper_store import db, stamp, amt, key, get, put, rebuild
 from phoenix_integrity import learning_halted, entry_allowed
@@ -94,6 +95,10 @@ class StrategyExecutor:
                 and not self.s.alpaca.api_key and not self.s.alpaca.api_secret
                 and getattr(self.b, "orders_enabled", False) is True)
 
+    @property
+    def _dispatch_enabled(self):
+        return self._simulated_writer
+
     def close(self):
         self._fence.close()
 
@@ -102,7 +107,7 @@ class StrategyExecutor:
         self._transfer_supervisor = True
 
     def _writer_operation(self):
-        if self._simulated_writer or self._transfer_supervisor:
+        if self._dispatch_enabled or self._transfer_supervisor:
             return self._fence.operation()
         return writer_lock(self.path)
 
@@ -111,7 +116,7 @@ class StrategyExecutor:
                 and self._fence.current(c))
 
     def _reconciliation_fence_current(self, c):
-        return ((self._simulation_broker is None and not self._transfer_supervisor)
+        return ((self._simulation_broker is None and not self._dispatch_enabled and not self._transfer_supervisor)
                 or self._fence_current(c))
 
     def _require_reconciliation_fence(self, c):
@@ -312,12 +317,12 @@ class StrategyExecutor:
             pass
         return None
 
-    def _sized_quantity(self, c, quote, gap, exclude_intent=None):
+    def _sized_quantity(self, c, quote, gap, exclude_intent=None, *, policy=None):
         if amt(get(c, 'equity')) <= amt(get(c, 'peak')) * D('.90'):
             return D(0)
         equity, available = allocated_funds(c, self.risk, self.clock(), exclude_intent)
         available = min(available, amt(get(c, 'buying_power')), amt(get(c, 'equity')))
-        return entry_quantity(self.policy, equity, available, quote[0], quote[1], gap)
+        return entry_quantity(policy or self.policy, equity, available, quote[0], quote[1], gap)
 
     def _decision_fact(self, c, symbol, decision, strategy):
         if get(c, 'supervisor_routing'):
@@ -386,20 +391,23 @@ class StrategyExecutor:
         # reserves it. Risk cancellation uses equity and latches, not free cash.
         return allocated_funds(c, self.risk, self.clock())[0] <= 0
 
-    def _authorized(self, c, cid, symbol, side, qty, lot, strategy, gap, decision, evidence, caps):
+    def _inventory_allows_order(self, c, cid, symbol, side, qty, limit_price, caps):
         if not self._fence_current(c):
             return False
-        if (not callable(getattr(self.b, 'submit_protected', None))
-                or not callable(getattr(self.b, 'reduce_protected', None))
-                or not self._simulated_writer or not self.s.alpaca.is_paper
+        if (not self._dispatch_enabled or not self.s.alpaca.is_paper
                 or get(c, 'snapshot') != 'ok' or not 0 <= age(get(c, 'sync_at'), self.clock()) <= 30
                 or not get(c, 'account') or get(c, 'account_blocked') != '0'
                 or qty != qty.quantize(D('.000000001'))):
             return False
+        return (caps is not None
+                and caps.permits(self.s.alpaca, get(c, 'account'), symbol, side, qty, limit_price, at=self.clock())
+                and not c.execute(f"select 1 from intents where state not in {TERMINAL_SQL} and id!=?", (cid,)).fetchone())
+
+    def _authorized(self, c, cid, symbol, side, qty, lot, strategy, gap, decision, evidence, caps):
         limit_price = evidence[0][1] if side == 'buy' and evidence else None
-        if caps is None or not caps.permits(self.s.alpaca, get(c, 'account'), symbol, side, qty, limit_price, at=self.clock()):
-            return False
-        if c.execute(f"select 1 from intents where state not in {TERMINAL_SQL} and id!=?", (cid,)).fetchone():
+        if (not callable(getattr(self.b, 'submit_protected', None))
+                or not callable(getattr(self.b, 'reduce_protected', None))
+                or not self._inventory_allows_order(c, cid, symbol, side, qty, limit_price, caps)):
             return False
         held = [r for r in c.execute('select * from lots') if amt(r['qty'])]
         if side == 'sell':
@@ -424,7 +432,7 @@ class StrategyExecutor:
                 and qty * quote[1] >= capabilities.minimum_notional)
 
     def _order(self, symbol, side, qty, lot, strategy, gap, decision):
-        if not self._simulated_writer or not self.s.alpaca.is_paper:
+        if not self._dispatch_enabled or not self.s.alpaca.is_paper:
             return None
         try:
             qty, gap = amt(qty, True), amt(gap, True)
@@ -478,9 +486,7 @@ class StrategyExecutor:
             # Read the broker and sidecar outside the operational write transaction.
             caps = self._order_capabilities(symbol)
             evidence = self._entry_evidence(symbol, decision) if side == 'buy' else None
-            with db(self.path) as c:
-                legacy = not get(c, 'supervisor_routing')
-            halted = side == 'buy' and legacy and learning_halted(self.path)
+            halted = side == 'buy' and self._legacy_learning_halt()
             with db(self.path, True) as c:
                 if not self._fence_current(c):
                     return None
@@ -502,6 +508,7 @@ class StrategyExecutor:
                               "values(?,?,?,?,?)", (cid, *terms))
                     record_reservation(c, cid, terms[3], self.policy.fee_per_order)
                     if side == 'buy':
+                        self._record_entry_authority(c, cid, evidence)
                         put(c, 'lot_session_open_' + lot, stamp(evidence[1].session_open))
                         put(c, 'lot_session_close_' + lot, stamp(evidence[1].session_close))
                 else:
@@ -513,10 +520,7 @@ class StrategyExecutor:
                     if updated.rowcount != 1 or not allowed:
                         return None
         try:
-            if side == 'buy':
-                order = self.b.submit_protected(cid, symbol, qty, lot, gap, D(terms[3]))
-            else:
-                order = self.b.reduce_protected(cid, symbol, qty, lot)
+            order = self._send_order(cid, symbol, side, qty, lot, gap, terms[3])
             verify_order_identity(order, dict(id=cid, symbol=symbol, side=side, qty=qty, broker=None),
                                   dict(asset_id=terms[1], limit_price=terms[3]))
             with db(self.path, True) as c:
@@ -526,13 +530,26 @@ class StrategyExecutor:
                                   "where id=? and state='dispatching'", (order.id, cid))
                 if saved.rowcount != 1:
                     return None
-        except Exception:
+        except Exception as error:
             with db(self.path, True) as c:
                 if self._fence_current(c):
-                    c.execute("update intents set state='submission_unknown' "
-                              "where id=? and state='dispatching'", (cid,))
+                    state = "rejected_locally" if type(error) is DispatchRefused else "submission_unknown"
+                    c.execute("update intents set state=? where id=? and state='dispatching'", (state, cid))
             return None
         return order
+
+    def _legacy_learning_halt(self):
+        with db(self.path) as c:
+            legacy = not get(c, 'supervisor_routing')
+        return legacy and learning_halted(self.path)
+
+    def _record_entry_authority(self, c, cid, evidence):
+        """A separately authorized profile can record its own permit with the reservation."""
+
+    def _send_order(self, cid, symbol, side, qty, lot, gap, limit):
+        if side == 'buy':
+            return self.b.submit_protected(cid, symbol, qty, lot, gap, D(limit))
+        return self.b.reduce_protected(cid, symbol, qty, lot)
 
     def _open_position(self, symbol, qty, strategy, gap, bar):
         return self._order(symbol, 'buy', qty, key('lot', symbol, bar), strategy, gap, bar)
@@ -561,7 +578,7 @@ class StrategyExecutor:
                     where lot=? and side='buy' and state not in {TERMINAL_SQL}""", (lot['id'],)).fetchall()
         if not entries:
             return True
-        if len(entries) != 1 or not self._simulated_writer:
+        if len(entries) != 1 or not self._dispatch_enabled:
             return False
         entry = entries[0]
         cancel = getattr(self.b, 'cancel', None)
