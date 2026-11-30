@@ -1,6 +1,6 @@
-"""Version 3 stopped-authority archive and isolated restore. Never opens writer admission."""
+"""Version 3 stopped-authority archives and fenced admission of surviving stores."""
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import fcntl
 from hashlib import sha256
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import stat
 import tempfile
 
@@ -108,7 +109,11 @@ def inventory(directory, plan, supervisor_path):
             "paper_confirmations": evidence.verify_paper(directory, plan["artifacts"], c,
                                                          core["identities"]["supervisor.sqlite"]),
         }
-    return {"core": core, "extra_schemas": schemas, **research}
+    result = {"core": core, "extra_schemas": schemas, **research}
+    experimental = evidence.verify_experimental(directory, plan["artifacts"])
+    if experimental:
+        result["experimental_permits"] = experimental
+    return result
 
 
 def verify_artifacts(root, planned):
@@ -262,11 +267,63 @@ def restore_isolated(control, source, destination, pin):
         return terminal
 
 
+def admit_surviving(control, stores, inbox, terminal, pin, compatibility, compatibility_pin, *, finish=False):
+    """Admit the exact stopped originals after a single verified fence advance."""
+    with recovery.open_lease(control, exclusive=True), collector_stopped(stores["collector.sqlite"], inbox):
+        gate = recovery.status(control)
+        state = "installed" if finish else "blocked"
+        require(gate["state"] == state and gate.get("format") == FORMAT and gate.get("terminal_pin") == pin
+                and gate.get("terminal") == str(terminal.resolve()), "current attempt lacks matching v3 terminal authority")
+        manifest = load_archive(terminal, pin)
+        identities = recovery.file_identities(stores)
+        require(gate["attempt"] == manifest["attempt"] and gate["source_files"] == identities == manifest["source_files"],
+                "surviving v3 store identities changed")
+        require(HEX.fullmatch(compatibility_pin) and digest(compatibility) == compatibility_pin,
+                "independent forward and rollback inventory pin missing")
+        accepted = load_json(compatibility, MAX_PLAN)
+        core = manifest["state"]["core"]
+        schemas = {**core["schemas"], **manifest["state"]["extra_schemas"]}
+        require(set(accepted) == {"attempt", "revision", "rollback_revision", "forward", "rollback"}
+                and accepted["attempt"] == gate["attempt"] and re.fullmatch("[0-9a-f]{40}", accepted["revision"])
+                and re.fullmatch("[0-9a-f]{40}", accepted["rollback_revision"])
+                and accepted["forward"] == schemas == accepted["rollback"],
+                "installed or rollback release schema is not verified")
+        fence = {k: core[k] for k in ("account", "ledger", "generation", "supervisor_path")}
+        if finish:
+            require(gate["compatibility_pin"] == compatibility_pin and gate["fence"] == fence,
+                    "verified v3 fence or compatibility pin changed")
+        live_core = recovery._inspect_bound_stores(
+            {name: stores[name] for name in recovery.FILES}, stores["supervisor.sqlite"].resolve())
+        generation = core["generation"] + int(finish)
+        require(live_core == {**core, "generation": generation}, "unexpected v3 host fence or canonical state")
+        for name, path in stores.items():
+            with closing(sqlite3.connect(recovery.uri(path), uri=True)) as connection:
+                require(recovery.schema(connection) == schemas[name], "surviving store schema changed")
+            recovery.same_rows(terminal / name, path, name=name, generation_advance=finish, include_sequences=True)
+        require(recovery.artifact_digests(stores["supervisor.sqlite"].parent) == manifest["approvals"],
+                "surviving supervisor approvals changed")
+        packets = transfer_archive.inventory(recovery.live_transfer(stores))
+        require(transfer_archive.hashes(packets) == manifest["transfers"], "surviving transfer packets changed")
+        transfer_archive.validate_receipts(packets, stores)
+        files = {}
+        for path in inbox.iterdir():
+            if path.name != ".writer.lock":
+                regular(path)
+                files[path.name] = digest(path)
+        require(files == manifest["collector_inbox"], "surviving collector publications changed")
+        if finish:
+            recovery.record(control, {**gate, "state": "ready", "generation": generation, "files": identities,
+                                      "admitted_revision": accepted["revision"]})
+        else:
+            recovery.record(control, {**gate, "state": "installed", "fence": fence,
+                                      "compatibility_pin": compatibility_pin})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, default=recovery.CONTROL)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("begin", "seal"):
+    for name in ("begin", "seal", "prepare-surviving", "finish-surviving"):
         p = sub.add_parser(name)
         for store in ("supervisor", "research", "registry", "collector"):
             p.add_argument(store, type=Path)
@@ -274,6 +331,11 @@ def main():
             for path in ("inbox", "artifacts", "plan", "destination"):
                 p.add_argument(path, type=Path)
             p.add_argument("--plan-pin", required=True)
+        elif name in ("prepare-surviving", "finish-surviving"):
+            for path in ("inbox", "terminal", "compatibility"):
+                p.add_argument(path, type=Path)
+            p.add_argument("--pin", required=True)
+            p.add_argument("--compatibility-pin", required=True)
     for name in ("verify", "restore-isolated"):
         p = sub.add_parser(name)
         p.add_argument("source", type=Path)
@@ -292,8 +354,11 @@ def main():
     stores = live_paths(args.supervisor, args.research, args.registry, args.collector)
     if args.command == "begin":
         print(recovery.begin(args.control, stores))
-    else:
+    elif args.command == "seal":
         print(seal(args.control, stores, args.inbox, args.artifacts, args.plan, args.plan_pin, args.destination))
+    else:
+        admit_surviving(args.control, stores, args.inbox, args.terminal, args.pin,
+                        args.compatibility, args.compatibility_pin, finish=args.command == "finish-surviving")
 
 
 if __name__ == "__main__":

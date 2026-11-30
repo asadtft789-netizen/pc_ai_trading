@@ -151,6 +151,115 @@ class ManagedRecovery(unittest.TestCase):
         self.assertFalse(blocked.exists())
         self.case.assert_blocked()
 
+    def test_v3_admits_only_surviving_terminal_set_after_fence_advance(self):
+        with db(self.case.supervisor, True) as c:
+            put(c, "allocated_drawdown_halt", "YES")
+        pin = self.seal(self.plan())
+        manifest = archive.load_archive(self.terminal, pin)
+        compatibility = self.root / "compatibility.json"
+        schemas = {**manifest["state"]["core"]["schemas"], **manifest["state"]["extra_schemas"]}
+        compatibility.write_text(encode({"attempt": manifest["attempt"], "revision": "b" * 40,
+                                        "rollback_revision": "a" * 40, "forward": schemas, "rollback": schemas}))
+        arguments = (self.case.control, self.stores, self.feed.inbox, self.terminal,
+                     pin, compatibility, digest_file(compatibility))
+        isolated = self.root / "isolated"
+        archive.restore_isolated(self.case.control, self.terminal, isolated, pin)
+        replacement = {**self.stores, "supervisor.sqlite": isolated / "supervisor.sqlite"}
+        with self.assertRaisesRegex(ValueError, "identities changed"):
+            archive.admit_surviving(arguments[0], replacement, *arguments[2:])
+        archive.admit_surviving(*arguments)
+        with self.assertRaisesRegex(ValueError, "unexpected v3 host fence"):
+            archive.admit_surviving(*arguments, finish=True)
+        self.case.completed_fence_advance()
+        archive.admit_surviving(*arguments, finish=True)
+        gate = recovery.status(self.case.control)
+        self.assertEqual((gate["format"], gate["generation"], gate["admitted_revision"]),
+                         (archive.FORMAT, 2, "b" * 40))
+        recovery.admit(self.case.control, 2)
+        with db(self.case.supervisor) as c:
+            self.assertEqual(get(c, "allocated_drawdown_halt"), "YES")
+
+    def test_v3_refuses_a_changed_risk_latch_after_seal(self):
+        pin = self.seal(self.plan())
+        manifest = archive.load_archive(self.terminal, pin)
+        schemas = {**manifest["state"]["core"]["schemas"], **manifest["state"]["extra_schemas"]}
+        compatibility = self.root / "compatibility.json"
+        compatibility.write_text(encode({"attempt": manifest["attempt"], "revision": "b" * 40,
+                                        "rollback_revision": "a" * 40, "forward": schemas, "rollback": schemas}))
+        with db(self.case.supervisor, True) as c:
+            put(c, "allocated_drawdown_halt", "YES")
+        with self.assertRaisesRegex(ValueError, "live data differs"):
+            archive.admit_surviving(self.case.control, self.stores, self.feed.inbox, self.terminal,
+                                    pin, compatibility, digest_file(compatibility))
+        self.case.assert_blocked()
+
+    def test_explicit_experimental_revocation_requires_its_original_artifact(self):
+        from experimental_paper_authority import PROFILE, REVOKED
+
+        ident = "d" * 64
+        raw = encode({"profile": PROFILE, "permits": [ident]}).encode()
+        proof = self.add("policy", raw)
+        self.pins.pop(proof)
+        with db(self.case.supervisor, True) as c:
+            append(c, REVOKED, ident, {"pin": proof, "at": "2025-11-28T14:40:00Z"})
+        with self.assertRaisesRegex(ValueError, "pinned policy"):
+            self.seal(self.plan())
+        self.pins[proof] = "policy"
+        pin = self.seal(self.plan())
+        self.assertEqual(archive.load_archive(self.terminal, pin)["state"]["experimental_permits"],
+                         {"attempts": 0, "revocations": 1})
+
+    def test_consumed_experiment_requires_original_feature_and_quote_witness(self):
+        from datetime import timedelta
+        from experimental_paper_authority import ATTEMPT, PERMIT, PROFILE, derive_feature
+        from hourly_features import FEATURE_VERSION
+        from strategy_worker import FEATURES, SEED
+
+        self.feed.fixture.at += timedelta(seconds=8)
+        self.feed.fixture.override_quote["AAPL"] = {"ap": 100, "bp": 99.99}
+        self.feed.tick()
+        poll = json.loads((self.feed.inbox / "quote-poll.json").read_bytes())
+        member = poll["quotes"]["AAPL"]
+        witness = {k: member[k] for k in ("sequence", "event_at", "receipt", "payload_sha256",
+                                         "observation_sha256")}
+        witness["poll_receipt"] = poll["poll_receipt"]
+        spec = {"source": SEED, "guard": None, "parameters": {}, "weights": {}}
+        collector = {"source": poll["source"], "generation": poll["generation"], "uid": 123}
+        qualification = {"revision": "a" * 40, "account": self.case.account, "risk": "b" * 64,
+                         "recovery_generation": 1, "collector": collector,
+                         "evidence": {"runtime_fixture": self.add("policy", b"synthetic runtime")}}
+        permit = {k: qualification[k] for k in ("revision", "account", "risk", "recovery_generation", "collector")}
+        permit.update({"profile": PROFILE, "session": poll["session"], "symbols": ["AAPL"],
+                       "qualification": self.add("policy", encode(qualification).encode()),
+                       "spec": spec, "strategy": digest(spec)})
+        permit_pin = self.add("permit", encode(permit).encode())
+        original_pin = self.add("experimental_source", b"independently retained synthetic feature source")
+        feature = {"permit": digest(permit), "symbol": "AAPL", "source": poll["source"],
+                   "generation": poll["generation"], "version": FEATURE_VERSION, "original": original_pin,
+                   "interval_start": "2025-11-28T14:30:00Z", "interval_end": "2025-11-28T15:30:00Z",
+                   "published_at": "2025-11-28T15:30:01Z", "decided_at": "2025-11-28T15:30:02Z",
+                   "atr": "1", "flags": dict.fromkeys(FEATURES, True)}
+        feature_pin = self.add("experimental_feature", encode(feature).encode())
+        proof = {"profile": PROFILE, "permit": digest(permit), "original": original_pin,
+                 "feature_artifact": feature_pin, "feature": digest(derive_feature(feature, feature_pin, "AAPL", permit)),
+                 "quote_witness": witness}
+        with db(self.case.supervisor, True) as c:
+            append(c, PERMIT, digest(permit), {"body": permit, "pin": permit_pin})
+            append(c, ATTEMPT, digest([PROFILE, permit["account"], permit["session"]]),
+                   {"client_order_id": "experimental-fixture-order", "permit": digest(permit)})
+            c.execute("""INSERT INTO intents(id,lot,symbol,strategy,side,qty,stop_gap,state,created)
+                       VALUES ('experimental-fixture-order','fixture-lot','AAPL',?,'buy','.01','2',
+                               'submission_unknown','2025-11-28T15:30:42Z')""", (digest(spec),))
+            c.execute("INSERT INTO execution_limits VALUES (?,?,?,?,?)",
+                      ("experimental-fixture-order", "fixture-account", "fixture-asset", encode(proof), "100"))
+        self.pins.pop(original_pin)
+        with self.assertRaisesRegex(ValueError, "experimental_source"):
+            self.seal(self.plan())
+        self.pins[original_pin] = "experimental_source"
+        pin = self.seal(self.plan())
+        self.assertEqual(archive.load_archive(self.terminal, pin)["state"]["experimental_permits"],
+                         {"attempts": 1, "revocations": 0})
+
     def test_plan_requires_original_pins_and_an_exclusive_collector_boundary(self):
         no_source = next(pin for pin, kind in self.pins.items() if kind == "replay_source")
         plan = self.plan()

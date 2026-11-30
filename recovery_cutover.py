@@ -60,6 +60,12 @@ def schema(connection):
 
 
 def inspect(stores, supervisor_path, *, sealed=False):
+    with closing(sqlite3.connect(uri(stores[FILES[0]], sealed=sealed), uri=True)) as c:
+        if c.execute("""SELECT 1 FROM experiment_records
+                       WHERE kind IN ('experimental_paper_permit/v1','experimental_paper_entry/v1',
+                                      'experimental_paper_revoked/v1')
+                       LIMIT 1""").fetchone():
+            raise ValueError("experimental permits and sources require managed v3 recovery")
     return _inspect_bound_stores(stores, supervisor_path, sealed=sealed, research_guard=check_replay_coverage)
 
 
@@ -258,7 +264,7 @@ def statement(connection, table, query, where=""):
     return f"SELECT {query} FROM {table} {where}"
 
 
-def same_rows(before, after, *, protected=False, generation_advance=False, name=None):
+def same_rows(before, after, *, protected=False, generation_advance=False, name=None, include_sequences=False):
     with closing(sqlite3.connect(uri(before, sealed=True), uri=True)) as connection:
         connection.execute("ATTACH DATABASE ? AS current_store", (uri(after, sealed=protected),))
         if protected:
@@ -279,8 +285,8 @@ def same_rows(before, after, *, protected=False, generation_advance=False, name=
             else:
                 return
         else:
-            tables = connection.execute("""SELECT name FROM sqlite_schema
-                WHERE type='table' AND name NOT LIKE 'sqlite_%'""")
+            tables = connection.execute("""SELECT name FROM sqlite_schema WHERE type='table'
+                AND (name NOT LIKE 'sqlite_%' OR (? AND name='sqlite_sequence'))""", (include_sequences,))
             comparisons = [('"' + table.replace('"', '""') + '"', "*", "") for table, in tables]
             if generation_advance and name == FILES[0]:
                 comparisons.remove(('"meta"', "*", ""))

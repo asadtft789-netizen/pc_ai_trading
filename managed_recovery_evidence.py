@@ -10,7 +10,8 @@ from experiment_store import needed, read
 from replay_layout import BATCH as REPLAY_BATCH
 
 KINDS = frozenset(("collector_calendar", "collector_history", "replay_catalog", "replay_tape",
-                   "replay_source", "paper_confirmation", "paper_source", "permit", "policy"))
+                   "replay_source", "paper_confirmation", "paper_source", "permit", "policy",
+                   "experimental_feature", "experimental_source"))
 
 
 def require(condition, reason):
@@ -261,3 +262,76 @@ def verify_paper(root, artifacts, research, supervisor):
                     "paper revocation differs from the retained catalog")
         rows += 1
     return rows
+
+
+def verify_experimental(root, artifacts):
+    from collector_alpaca import instant
+    from experimental_paper_authority import ATTEMPT, PERMIT, PROFILE, REVOKED, derive_feature
+    from learning_loop import digest
+
+    with open_sealed(root / "supervisor.sqlite") as c:
+        collector_paths = [root / "collector.sqlite", *(root / "artifacts" / pin for pin, kind in artifacts.items()
+                                                       if kind == "collector_history")]
+        permits, attempts = {}, {}
+        revoked = 0
+        for kind, ident in c.execute("SELECT kind,id FROM experiment_records WHERE kind IN (?,?,?)",
+                                     (PERMIT, ATTEMPT, REVOKED)):
+            record = needed(c, kind, ident)
+            if kind == REVOKED:
+                artifact = json.loads(ensure_source(root, artifacts, record["pin"], "policy").read_bytes())
+                require(artifact["profile"] == PROFILE and ident in artifact["permits"],
+                        "experimental revocation differs from original authority")
+                revoked += 1
+                continue
+            if kind == ATTEMPT:
+                attempts[ident] = record
+                continue
+            permit = json.loads(ensure_source(root, artifacts, record["pin"], "permit").read_bytes())
+            require(permit == record["body"] and digest(permit) == ident and permit["profile"] == PROFILE,
+                    "experimental permit differs from original authority")
+            qualification = json.loads(ensure_source(root, artifacts, permit["qualification"], "policy").read_bytes())
+            require(all(qualification[k] == permit[k] for k in ("revision", "account", "risk", "collector",
+                                                               "recovery_generation")),
+                    "experimental qualification differs from permit")
+            for pin in qualification["evidence"].values():
+                ensure_source(root, artifacts, pin, "policy")
+            permits[ident] = permit
+        represented = set()
+        for ident, side, symbol, manifest in c.execute("""SELECT i.id,i.side,i.symbol,l.manifest FROM intents i
+                JOIN execution_limits l ON l.intent=i.id"""):
+            execution = json.loads(manifest)
+            if execution.get("profile") != PROFILE:
+                continue
+            permit = permits.get(execution["permit"])
+            require(permit is not None, "experimental order has no retained permit")
+            session = digest([PROFILE, permit["account"], permit["session"]])
+            if side == "buy":
+                require(attempts.get(session) == {"client_order_id": ident, "permit": execution["permit"]},
+                        "experimental entry has no durable permit consumption")
+                represented.add(session)
+            feature = json.loads(ensure_source(root, artifacts, execution["feature_artifact"],
+                                               "experimental_feature").read_bytes())
+            require(feature["original"] == execution["original"]
+                    and digest(derive_feature(feature, execution["feature_artifact"], symbol, permit))
+                    == execution["feature"],
+                    "experimental feature evidence differs from order")
+            ensure_source(root, artifacts, execution["original"], "experimental_source")
+            witness = execution["quote_witness"]
+            expected = (witness["sequence"], instant(witness["event_at"]).value, witness["receipt"],
+                        witness["payload_sha256"], witness["observation_sha256"], "observed")
+
+            def includes_quote(path):
+                with open_sealed(path) as journal:
+                    binding = collector_binding(journal)
+                    if any(binding[k] != permit["collector"][k] for k in ("source", "generation")):
+                        return False
+                    row = journal.execute("""SELECT o.sequence,o.event,o.receipt,r.payload,o.hash,m.quality
+                        FROM quote_members m JOIN observations o ON m.observation=o.sequence
+                        JOIN receipts r ON o.receipt=r.id WHERE m.poll=? AND m.symbol=?""",
+                                          (witness["poll_receipt"], symbol)).fetchone()
+                    return row == expected
+
+            require(any(includes_quote(path) for path in collector_paths), "experimental quote receipt coverage missing")
+        require(set(attempts) == represented and len(permits) == len(attempts),
+                "experimental permit histories are incomplete")
+    return {"attempts": len(attempts), "revocations": revoked} if attempts or revoked else None
