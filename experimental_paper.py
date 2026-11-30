@@ -188,8 +188,24 @@ class ExperimentalPaperExecutor(StrategyExecutor):
     def _send_order(self, cid, symbol, side, qty, lot, gap, limit):
         return self.b.submit_order(cid, symbol, side, qty, Decimal(limit) if limit is not None else None)
 
-    def _at_wire_boundary(self, method, identity, payload, holdings, orders):
+    def _retain_wire_account(self, account):
+        equity = amt(account["equity"], True)
+        available = min(amt(account["buying_power"]), amt(account["cash"]))
+        with db(self.path, True) as c:
+            require(self._fence_current(c) and get(c, "snapshot") == "ok"
+                    and 0 <= age(get(c, "sync_at"), self.clock()) <= 30, "uncertain wire ownership")
+            # Apply the latest broker observation before evaluating sizing. An
+            # intervening balance improvement cannot enlarge this reservation.
+            put(c, "peak", max(amt(get(c, "peak"), True), equity))
+            self._broker_risk_halts(c, equity, self._now())
+            put(c, "equity", min(amt(get(c, "equity"), True), equity))
+            put(c, "buying_power", min(amt(get(c, "buying_power")), available))
+
+    def _at_wire_boundary(self, method, identity, payload, holdings, orders, account):
         self.authority.qualification()
+        if method == "POST" and payload["side"] == "buy":
+            # Loss latches survive a later refusal of the permit or order.
+            self._retain_wire_account(account)
         with db(self.path) as c:
             require(self._fence_current(c) and get(c, "snapshot") == "ok"
                     and 0 <= age(get(c, "sync_at"), self.clock()) <= 30, "uncertain wire ownership")
@@ -275,9 +291,12 @@ class ExperimentalPaperExecutor(StrategyExecutor):
             active = permit and allows_entry(c, permit, at)
             halted = self._risk_halted(c)
             pending = c.execute(f"SELECT id,lot,side FROM intents WHERE state NOT IN {TERMINAL_SQL}").fetchall()
-            if len(lots) > 1 or any(not self._owned_terms(c, r["lot"]) for r in pending) or any(
-                    not self._owned_terms(c, lot["id"]) for lot in lots):
+            lot_ids = {row["lot"] for row in pending} | {row["id"] for row in lots}
+            owners = [self._owned_terms(c, identity) for identity in lot_ids]
+            if len(lots) > 1 or any(owner is None for owner in owners):
                 return self._report("unresolved_order_or_position_ownership", exposure=True)
+            if active and any(json.loads(owner["manifest"])["permit"] != digest(permit) for owner in owners):
+                active = False
         try:
             opened, close = regular_window(at.astimezone(NEW_YORK).date().isoformat())
         except ValueError:

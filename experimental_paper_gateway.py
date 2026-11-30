@@ -73,6 +73,7 @@ class ExperimentalPaperGateway(AlpacaPaper):
         if (broker_clock["is_open"] is not True or abs((now - broker_at).total_seconds()) > 2
                 or not opened <= min(now, broker_at) <= max(now, broker_at) < close):
             raise ValueError("regular paper market clock unavailable")
+        return account
 
     def _write(self, method, suffix, payload, identity):
         config = self.s.alpaca
@@ -82,11 +83,11 @@ class ExperimentalPaperGateway(AlpacaPaper):
                             or (method == "DELETE" and re.fullmatch(r"[a-zA-Z0-9-]{1,64}", identity)
                                 and suffix == "/" + identity and payload is None))):
                 raise ValueError("invalid paper write route")
-            self._account_and_clock(cancel=method == "DELETE")
+            account = self._account_and_clock(cancel=method == "DELETE")
             holdings = self.holdings()
             orders = self.get_active_orders()
             # Recheck after all network reads, immediately before constructing a write.
-            self._authorize(method, identity, payload, holdings, orders)
+            self._authorize(method, identity, payload, holdings, orders, account)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, DecimalException, SubprocessError) as exc:
             raise DispatchRefused("experimental paper write refused before transport") from exc
         request = Request(PAPER_ORIGIN + "/v2/orders" + suffix, method=method,
