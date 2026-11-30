@@ -36,7 +36,9 @@ def require_installed_writer(path):
         attributes = path.stat()
         if (status["files"].get(str(path)) != [attributes.st_dev, attributes.st_ino]
                 or status["state"] != "ready" or status["attempt"] != os.environ["PHOENIX_RECOVERY_ATTEMPT"]
-                or str(status["generation"]) != os.environ["PHOENIX_RECOVERY_GENERATION"]):
+                or str(status["generation"]) != os.environ["PHOENIX_RECOVERY_GENERATION"]
+                or (status.get("format") == "phoenix-managed-recovery/v3"
+                    and status.get("admitted_revision") != os.getenv("PHOENIX_REVISION"))):
             raise ValueError("recovery generation changed")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise PermissionError("protected SQLite writes require the installed recovery lease") from error

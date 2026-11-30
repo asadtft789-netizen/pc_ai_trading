@@ -152,5 +152,6 @@ with lease.operation():
             with patch.object(fixture.b, "entry_evidence", side_effect=revoke):
                 self.assertIsNone(executor._order(*args))
             with db(fixture.p) as c:
-                self.assertEqual(c.execute("select state from intents").fetchone()[0], "rejected_locally")
+                # The former writer cannot alter the never-dispatched reservation.
+                self.assertEqual(c.execute("select state from intents").fetchone()[0], "reserved_local")
             self.assertEqual(fixture.b.submits, [])

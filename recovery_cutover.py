@@ -60,11 +60,21 @@ def schema(connection):
 
 
 def inspect(stores, supervisor_path, *, sealed=False):
+    with closing(sqlite3.connect(uri(stores[FILES[0]], sealed=sealed), uri=True)) as c:
+        if c.execute("""SELECT 1 FROM experiment_records
+                       WHERE kind IN ('experimental_paper_permit/v1','experimental_paper_entry/v1',
+                                      'experimental_paper_revoked/v1')
+                       LIMIT 1""").fetchone():
+            raise ValueError("experimental permits and sources require managed v3 recovery")
+    return _inspect_bound_stores(stores, supervisor_path, sealed=sealed, research_guard=check_replay_coverage)
+
+
+def _inspect_bound_stores(stores, supervisor_path, *, sealed=False, research_guard=None):
     schemas, metadata, experiments, order_coverage = {}, {}, {}, {}
     for name, path in stores.items():
         with closing(sqlite3.connect(uri(path, sealed=sealed), uri=True)) as connection:
-            if name == FILES[1]:
-                check_replay_coverage(path, connection)
+            if name == FILES[1] and research_guard is not None:
+                research_guard(path, connection)
             verify(connection)
             schemas[name] = schema(connection)
             if name in FILES[:2]:
@@ -254,7 +264,7 @@ def statement(connection, table, query, where=""):
     return f"SELECT {query} FROM {table} {where}"
 
 
-def same_rows(before, after, *, protected=False, generation_advance=False, name=None):
+def same_rows(before, after, *, protected=False, generation_advance=False, name=None, include_sequences=False):
     with closing(sqlite3.connect(uri(before, sealed=True), uri=True)) as connection:
         connection.execute("ATTACH DATABASE ? AS current_store", (uri(after, sealed=protected),))
         if protected:
@@ -275,8 +285,8 @@ def same_rows(before, after, *, protected=False, generation_advance=False, name=
             else:
                 return
         else:
-            tables = connection.execute("""SELECT name FROM sqlite_schema
-                WHERE type='table' AND name NOT LIKE 'sqlite_%'""")
+            tables = connection.execute("""SELECT name FROM sqlite_schema WHERE type='table'
+                AND (name NOT LIKE 'sqlite_%' OR (? AND name='sqlite_sequence'))""", (include_sequences,))
             comparisons = [('"' + table.replace('"', '""') + '"', "*", "") for table, in tables]
             if generation_advance and name == FILES[0]:
                 comparisons.remove(('"meta"', "*", ""))
@@ -443,6 +453,10 @@ def advance_fence(control, supervisor, account):
         # The supervisor cannot read the research stores. Its authority state
         # and durable account registry are sufficient for this bounded step.
         registry = fence_root() / "accounts.sqlite"
+        if gate.get("format") == "phoenix-managed-recovery/v3":
+            visible = file_identities({"supervisor": supervisor, "registry": registry})
+            require(all(gate["source_files"].get(path) == identity for path, identity in visible.items()),
+                    "prepared v3 supervisor or registry identity changed")
         with closing(sqlite3.connect(uri(registry), uri=True)) as connection:
             host = connection.execute("SELECT generation,pending FROM ownership WHERE account=? AND ledger=? AND path=?",
                                       (covered["account"], covered["ledger"], str(supervisor.resolve()))).fetchone()

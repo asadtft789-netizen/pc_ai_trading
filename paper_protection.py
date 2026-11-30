@@ -88,7 +88,22 @@ def record_protective_exits(c, events):
             raise ProtectionMismatch('conflicting native execution')
 
 
-def verify_protection(path, broker, account, rows):
+def entry_stop_floor(c, lot, gap, parent):
+    fills = c.execute("""select i.id,f.price,f.qty from fills f join intents i on i.id=f.intent
+        where i.lot=? and i.side='buy' order by f.at,f.id""", (lot,))
+    total = basis = floor = Decimal(0)
+    for fill in fills:
+        if fill['id'] != parent:
+            raise ProtectionMismatch('protection_parent')
+        filled = amt(fill['qty'], True)
+        total += filled
+        basis += amt(fill['price'], True) * filled
+        stop, _ = protection_prices(basis / total, gap)
+        floor = max(floor, stop)
+    return total, floor
+
+
+def verify_protection(path, broker, account, rows, require_fence):
     """After ledger replay, compare every confirmed open lot with independent coverage."""
     try:
         evidence = tuple(broker.protection_snapshot())
@@ -109,17 +124,7 @@ def verify_protection(path, broker, account, rows):
                 _, target = protection_prices(amt(lot['basis'], True) / qty, gap)
                 # A subsequent partial entry at a lower basis cannot widen the
                 # stop. Derive the floor from confirmed entries even on restart.
-                fills = c.execute("""select i.id,f.price,f.qty from fills f join intents i on i.id=f.intent
-                    where i.lot=? and i.side='buy' order by f.at,f.id""", (lot['id'],))
-                total = basis = stop_floor = Decimal(0)
-                for fill in fills:
-                    if fill['id'] != item.parent:
-                        raise ProtectionMismatch('protection_parent')
-                    filled = amt(fill['qty'], True)
-                    total += filled
-                    basis += amt(fill['price'], True) * filled
-                    stop, _ = protection_prices(basis / total, gap)
-                    stop_floor = max(stop_floor, stop)
+                total, stop_floor = entry_stop_floor(c, lot['id'], gap, item.parent)
                 if (total < qty or not item.parent or item.account != account or item.symbol != lot['symbol']
                         or item.reduce_only_oco is not True or item.quantity != qty
                         or item.stop != stop_floor or item.target != target or item.stop >= item.target):
@@ -128,11 +133,13 @@ def verify_protection(path, broker, account, rows):
         allowed = {'protection_count', 'protection_identity', 'protection_parent', 'protection_terms'}
         reason = str(exc) if type(exc) is ProtectionMismatch and str(exc) in allowed else 'protection_unavailable'
         with db(path, True) as c:
+            require_fence(c)
             put(c, 'protection_status', 'unknown')
             put(c, 'protection_incident', reason)
             put(c, 'protection_incident_at', now())
         raise ProtectionMismatch('protection observation failed') from exc
     with db(path, True) as c:
+        require_fence(c)
         put(c, 'protection_status', 'verified')
         put(c, 'protection_at', now())
     return {item.lot: (item.stop, item.target) for item in evidence}

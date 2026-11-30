@@ -72,7 +72,9 @@ class Fake(OfflinePaperTransport):
 
     def submit(self, cid, symbol, side, qty):
         self.submits.append(cid)
-        self.orders[cid] = N(id='order' + str(len(self.submits)), client_order_id=cid, symbol=symbol, side=side, filled_qty='0', status='new', qty=qty)
+        self.orders[cid] = N(id='order' + str(len(self.submits)), client_order_id=cid, symbol=symbol,
+                             asset_id='asset-' + symbol, side=side, filled_qty='0', status='new', qty=qty,
+                             limit_price=self.attachments[cid][2] if side == 'buy' else None)
         return self.orders[cid]
 
     def submit_protected(self, cid, symbol, qty, lot, gap, limit_price):

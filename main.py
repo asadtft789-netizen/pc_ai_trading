@@ -239,7 +239,18 @@ def run_role(args, s, path):
     else:
         from executor import StrategyExecutor, AlpacaPaper
         from transfer_service import configured_supervisor
-        adapter = StrategyExecutor(path, AlpacaPaper(s), s)
+        from experimental_paper_authority import PROFILE
+        profile = os.getenv("PHOENIX_EXECUTION_PROFILE")
+        if profile == PROFILE:
+            from experimental_paper import ExperimentalPaperExecutor, UNAVAILABLE
+            try:
+                adapter = ExperimentalPaperExecutor(path, s)
+            except UNAVAILABLE:
+                raise SystemExit("Experimental paper admission is unavailable. Supervisor dispatch remains closed.") from None
+        elif not profile:
+            adapter = StrategyExecutor(path, AlpacaPaper(s), s)
+        else:
+            raise SystemExit("Unknown execution profile. Supervisor dispatch remains closed.")
         transfer = configured_supervisor(adapter)
 
         def tick():

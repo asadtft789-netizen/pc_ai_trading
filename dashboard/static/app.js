@@ -106,6 +106,9 @@ async function loadHealth() {
   const fields = [
     ["Supervisor heartbeat", h.supervisor_liveness],
     ["Broker reconciliation", h.reconciliation_freshness + " / " + h.snapshot],
+    ["Strict paper dispatch", h.paper_pilot?.dispatch ?? "Unknown"],
+    ["Experimental paper", h.experimental_paper?.state ?? "Disabled"],
+    ["Experimental paper exposure", h.experimental_paper?.exposure ?? "Unknown"],
     ["Broker observation", h.broker_observation_freshness + " / " + (broker.observed_at ?? "Unknown")],
     ["Paper account equity", broker.equity ?? "Unknown"],
     ["Available buying power", broker.available_buying_power ?? "Unknown"],
@@ -116,6 +119,16 @@ async function loadHealth() {
       o => [o.symbol ?? "Unknown symbol", o.side ?? "unknown side", o.state].join(" "))],
     ["Local pending orders", listItems(h.local_open_orders, o => o.symbol + " " + o.side + " " + o.qty + " (" + o.state + ")")],
     ["Uncertain local orders", h.uncertain_orders],
+    ["Recent local order journal", listItems(h.recent_order_journal, o => [
+      o.symbol + " " + o.side + " (" + o.state + ")",
+      o.dispatch_recorded ? "dispatch intent recorded" : "no dispatch intent recorded",
+      o.acknowledgement_recorded ? "acknowledgement recorded" :
+        o.broker_order_identified ? "broker order identified" : "broker order unidentified",
+      o.confirmed_fill_count + " confirmed fills",
+      o.unknown_fee_count + " unknown fees",
+    ].join(" / "))],
+    ["Position protection", h.risk?.position_protection ?? "Unknown"],
+    ["Broker protection confirmed", h.experimental_paper?.profile ? "No" : "Unknown"],
     ["Research heartbeat", h.research_liveness],
     ["Learning receipt sequence", h.learning_sequence],
     ["Learning campaign", learning.campaign ?? "Unknown"],

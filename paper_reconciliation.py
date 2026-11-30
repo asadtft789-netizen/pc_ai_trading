@@ -25,6 +25,7 @@ class MismatchReason(str, Enum):
     OPEN_ORDER_SET_MISMATCH = 'open_order_set_mismatch'
     EXECUTION_LIMIT_BREACH = 'execution_limit_breach'
     SNAPSHOT_EXPIRED = 'snapshot_expired'
+    SUPERVISOR_FENCE_CHANGED = 'supervisor_fence_changed'
 
 
 class ReconciliationMismatch(ValueError):
@@ -49,17 +50,26 @@ def orders_to_check(c, pending, activities):
     return result
 
 
-def read_order(broker, intent):
-    order = broker.lookup(intent['id'])
-    state = str(getattr(order.status, 'value', order.status)).lower()
+def verify_order_identity(order, intent, terms):
     side = str(getattr(order.side, 'value', order.side)).lower()
-    quantity = amt(order.qty, True)
-    filled = amt(order.filled_qty)
-    if (not isinstance(order.id, str) or not order.id or order.client_order_id != intent['id']
+    if (not isinstance(order.id, str) or not order.id.strip() or order.client_order_id != intent['id']
             or order.symbol != intent['symbol'] or side != intent['side']
-            or quantity != amt(intent['qty'], True)
-            or intent['broker'] and intent['broker'] != order.id):
+            or amt(order.qty, True) != amt(intent['qty'], True)
+            or intent['broker'] and intent['broker'] != order.id
+            or terms and getattr(order, 'asset_id', None) != terms['asset_id']):
         raise ReconciliationMismatch(MismatchReason.ORDER_IDENTITY_MISMATCH)
+    if terms and terms['limit_price'] is not None:
+        limit = getattr(order, 'limit_price', None)
+        if limit is None or amt(limit, True) != amt(terms['limit_price'], True):
+            raise ReconciliationMismatch(MismatchReason.ORDER_IDENTITY_MISMATCH)
+
+
+def read_order(broker, intent, terms):
+    order = broker.lookup(intent['id'])
+    verify_order_identity(order, intent, terms)
+    state = str(getattr(order.status, 'value', order.status)).lower()
+    quantity = amt(intent['qty'], True)
+    filled = amt(order.filled_qty)
     if state not in BROKER_STATES:
         raise ReconciliationMismatch(MismatchReason.UNSUPPORTED_ORDER_STATE)
     if (filled > quantity or (state == 'filled') != (filled == quantity)

@@ -201,12 +201,19 @@ def _unsuccessful(c, origin, scope, input_id, lane):
 def _context(c, origin, scope):
     # A paper outcome can motivate a historical question. It always keeps its own evidence identity.
     origins = ('historical', 'paper', 'shadow') if origin == 'historical' else (origin,)
+    from research_outcomes import paper_evidence_subject, paper_question_is_active
+
     lessons, questions = [], []
     for source in origins:
+        private_paper = source == 'paper' and get(c, 'state_role') == 'research'
         for row in retrieve(c, source, scope, limit=6):
-            lessons.append(dict(origin=source, subject=row['subject'], status=row['status'],
-                                citations=[e['id'] for e in row['evidence']]))
-        questions.extend(open_questions(c, source, scope, 8))
+            citations = [e['id'] for e in row['evidence']
+                         if not private_paper or paper_evidence_subject(c, e['id'], scope)]
+            if citations or not private_paper:
+                lessons.append(dict(origin=source, subject=row['subject'],
+                                    status='observational' if private_paper else row['status'], citations=citations))
+        questions.extend(q for q in open_questions(c, source, scope, 8)
+                         if not private_paper or paper_question_is_active(c, q['id'], scope))
     return lessons, sorted(questions, key=lambda q: -q['priority'])
 
 

@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 import test_hourly as fixtures
 from config import Settings
+from dashboard.paper_view import read_view
 from data_ingestor import DataIngestor, EquityFeedUnavailable, require_research_environment
 from executor import StrategyExecutor
-from paper_store import db
+from paper_store import db, get, now, put
 
 
 class DispatchFaults(unittest.TestCase):
@@ -73,6 +74,69 @@ class DispatchFaults(unittest.TestCase):
         self.assertTrue(f.e.reconcile_trades()[1])
         self.assertEqual(self.intent(), (cid, f.b.orders[cid].id, 'new'))
         self.assertEqual(f.b.submits, [cid])
+
+    def test_foreign_instrument_in_ack_never_binds_the_broker_id(self):
+        f = self.fixture
+        send = f.b.submit_protected
+
+        def malformed_ack(*args):
+            response = copy(send(*args))
+            response.asset_id = 'foreign-instrument'
+            return response
+
+        with patch.object(f.b, 'submit_protected', side_effect=malformed_ack):
+            self.assertIsNone(self.enter())
+        cid, = f.b.submits
+        self.assertEqual(self.intent(), (cid, None, 'submission_unknown'))
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(self.intent(), (cid, f.b.orders[cid].id, 'new'))
+        self.assertEqual(f.b.submits, [cid])
+
+    def test_reconciliation_refuses_fill_after_writer_generation_changes(self):
+        f = self.fixture
+        order = self.enter()
+        cid = order.client_order_id
+        f.b.fill(cid, '.004', '100', now())
+
+        def revoke_in_lookup(_):
+            with db(f.p, True) as c:
+                put(c, 'writer_generation', f.e._fence.generation + 1)
+            return order
+
+        with patch.object(f.b, 'lookup', side_effect=revoke_in_lookup):
+            self.assertFalse(f.e.reconcile_trades()[1])
+        with db(f.p) as c:
+            self.assertEqual(c.execute('select count(*) from fills').fetchone()[0], 0)
+            self.assertEqual(get(c, 'snapshot_reason'), 'reconciled')
+        self.assertEqual(self.intent(), (cid, order.id, 'acknowledged'))
+        self.assertEqual(f.b.submits, [cid])
+
+    def test_journal_separates_dispatch_acknowledgement_lookup_fill_and_fee(self):
+        f = self.fixture
+        send = f.b.submit_protected
+
+        def accepted_without_ack(*args):
+            send(*args)
+            raise TimeoutError
+
+        def project():
+            health = read_view('health', path=f.p)
+            self.assertEqual(health['risk']['position_protection'], 'unverified')
+            row, = health['recent_order_journal']
+            return tuple(row[name] for name in ('state', 'dispatch_recorded', 'acknowledgement_recorded',
+                                               'broker_order_identified', 'confirmed_fill_count', 'unknown_fee_count'))
+
+        with patch.object(f.b, 'submit_protected', side_effect=accepted_without_ack):
+            self.assertIsNone(self.enter())
+        self.assertEqual(project(), ('submission_unknown', 1, 0, 0, 0, 0))
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('new', 1, 0, 1, 0, 0))
+        f.b.fill(f.b.submits[0], '.004', '100', now())
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('partially_filled', 1, 0, 1, 1, 1))
+        f.b.activity[0]['fee'] = '0.00'
+        self.assertTrue(f.e.reconcile_trades()[1])
+        self.assertEqual(project(), ('partially_filled', 1, 0, 1, 1, 0))
 
 
 class ResearchCredentials(unittest.TestCase):
