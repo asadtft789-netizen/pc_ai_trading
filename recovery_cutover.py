@@ -453,6 +453,10 @@ def advance_fence(control, supervisor, account):
         # The supervisor cannot read the research stores. Its authority state
         # and durable account registry are sufficient for this bounded step.
         registry = fence_root() / "accounts.sqlite"
+        if gate.get("format") == "phoenix-managed-recovery/v3":
+            visible = file_identities({"supervisor": supervisor, "registry": registry})
+            require(all(gate["source_files"].get(path) == identity for path, identity in visible.items()),
+                    "prepared v3 supervisor or registry identity changed")
         with closing(sqlite3.connect(uri(registry), uri=True)) as connection:
             host = connection.execute("SELECT generation,pending FROM ownership WHERE account=? AND ledger=? AND path=?",
                                       (covered["account"], covered["ledger"], str(supervisor.resolve()))).fetchone()

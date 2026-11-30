@@ -29,6 +29,7 @@ jobs:
         run: |
           python offline_suite.py handoffs.v21_replay_closeout_findings handoffs.v21_discovery_scheduler_review handoffs.v21_legacy_diagnostics_review handoffs.v2_learning_independent handoffs.v2_experience_independent handoffs.paper_pilot_authority_review
           python offline_suite.py handoffs.paper_pilot_source_review handoffs.paper_pilot_writer_review handoffs.paper_pilot_learning_review
+          python offline_suite.py handoffs.experimental_paper_independent_probes
           PYTHONPATH=. python handoffs/v21_source_integrity_review.py
           PYTHONPATH=. python handoffs/v21_discovery_scheduler_review.py --characterize
       - run: bash -n deploy/phoenix/phoenix-control

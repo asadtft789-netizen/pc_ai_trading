@@ -574,7 +574,7 @@ class StrategyExecutor:
     def _cancel_remainder(self, lot):
         """A confirmed partial fill belongs to the lot even if cancel races another fill."""
         with db(self.path) as c:
-            entries = c.execute(f"""select id, broker, symbol from intents
+            entries = c.execute(f"""select id, broker, symbol, state from intents
                     where lot=? and side='buy' and state not in {TERMINAL_SQL}""", (lot['id'],)).fetchall()
         if not entries:
             return True
@@ -603,6 +603,17 @@ class StrategyExecutor:
             put(c, 'cancel_requested_' + entry['id'], self._now())
         try:
             cancel(entry['broker'])
+        except DispatchRefused:
+            # This exception proves the transport was never invoked. Retain
+            # the transition history and let a later reconciliation decide.
+            with db(self.path, True) as c:
+                if self._fence_current(c):
+                    restored = c.execute("""update intents set state=?
+                        where id=? and broker=? and state='cancel_requested'""",
+                        (entry['state'], entry['id'], entry['broker']))
+                    if restored.rowcount == 1:
+                        c.execute('delete from meta where k=?', ('cancel_requested_' + entry['id'],))
+            return False
         except Exception:
             return False
         # A cancel acknowledgement only confirms receipt. Actual fills and terminal status decide.

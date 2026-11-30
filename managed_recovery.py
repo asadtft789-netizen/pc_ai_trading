@@ -36,9 +36,15 @@ def regular(path):
     return info
 
 
-def load_json(path, maximum):
-    require(regular(path).st_size <= maximum, "archive metadata exceeds its bound")
-    return json.loads(path.read_bytes())
+def load_pinned_json(path, maximum, pin, mismatch):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o022
+                and info.st_size <= maximum, "archive metadata is unsafe or exceeds its bound")
+        raw = stream.read(maximum + 1)
+    require(len(raw) <= maximum and HEX.fullmatch(pin) and sha256(raw).hexdigest() == pin, mismatch)
+    return json.loads(raw)
 
 
 def read_plan(path, pin):
@@ -144,9 +150,8 @@ def verify_publications(root):
 
 def load_archive(root, terminal_pin):
     require(root.is_dir() and not root.is_symlink(), "terminal archive directory required")
-    manifest = load_json(root / "manifest.json", 4 * 1024**2)
-    require(HEX.fullmatch(terminal_pin) and digest(root / "manifest.json") == terminal_pin,
-            "independent terminal pin mismatch")
+    manifest = load_pinned_json(root / "manifest.json", 4 * 1024**2, terminal_pin,
+                                "independent terminal pin mismatch")
     require(manifest.get("format") == FORMAT and set(manifest["files"]) == set(STORES),
             "unsupported managed archive format")
     plan = read_plan(root / "plan.json", manifest["plan_pin"])
@@ -278,9 +283,8 @@ def admit_surviving(control, stores, inbox, terminal, pin, compatibility, compat
         identities = recovery.file_identities(stores)
         require(gate["attempt"] == manifest["attempt"] and gate["source_files"] == identities == manifest["source_files"],
                 "surviving v3 store identities changed")
-        require(HEX.fullmatch(compatibility_pin) and digest(compatibility) == compatibility_pin,
-                "independent forward and rollback inventory pin missing")
-        accepted = load_json(compatibility, MAX_PLAN)
+        accepted = load_pinned_json(compatibility, MAX_PLAN, compatibility_pin,
+                                    "independent forward and rollback inventory pin missing")
         core = manifest["state"]["core"]
         schemas = {**core["schemas"], **manifest["state"]["extra_schemas"]}
         require(set(accepted) == {"attempt", "revision", "rollback_revision", "forward", "rollback"}
