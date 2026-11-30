@@ -1,0 +1,44 @@
+[Unit]
+Description=Phoenix independently scoped market-data collection
+# The operator supplies an externally enforced hostname-aware egress policy.
+ConditionPathExists=/run/netns/phoenix-md-reviewed
+ConditionPathExists=/etc/phoenix-market-data/approved
+
+[Service]
+Type=simple
+User=phoenix-md
+Group=phoenix-md
+SupplementaryGroups=phoenix-md-read
+WorkingDirectory=/opt/phoenix/current
+EnvironmentFile=/etc/phoenix-market-data/feed.env
+Environment=PYTHON_DOTENV_DISABLED=1
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+UnsetEnvironment=ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY PHOENIX_PAPER_ACCOUNT_ID
+NetworkNamespacePath=/run/netns/phoenix-md-reviewed
+ExecStart=/opt/phoenix/current/venv/bin/python -B -m market_data_collector run --journal /srv/phoenix-market-data/private/collector.sqlite --inbox /srv/phoenix-market-data/inbox --credentials /srv/phoenix-market-data/private/alpaca-data.json --feed ${PHOENIX_DATA_FEED}
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix -/var/backups/phoenix -/srv/phoenix-v2-lab
+ReadWritePaths=/srv/phoenix-market-data/private /srv/phoenix-market-data/inbox
+LogNamespace=phoenix
+CPUQuota=30%
+CPUWeight=15
+IOWeight=15
+Nice=15
+MemoryHigh=128M
+MemoryMax=192M
+MemorySwapMax=0
+TasksMax=12
+Restart=on-failure
+RestartSec=30s
+RestartPreventExitStatus=2

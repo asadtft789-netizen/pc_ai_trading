@@ -60,11 +60,15 @@ def schema(connection):
 
 
 def inspect(stores, supervisor_path, *, sealed=False):
+    return _inspect_bound_stores(stores, supervisor_path, sealed=sealed, research_guard=check_replay_coverage)
+
+
+def _inspect_bound_stores(stores, supervisor_path, *, sealed=False, research_guard=None):
     schemas, metadata, experiments, order_coverage = {}, {}, {}, {}
     for name, path in stores.items():
         with closing(sqlite3.connect(uri(path, sealed=sealed), uri=True)) as connection:
-            if name == FILES[1]:
-                check_replay_coverage(path, connection)
+            if name == FILES[1] and research_guard is not None:
+                research_guard(path, connection)
             verify(connection)
             schemas[name] = schema(connection)
             if name in FILES[:2]:

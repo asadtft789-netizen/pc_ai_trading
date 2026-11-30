@@ -99,6 +99,20 @@ with (root / 'lock').open('rb') as probe:
 """
 os.execv(sys.executable, [sys.executable, "-c", code, str(control), str(holder)])
 PYTHON
+systemd-sysusers "$units/collector/phoenix-market-data.conf"
+collector="$work/collector"
+install -d -o root -g root -m 0755 "$collector"
+install -d -o phoenix-md -g phoenix-md -m 0700 "$collector/private"
+install -d -o phoenix-md -g phoenix-md-read -m 2750 "$collector/inbox"
+runuser -u phoenix-md -- sh -c 'umask 027; printf "{}" > "$1/fixture.json"' sh "$collector/inbox"
+install -m 0400 -o phoenix-md -g phoenix-md /dev/null "$collector/private/credentials.json"
+runuser -u phoenix-research -g phoenix-research -G phoenix-md-read -- test -r "$collector/inbox/fixture.json"
+runuser -u phoenix-research -g phoenix-research -G phoenix-md-read -- test ! -w "$collector/inbox"
+runuser -u phoenix-research -g phoenix-research -G phoenix-md-read -- test ! -w "$collector/inbox/fixture.json"
+runuser -u phoenix-research -g phoenix-research -G phoenix-md-read -- test ! -r "$collector/private/credentials.json"
+runuser -u phoenix-dashboard -- test ! -x "$collector/inbox"
+runuser -u phoenix-md -- test ! -r "$credentials"
+runuser -u phoenix-md -- test ! -w "${supervisor%/*}"
 touch "${supervisor%/*}/stop"
 wait "$child"
 child=
