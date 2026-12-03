@@ -454,7 +454,7 @@ except ssl.SSLError:
 for host in (broker, 'api.alpaca.markets', 'example.com'):
     require(request('GET', quote, {'Host': host}) == (421, None), 'A foreign HTTP Host reached upstream')
 for path in ('/v2/account', '/v2/orders', 'https://paper-api.alpaca.markets/v2/account'):
-    require(request('GET', path) == (400, None), 'A forbidden target reached upstream')
+    require(request('GET', path, {'Host': data}) == (400, None), 'A forbidden target reached upstream')
 for method in ('POST', 'CONNECT'):
     require(request(method, quote) == (501, None), 'A forbidden method reached upstream')
 print('PASS: TLS-verified data origin; broker SNI and Host, foreign DNS, direct IP, foreign methods and routes denied.')
