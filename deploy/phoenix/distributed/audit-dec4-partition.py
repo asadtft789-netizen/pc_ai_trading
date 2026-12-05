@@ -65,7 +65,10 @@ def read_json(path):
     after = info(path)
     if attrs(before) != attrs(after):
         raise ValueError('metadata changed during inspection')
-    return json.loads(raw), sha256(raw).hexdigest()
+    content = json.loads(raw)
+    if not isinstance(content, dict):
+        raise ValueError('expected structured custody metadata')
+    return content, sha256(raw).hexdigest()
 
 
 def attrs(row):
@@ -323,10 +326,31 @@ def extra_pins(path):
         target = Path(file)
         if not HEX.fullmatch(pin) or not target.is_absolute() or target in pins or len(pins) >= 96:
             raise ValueError('invalid optional custody inventory line')
-        if target.name != MANIFEST and target.suffix not in ('.db', '.sqlite', '.sqlite3'):
-            raise ValueError('only exact detached SQLite files and manifests may be supplied')
+        if target.name not in (MANIFEST, 'development.json') and target.suffix not in ('.db', '.sqlite', '.sqlite3'):
+            raise ValueError('only exact SQLite files, custody manifests and development declarations are accepted')
         pins[target] = pin
     return pins, 'supplied'
+
+
+def distributed_declaration(path, pins):
+    if not path.exists() and not path.is_symlink():
+        return {'state': 'missing_at_observation'}
+    try:
+        description, actual = read_json(path)
+        file = info(path)
+        if (not isinstance(description.get('development'), list) or description.get('source') != 'alpaca-iex-raw-v1'
+                or description.get('version') != 'phoenix-distributed-admission/v1'
+                or not isinstance(description.get('generation'), str) or not re.fullmatch('[0-9a-f]{32}', description['generation'])
+                or type(description.get('after')) is not int or description['after'] < 0
+                or file.st_uid != 0 or file.st_mode & 0o022):
+            raise ValueError('invalid declaration scope, format, or write protection')
+        if path in pins and pins[path] != actual:
+            raise ValueError('declaration differs from independent custody pin')
+        return {'state': 'present', 'sha256': actual, 'matches_independent_pin': path in pins,
+                'names_target_day': DAY in description['development'],
+                'source_generation': description['generation'], 'starting_offset': description['after']}
+    except (OSError, ValueError, TypeError) as exc:
+        return {'state': 'unknown', 'reason': str(exc)}
 
 
 def main():
@@ -381,7 +405,7 @@ def main():
                 sibling = path.parent / member
                 if sibling.exists() or sibling.is_symlink():
                     candidates.setdefault(sibling, 'custodian_supplied_manifest_copy')
-        else:
+        elif path.name != 'development.json':
             candidates.setdefault(path, 'custodian_supplied_ledger_copy')
     root_results = {}
     for root, category in roots.items():
@@ -400,6 +424,7 @@ def main():
     print(json.dumps({'host': args.host, 'session': KEY, 'finished_at_utc': utc(),
                       'scope': 'independent per-file observations; no partition clearance decision',
                       'services': services, 'managed_recovery_metadata': gate, 'custody_pin_inventory': pin_state,
+                      'distributed_declaration': distributed_declaration(Path('/etc/phoenix-dist-approvals/development.json'), pins),
                       'archive_roots': root_results, 'copies': scans, 'candidate_count': len(candidates),
                       'unscanned_candidates_by_limit': max(0, len(candidates) - len(scans))}, indent=2, sort_keys=True))
 
