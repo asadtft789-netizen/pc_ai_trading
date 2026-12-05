@@ -1,0 +1,66 @@
+# December 4 equity partition custody
+
+**Disposition for `equity/2026-12-04` is HOLD.** Agent 4 verified the collector archive and found the V2.2 receiver uninitialized, as reported by the owner. That establishes source custody and receiver status. The reviewed project history identifies the statistical register and possible stores. It contains no authenticated record establishing that December 4 was cleared or that no authoritative register was ever provisioned. Neither host's private state or off-host recovery history was directly available to this review. The following operator query and custody reconciliation are needed before an owner disposition. F16 remains active.
+
+## Trace from deployment to statistical authority
+
+| Record | Store or artifact | Evidentiary weight |
+| --- | --- | --- |
+| November 27 read-only inventory and subsequent private audit | Server 1 legacy checkout `/home/ubuntu/pc_ai_trading`, defaults `data/hourly-paper.sqlite` and `data/memory.sqlite`, learning sidecar `data/learning_loop.sqlite`, plus any actual legacy `PAPER_DB` override. Detached audit `/home/ubuntu/phoenix-audit-20261129-113233`. | Reported checkout `5a5773643e2690b0a301b11aa079781a05ec9e89` predates the register. The inventory did not authenticate the loaded source. Legacy definitions, trials, and diagnostics do not prove a partition disposition. Inspect the detached copies for schema or later migration and trace their custody. [Legacy deployment inventory](../../../DEPLOYMENT.md) · [Legacy quarantine rules](../../../handoffs/FINAL_LEARNING_CLOSEOUT.md#import-the-oracle-audit-into-the-diagnostic-domain) |
+| Statistical implementation and pre-split authority | Commit `7febbe3` introduced `experiment_records` and the historical and prospective registrars. Potential prior managed shared ledger `/var/lib/phoenix/state/operational.sqlite`, its preserved originals and any authenticated historical `experiment_cli.py --db` target. | The CLI permits an explicit existing operational DB. Shell checkout and service paths do not inventory every historical invocation. A registered campaign needs a genuine enrolled dataset and an immutable prospective registration with its budget row. `paper_store.init` creates the table even in a fixture or an empty newly initialized store. [Registration contract](../../../handoffs/STATISTICAL_INTEGRATION.md) · [Registry implementation](../../../campaign_registry.py) |
+| Managed private roles | `/var/lib/phoenix/research/research.sqlite` for research/development authority and `/var/lib/phoenix/authorization/operational.sqlite` for supervisor eligibility and activation authority. Inspect both hosts if present, plus effective `PAPER_DB`, `PHOENIX_RESEARCH_DB` or `PHOENIX_SUPERVISOR_DB` paths where they differ. | The research guard checks its local ledger. The supervisor's statistical eligibility check uses the supervisor ledger. Verify owner, lineage and `recovery/status.json` admitted file identities. The runbook's first-install example uses a disposable fixture. The project’s later report of a managed release and backup restore does not identify the participating statistical ledgers or any December 4 records. [Private-state contract](../../../coordination/EXECUTION_STATE_CONTRACT.md) · [First-install drill](../OPERATOR_HANDOVER.md) |
+| Backups, migrated originals and restored copies | `/var/backups/phoenix/*/research.sqlite` and `supervisor.sqlite` in v2/v3; v1 bound-pair `operational.sqlite`; role `backups/` directories; preserved `originals/` from cutover and `terminal`/`staging` from the recovery gate. Also ask for independently retained phone/off-host originals and any restored SQLite copies in other locations. | v2 and v3 bind file hashes, record digests and ledger IDs. A verified manifest and isolated restore prove preservation only to their known boundary. An earlier clean archive leaves later commitments and other historical stores unresolved. The learning sidecar, the account fence `accounts.sqlite`, and transfer receipts corroborate recovery lineage but are separate from the partition register. [Pair and cutover recovery](../../../RECOVERY.md) · [V3 archive](../MANAGED_RECOVERY_V3.md) |
+| Synthetic and isolated development | `/srv/phoenix-v2-lab/session/store/research.sqlite` is the synthetic lab. `/srv/phoenix-v2-lab/equity-intake/research.sqlite` and `/srv/phoenix-v2-lab/retained-replay/research.sqlite` are separate pilots. `/home/opc/phoenix-research-2ab813f` is an older rescue workspace whose databases require lineage review. | Lab tables and registrations are scoped to their test or pilot. An owner-approved genuine pilot record can still establish **earlier inspection or conflicting exposure**. Preserve it for the statistical reviewer. A venv and a scratch registration do not establish managed authority. [Synthetic and pilot paths](../FINAL_RUNTIME_HANDOVER.md) |
+| Collector and distributed receiver | Server 1 `/srv/phoenix-market-data/private/collector.sqlite` and its verified originals. Server 2 `/srv/phoenix-dist/research/research.sqlite` plus reviewed declaration at `/etc/phoenix-dist-approvals/development.json` and independent page pins. | Collector minutes and quote receipts do not contain `experiment_records` partition authority. An uninitialized receiver has no admitted cursor. V2.2 can record a development partition only from an independently pinned declaration and verified source page. The V2.2.2 receipt diagnostics are separate from the December 4 benchmark, whose runbook explicitly requires a sealed **admitted** research ledger. [V2.2 intake contract](INSTALL.md) · [V2.2.2 receipt procedure](https://github.com/asadtft789-netizen/pc_ai_trading/blob/be8cfb4/deploy/phoenix/distributed/RECEIPT_AWARE_UPDATE.md) |
+
+The four checks are on `experiment_records`: exact `partition/equity/2026-12-04` (`role` of `development` or `reserved`); exact `consumption/equity/2026-12-04` (dataset and holdout family); every equity `dataset.reserve[]` containing the date; and every frozen equity `campaign.calendar[]` containing the date, even for a closed, missed or never-executed campaign. `budget` rows linked to those campaign IDs corroborate preregistration. The 2026 budget count and `meta.development_reserved/2026-12-04` are separate counters and supply no equity clearance. Existing immutable protected rows, conflicting roles, or missing authoritative coverage keep this date held.
+
+## One Termux paste for both hosts
+
+Use the existing verified host-key file and authorized SSH keys. The script downloads and verifies a fixed auditor, runs it through existing SSH and `sudo -n`, and saves the two private inventories under Termux home. It does not run SQLite against the source files. It reads bounded stable main/WAL bytes into host-local private scratch and only queries that copy. It touches no collector data, starts no service and runs no infrastructure tests. A busy or changing store, unavailable SSH/sudo, corrupt row, or truncated scan is `unknown`, never a zero result. The two hosts and multiple files are observed separately.
+
+```bash
+(
+set -euo pipefail
+umask 077
+known=${PHOENIX_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
+test -r "$known"
+out=$(mktemp -d "$HOME/phoenix-dec4.XXXXXXXX")
+audit="$out/audit.py"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/asadtft789-netizen/pc_ai_trading/8f55835dfc4807b04507e3df8a1a087e474f8bd5/deploy/phoenix/distributed/audit-dec4-partition.py \
+  -o "$audit"
+printf '%s  %s\n' 4a630d848bc9ba5bcb4b5cb18419fd5e8176cc6b12a9eb13223198b0a37c3954 "$audit" | sha256sum -c -
+run_audit() {
+  local host=$1 login=$2
+  if ssh -T -p 22 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+      -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o ConnectTimeout=8 "$login" \
+      "sudo -n /usr/bin/python3 -IB - $host" < "$audit" > "$out/$host.partial" 2> "$out/$host.errors"; then
+    mv -- "$out/$host.partial" "$out/$host.json"
+    printf 'Saved %s\n' "$out/$host.json"
+  else
+    printf 'UNKNOWN for %s. Inspect private %s\n' "$host" "$out/$host.errors" >&2
+  fi
+}
+run_audit vcn-trading ubuntu@129.151.146.152
+run_audit phoenix-rescue-v2 opc@51.170.86.71
+)
+```
+
+The known-hosts file must contain the independently verified entries under these addresses. Keep the output private. The optional `/root/phoenix-dec4-custody.tsv` on either host may list additional detached SQLite files, `manifest.json` files, or the active independently pinned `development.json` from the actual custodian, one line of `LOWERCASE_SHA256<TAB>ABSOLUTE_PATH` per artifact, root-owned mode `0600`. Only include pins already held independently. If the file is absent the script still queries the standard routes and labels its output accordingly. `archive.manifest_matches_independent_pin=false` means the script checked a locally described archive only. A digest match for one manifest or SQLite file does not establish continuous custody. To fill archive gaps, include the independently retrieved copies without moving any original. Review any unusual inactive unit override, legacy launcher, Windows/development registration record or `experiment_cli.py --db` path separately. No database discovered under a historical workspace should be promoted solely by filename.
+
+Interpret `queried` with `partition: []` and no other hits as no matching records **in that observed copy**. `register_schema_absent` has `null` fields and is evidence about its schema only. `missing_at_observation` records filesystem absence at inspection. Review the admitted identity, aggregate equity partition/campaign counts, artifact pins, and archive windows together. Refer any genuine protected hit, missing period, missing evidence root or conflicting authority to Agent 4 and the owner. A negative query can support a custody conclusion only when the owner can account for all authoritative stores and later records.
+
+## Owner-verifiable custodian statement
+
+Draft for verification and dating by the owner. Keep it private alongside the inventories and custody records.
+
+> I checked the deployment, registration, migration, restore and off-host custody records for both hosts through [UTC cutoff], including [store identities, backup pins and coverage intervals]. The collector archive establishes the retained market observations, and the distributed receiver was uninitialized at [verified time]. For `equity/2026-12-04`, the existing ledgers and retained copies returned [exact partition], [consumption], [dataset reservation], and [prospective calendar and budget results]. The documented legacy revision predates the partition registry. [Identify any schema-only, synthetic or isolated test registers.] The following coverage remains unavailable or unverified: [list gaps]. This record grants no December 4 development authority and makes no change to F16.
+
+Only if the owner can verify complete custody **and affirm that no genuine registry was provisioned or used**, add: “Through the cutoff above, I found no production or research ledger that had been designated and populated as an authoritative equity partition register, and I confirm no genuine equity reservation, consumption or prospective campaign was issued outside the inventoried records.” If only the schema was initialized, describe that initialization precisely. If custody is incomplete, record “historical authority unresolved” and leave the optional negative sentence out. No person has signed either statement in this work.
+
+## Separately reviewed future registration if authority stays unresolved
+
+1. Preserve December 4 and every pre-boundary unknown session, old ledgers, page pins and exports as held history. Freeze old statistical writers through the existing role owner review when establishing the new statistical authority. Preserve broker supervision and the collector. The prospective registration API has no documented limit on how far ahead its first session may be, so an arbitrary wait cannot prove non-overlap with lost commitments.
+2. The owner and independent statistical reviewer should approve an explicit future development-only scope and a documented treatment of unresolved prior commitments. Check the exact future XNYS sessions, peer inputs, lookbacks and outcome windows against surviving reservations, consumptions and any prospective campaigns. Require affirmative scope authority and a reviewed non-overlap basis before admitting a date. Keep it held when those facts cannot be established. Record the reviewer, cutoff, new ledger identity, source rights and independent original evidence, protected exclusions, and a separately retained approval digest.
+3. Use a new bounded stream or an uninitialized vacant receiver with the independently verified IEX generation and explicitly reviewed starting offset. Retain the earlier exporter, page prefix and prior cursor. Install the authentic `phoenix-distributed-admission/v1` declaration for those future dates and pin each independently verified page. The normal V2.2 intake creates the development rows in the new ledger after checks. Avoid direct SQL edits, historical declarations, fabricated receipts, in-place cursor rebinding and any confirmatory promotion. [Approved development declaration and page sequence](INSTALL.md#prepare-approved-inputs)
