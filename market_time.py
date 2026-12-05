@@ -8,6 +8,12 @@ import pandas as pd
 
 from learning_loop import Session
 
+MINUTE_INTERVAL = 'XNYS_native_1m'
+
+
+def minute_cuts(session):
+    return range(session.opened + 60, session.cuts[-1] + 1, 60)
+
 
 @lru_cache(maxsize=64)
 def equity_sessions(start: date, end_exclusive: date) -> tuple[Session, ...]:

@@ -44,12 +44,14 @@ def _contiguous_groups(frame):
             continue
         kind = group['interval_kind']
         times = pd.DatetimeIndex(group['interval_end'])
-        if kind.eq('XNYS_1m').all():
-            from market_time import equity_sessions
+        from market_time import MINUTE_INTERVAL, equity_sessions, minute_cuts
 
+        if kind.isin(('XNYS_1m', MINUTE_INTERVAL)).all() and kind.nunique() == 1:
             local = times.tz_convert('America/New_York')
             sessions = equity_sessions(local[0].date(), (local[-1] + pd.Timedelta(days=1)).date())
-            expected = pd.to_datetime([cut for day in sessions for cut in day.cuts], unit='s', utc=True)
+            expected = pd.to_datetime([cut for day in sessions for cut in
+                                       (minute_cuts(day) if kind.iloc[0] == MINUTE_INTERVAL else day.cuts)],
+                                      unit='s', utc=True)
             sequence = expected.get_indexer(times)
             if (sequence < 0).any():
                 raise ValueError('unscheduled equity interval')
