@@ -77,7 +77,13 @@ class FutureResearchTests(unittest.TestCase):
         copied = self.root / 'replica'
         copied.mkdir()
         mirror = Authority(copied, self.signers, self.pin, owner=os.geteuid())
-        head = mirror.mirror(self.store, ADMISSION)
+        first = (self.store / '00000001.json').read_bytes()
+        second = (self.store / '00000002.json').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'predecessor'):
+            mirror.mirror_record(second, ADMISSION)
+        mirror.mirror_record(first, ADMISSION)
+        head = mirror.mirror_record(second, ADMISSION)
+        self.assertEqual(mirror.mirror_record(first, ADMISSION), head)
         self.assertEqual(mirror.load(ADMISSION).eligible(), [DAY.isoformat()])
         (self.store / '00000002.json').unlink()  # Disposable test of a truncated source.
         with self.assertRaisesRegex(ValueError, 'truncated'):

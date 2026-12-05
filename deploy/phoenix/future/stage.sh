@@ -9,7 +9,9 @@ py=$3
 die() { printf '%s\n' "$*" >&2; exit 1; }
 vacant() { [[ ! -e $1 && ! -L $1 ]] || die "Existing path preserved: $1"; }
 [[ $app =~ ^/opt/phoenix-v22/[0-9a-f]{40}/app$ && $py =~ ^/opt/[A-Za-z0-9/._-]+/venv/bin/python$ ]] || die 'Use pinned /opt source and an existing /opt venv.'
-[[ $app == "$(realpath -e "$app")" && $(realpath -e "$py") == /opt/* ]] || die 'Unexpected installed paths.'
+actual_python=$(realpath -e "$py")
+[[ $app == "$(realpath -e "$app")" && $(stat -c '%u' "$actual_python") == 0 &&
+   ( $actual_python == /opt/* || $actual_python == /usr/bin/python3.12 ) ]] || die 'Use root-controlled installed paths.'
 [[ $(cat /proc/1/comm) == systemd && $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || die 'Systemd and cgroup v2 are required.'
 for controller in cpu memory pids; do grep -qw "$controller" /sys/fs/cgroup/cgroup.controllers || die "Missing $controller controller"; done
 awk '/^MemAvailable:/ {n=$2} END{exit !(n>=384*1024)}' /proc/meminfo || die 'Wait for at least 384 MiB available before initialization.'
@@ -34,6 +36,7 @@ if [[ $role == source ]]; then
     vacant /var/lib/phoenix-future-reader
 elif [[ $role == rescue ]]; then
     [[ $(hostname -s) == phoenix-rescue-v2 && $ID == ol && $VERSION_ID == 9.8 ]] || die 'Expected phoenix-rescue-v2 Oracle Linux 9.8.'
+    [[ $actual_python == /opt/* ]] || die 'Reuse the existing root-controlled UV runtime on the rescue host.'
     accounts=(phoenix-future-research phoenix-future-fetch)
     groups=(phoenix-future-research phoenix-future-fetch phoenix-future-inbox phoenix-future-authority)
     names=(phoenix-future-research.service phoenix-future-fetch.service phoenix-future-fetch.timer)
