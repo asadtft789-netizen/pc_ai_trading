@@ -54,15 +54,21 @@ def point_in_time_regimes(frame, *, market="equity"):
         bars = frame.xs(anchor, level="symbol").sort_index()
         if bars.index.has_duplicates or bars.index.tz is None:
             raise ValueError("duplicate or timezone-naive anchor interval")
+        native = False
         if "interval_kind" in bars:
-            bars = bars.loc[bars.interval_kind.eq("XNYS_1m" if market == "equity" else "UTC_1h")]
+            from market_time import MINUTE_INTERVAL
+
+            native = market == "equity" and bars.interval_kind.eq(MINUTE_INTERVAL).all()
+            kind = (MINUTE_INTERVAL if native else "XNYS_1m") if market == "equity" else "UTC_1h"
+            bars = bars.loc[bars.interval_kind.eq(kind)]
         if bars.empty:
             return labels, {"label": latest, "indicators": info}
         if market == "equity":
-            from market_time import equity_sessions
+            from market_time import equity_sessions, minute_cuts
             dates = bars.index.tz_convert("America/New_York")
             sessions = equity_sessions(dates.min().date(), dates.max().date() + timedelta(days=1))
-            grid = pd.to_datetime([cut for day in sessions for cut in day.cuts], unit="s", utc=True)
+            grid = pd.to_datetime([cut for day in sessions for cut in (minute_cuts(day) if native else day.cuts)],
+                                  unit="s", utc=True)
         else:
             grid = pd.date_range(bars.index.min().ceil("h"), bars.index.max().floor("h"), freq="h")
         # Reindex before indicator calculation so a missing expected interval

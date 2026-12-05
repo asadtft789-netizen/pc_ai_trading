@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from hourly_features import FEATURE_VERSION, _contiguous_groups, feature_column, validate_raw
+from market_time import MINUTE_INTERVAL, equity_sessions, minute_cuts
 from strategy_worker import FEATURES
 
 NUMERIC_VERSION = "hourly-development-spec-1"
@@ -130,12 +131,12 @@ def research_features(enriched_frame):
         ends = pd.Series(g.index.get_level_values("timestamp"), index=g.index)
         values["spread_bps"] = _quote_spread(g, ends)
         values["session_minutes"] = np.nan
-        if "interval_kind" in g and g.interval_kind.eq("XNYS_1m").all():
-            from market_time import equity_sessions
-
+        if "interval_kind" in g and g.interval_kind.isin(("XNYS_1m", MINUTE_INTERVAL)).all():
             local = ends.dt.tz_convert("America/New_York").dt.date
             sessions = equity_sessions(local.iloc[0], local.iloc[-1] + pd.Timedelta(days=1))
-            openings = {cut: session.opened for session in sessions for cut in session.cuts}
+            native = g.interval_kind.iloc[0] == MINUTE_INTERVAL
+            openings = {cut: session.opened for session in sessions
+                        for cut in (minute_cuts(session) if native else session.cuts)}
             seconds = ends.array.as_unit("s").asi8
             values["session_minutes"] = (seconds - pd.Series(seconds).map(openings).to_numpy()) / 60
         block = pd.DataFrame(values, index=g.index, dtype=float)

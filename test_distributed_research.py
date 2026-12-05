@@ -14,10 +14,10 @@ from distributed_research import (ACTIVE, ALLOWED, CURSOR, PAGE, Inputs, admit_n
                                   publish_next_report, publish_status, tick)
 from distributed_transfer import (POLICY, SOURCE, TransferWaiting, checksum, encode, export, fetch, name,
                                   review, verify, write_file)
+from equity_intake import ORIGINAL
 from experiment_store import append, read
 from market_data_collector import Collector
-from market_observations import record_observation
-from market_time import equity_sessions
+from market_time import equity_sessions, minute_cuts
 from paper_store import db, get
 from research_consumers import ResearchRetry
 from test_market_data_collector import DAY, Fixture, START
@@ -194,22 +194,23 @@ class DistributedTests(unittest.TestCase):
         self.assertFalse((self.exported / name(1)).exists())
 
     def test_distributed_director_uses_the_existing_budget_and_ignores_unchanged_weekend(self):
-        days = equity_sessions(date(2025, 7, 1), date(2025, 9, 13))
+        days = equity_sessions(date(2025, 9, 10), date(2025, 9, 13))
         self.inputs = self._approval([day.label for day in days])
         wall = datetime(2025, 9, 13, 13, tzinfo=timezone.utc)  # Saturday
         tick_id = 0
         with db(self.ledger, True) as c:
             for day in days:
                 append(c, "partition", f"equity/{day.label}", {"role": "development"})
-                for begin, end in zip((day.opened, *day.cuts[:-1]), day.cuts):
+                for end in minute_cuts(day):
                     tick_id += 1
-                    start, cut = (datetime.fromtimestamp(x, timezone.utc) for x in (begin, end))
+                    cut = datetime.fromtimestamp(end, timezone.utc)
+                    start = (cut - timedelta(minutes=1)).isoformat()
                     for index, symbol in enumerate(ALLOWED):
                         price = 100 + 0.1 * tick_id + (0 if symbol == "SPY" else (tick_id % 5) * index / 10)
-                        record_observation(c, symbol, cut.isoformat(), dict(open=price, close=price,
-                            high=price+1, low=price-1, volume=100 * (1 + tick_id % 5), interval_kind="XNYS_1m",
-                            interval_start=start, interval_end=cut, feed="authorized_equity/" + SOURCE,
-                            received_at=(cut + timedelta(seconds=15)).isoformat()))
+                        append(c, ORIGINAL, f"{symbol}/{start}", dict(symbol=symbol, open=price, close=price,
+                            high=price+1, low=price-1, volume=100 * (1 + tick_id % 5), start=start,
+                            event_at=cut.isoformat(), available_at=cut.isoformat(), receipt="b" * 64,
+                            acquired_at=(cut + timedelta(seconds=15)).isoformat()))
         with patch("research_director._materialize", side_effect=SystemExit(75)), self.assertRaises(SystemExit):
             tick(self.ledger, self.inputs, ADMITTED, wall)
         with db(self.ledger) as c:

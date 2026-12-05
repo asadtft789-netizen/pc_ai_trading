@@ -13,11 +13,13 @@ import adaptive_research as adaptive_memory
 import adaptive_exam
 import adaptive_features
 import research_diagnostics
+import research_gap
 from behavior_revision import seen_revision
 
 from experiment_store import ExperimentIntegrityError, append, needed
 from historical_validation import development_equity_panel, protected_equity_sessions
 from hourly_features import enrich, feature_column
+from market_time import MINUTE_INTERVAL
 from paper_store import db, get, key, put
 from regime_detector import point_in_time_regimes
 from phoenix_tournament import FOCUSES
@@ -43,7 +45,7 @@ def implementation():
     for name in ('research_director', 'research_memory', 'research_proposal', 'research_lab',
                  'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
                  'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store',
-                 'adaptive_research', 'adaptive_features', 'adaptive_exam', 'behavior_revision',
+                 'adaptive_research', 'adaptive_features', 'adaptive_exam', 'behavior_revision', 'research_gap',
                  'research_diagnostics', 'legacy_research'):
         checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
     checksum.update(adaptive_features.implementation().encode())
@@ -67,7 +69,7 @@ def install(c):
         batch TEXT NOT NULL, lane INTEGER NOT NULL, direction TEXT NOT NULL)""")
 
 
-def _window(path, train, routing, settings, origin):
+def _window(path, train, routing, settings, origin, *, gap_aware=False):
     symbols = sorted(set(settings.universe.equities) - {'SPY', 'QQQ'})
     if train.empty:
         return train, {}, 'unknown', {'reason': 'missing_development_data', 'rows': 0, 'symbols': symbols}
@@ -75,7 +77,7 @@ def _window(path, train, routing, settings, origin):
     if origin == 'historical':
         if 'interval_kind' not in panel:
             return panel.iloc[:0], {}, 'unknown', dict(reason='missing_interval_provenance', rows=0, symbols=symbols)
-        panel = panel.loc[panel.interval_kind.eq('XNYS_1m')]
+        panel = panel.loc[panel.interval_kind.eq(MINUTE_INTERVAL if gap_aware else 'XNYS_1m')]
         if panel.empty:
             return panel, {}, 'unknown', dict(reason='missing_development_data', rows=0, symbols=symbols)
         panel, window = development_equity_panel(path, panel)
@@ -84,8 +86,9 @@ def _window(path, train, routing, settings, origin):
         # Historical receipts can arrive after bar close, but must exist at the frozen replay cutoff.
         # Prefer the original receipt for the same observation, so a repeat download cannot move it.
         times = panel.index.get_level_values('timestamp')
-        with db(path) as c:
-            original = {(row['symbol'], pd.Timestamp(row['t'])): row['received_at']
+        if not gap_aware and 'received_at' in panel:
+            with db(path) as c:
+                original = {(row['symbol'], pd.Timestamp(row['t'])): row['received_at']
                         for row in c.execute("""SELECT b.symbol,b.t,b.received_at FROM usable_bars b
                         JOIN experiment_records p ON p.kind='partition'
                           AND p.id='equity/'||substr(b.t,1,10) AND p.body='{"role":"development"}'
@@ -93,24 +96,34 @@ def _window(path, train, routing, settings, origin):
                           AND NOT EXISTS (SELECT 1 FROM experiment_records e
                               WHERE e.kind='consumption' AND e.id=p.id)""",
                                              (times.min().isoformat(), times.max().isoformat()))}
-        if 'received_at' in panel:
             panel = panel.assign(received_at=[original.get(index, receipt)
                                              for index, receipt in panel.received_at.items()])
         received = pd.to_datetime(panel.get('received_at', pd.Series(dtype=str)),
                                   utc=True, format='ISO8601', errors='coerce')
         cutoff = pd.Timestamp.now(tz='UTC')
-        if not received.empty and not received.isna().any() and received.max() <= cutoff:
+        if not received.empty and not received.isna().any() and (gap_aware or received.max() <= cutoff):
             cutoff = received.max()
         window['available_by'] = cutoff.isoformat()
         facts = dict(rows=len(panel), symbols=symbols, development_window=window)
+        minute_source = {}
         try:
+            if gap_aware:
+                if received.empty or received.isna().any() or (received < times).any():
+                    raise ValueError('invalid_receipt_time')
+                timely = received < times + research_gap.MINUTE
+                panel, received = panel.loc[timely], received.loc[timely]
+                minute_source['late_feature_minutes'] = int((~timely).sum())
             cohort = panel.loc[panel.index.get_level_values('symbol').isin([*symbols, 'SPY'])]
             if cohort.empty or 'SPY' not in cohort.index.get_level_values('symbol'):
                 raise ValueError('anchor_regime_unavailable')
-            if len(cohort) != cohort.index.get_level_values('timestamp').nunique() * (len(symbols) + 1):
+            if (not gap_aware and
+                    len(cohort) != cohort.index.get_level_values('timestamp').nunique() * (len(symbols) + 1)):
                 raise ValueError('incomplete_cohort')
-            _calendar_masks(cohort, origin, {}, window)
+            _calendar_masks(cohort, origin, {}, window, gap_aware=gap_aware)
             panel = panel.assign(received_at=received.map(lambda stamp: stamp.isoformat()))
+            if gap_aware:
+                anchor = panel.xs('SPY', level='symbol')
+                minute_source.update(anchor_hash=_input_digest(anchor), anchor_receipt_hash=key(anchor.received_at.tolist()))
         except ValueError as exc:
             return panel, {}, 'unknown', dict(facts, reason=str(exc))
         # Recompute readiness and routing using only unreserved observations.
@@ -118,11 +131,13 @@ def _window(path, train, routing, settings, origin):
         labels, _ = point_in_time_regimes(panel)
         routing = {t.isoformat(): label for t, label in labels.groupby(level='timestamp').first().items()}
     times = panel.index.get_level_values('timestamp')
-    with db(path) as c:
-        quarantine = {r[0] for r in c.execute(
-            'SELECT DISTINCT symbol,t FROM bar_quarantine WHERE t BETWEEN ? AND ?',
-            (times.min().isoformat(), times.max().isoformat()))
-                      if origin != 'historical' or r[1][:10] not in window['protected']}
+    quarantine = set()
+    if not gap_aware:  # Distributed minute intake has already excluded each disputed original.
+        with db(path) as c:
+            quarantine = {r[0] for r in c.execute(
+                'SELECT DISTINCT symbol,t FROM bar_quarantine WHERE t BETWEEN ? AND ?',
+                (times.min().isoformat(), times.max().isoformat()))
+                          if origin != 'historical' or r[1][:10] not in window['protected']}
     found = set(panel.index.get_level_values('symbol'))
     allowed = sorted(set(symbols) & found - quarantine)
     panel = panel.loc[panel.index.get_level_values('symbol').isin(allowed)]
@@ -137,7 +152,18 @@ def _window(path, train, routing, settings, origin):
     if not len(dates) or 'SPY' in quarantine:
         return panel, {}, 'unknown', dict(facts, reason='missing_or_quarantined_market')
     scope = routes[dates[-1].isoformat()]
-    last = panel.xs(dates[-1], level='timestamp')
+    signal_cut = dates[-1]
+    if gap_aware:
+        cuts = research_gap.target_cuts(panel, symbols)
+        warm = panel.history_ready.groupby(level='timestamp').sum().reindex(cuts).eq(len(symbols))
+        ready = [cut for cut in cuts[warm] if routes[cut.isoformat()] in REGIMES]
+        facts.update(minute_source, decision_timestamps=len(ready), complete_target_timestamps=len(cuts))
+        if not ready:
+            return panel, routes, 'unknown', dict(facts, reason='no_ready_minute_windows')
+        signal_cut = ready[-1]
+        scope = routes[signal_cut.isoformat()]
+        facts['observed_regime_at'] = signal_cut.isoformat()
+    last = panel.xs(signal_cut, level='timestamp')
     facts.update(first=dates[0].isoformat(), last=dates[-1].isoformat(),
                  history_ready=int(last.history_ready.sum()), last_close=last.close.to_dict(),
                  last_volume=last.volume.to_dict())
@@ -475,7 +501,8 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
         if protocol.get('planner') and parent_policy:
             candidate = key('paper-policy', parent_policy)
             behavior = key('paper-policy-behavior', parent_policy)
-        declaration = endpoint(action, partitioned='development_window' in protocol)
+        minute = protocol.get('minute_comparison') == research_gap.VERSION
+        declaration = endpoint(action, partitioned='development_window' in protocol, gap_aware=minute)
         hypothesis = (f"In {scope}, test whether {FOCUSES[plan['lane']]} has positive "
                       f"net difference for {declaration['candidate']} versus {declaration['control']}.")
         if action in ('refinement', 'competing'):
@@ -488,7 +515,7 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             hypothesis = (f"In {scope}, changing {encode(edit['before'])} to {encode(edit['after'])} "
                           "improves matched exploratory net outcomes.")
         if action == 'feature_discovery':
-            feature = adaptive_features.discover(plan['variant'])
+            feature = adaptive_features.discover(plan['variant'], minute=minute)
             candidate = key('expression-gate', feature['identity'], spec.identity)
             behavior = key('expression-behavior', feature['identity'], spec.behavior)
             extra.update(comparison_id=spec.identity, discovered_feature=feature)
@@ -538,9 +565,10 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
                 })
 
 
-def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None, adaptive=False):
+def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None, adaptive=False,
+           gap_aware=False):
     """Run a seven-slot maximum batch on the inherited development split; replay is idempotent."""
-    if origin not in ('synthetic', 'historical'):
+    if origin not in ('synthetic', 'historical') or (gap_aware and origin != 'historical'):
         raise ValueError('invalid development origin')
     with db(path, True) as c:
         install(c)
@@ -548,7 +576,7 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
     recover_jobs(path)
     with db(path, True) as c:
         _receive(c)
-    panel, routes, scope, facts = _window(path, train, routing, settings, origin)
+    panel, routes, scope, facts = _window(path, train, routing, settings, origin, gap_aware=gap_aware)
     input_id = key('development-input', origin, facts)
     protocol = dict(input_id=input_id, implementation=implementation(), symbols=facts['symbols'],
                     risk=asdict(settings.risk), feature_version=NUMERIC_VERSION, probes=PROBE_VERSION,
@@ -556,6 +584,8 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                     sample='training split only', market_observation=facts)
     if 'development_window' in facts:
         protocol['development_window'] = facts['development_window']
+    if gap_aware:
+        protocol.update(minute_comparison=research_gap.VERSION, sample='paired minute development targets')
     if adaptive:
         protocol['planner'] = adaptive_memory.VERSION
     batch = key('director-batch', origin, scope, protocol)

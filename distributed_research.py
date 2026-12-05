@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -24,6 +25,7 @@ DONE = "distributed_terminal_panel/v1"
 REPORT = "distributed_daily_report/v1"
 ALLOWED = ("AAPL", "MSFT", "NVDA", "TSLA", "SPY")
 CACHE_DAYS = 91
+MAX_MINUTE_SESSIONS = 10
 LIMIT_BYTES = 128 * 1024**2
 PENDING = {"queued", "running", "retry"}
 
@@ -129,59 +131,78 @@ def admit_next(path, inputs, admission, now):
 
 
 def eligible_panel(c, approval, now):
-    """Read only approved dates and freeze the latest complete, contiguous cohort."""
+    """Use immutable original minutes from the latest approved run, including sparse days."""
     import pandas as pd
     from discovery_validation import _guard
-    from market_time import equity_sessions
+    from equity_intake import DISPUTED, FIELDS, ORIGINAL
+    from market_time import MINUTE_INTERVAL, equity_sessions, minute_cuts
 
     allowed = approval["development"]
     if not allowed:
         return pd.DataFrame(), None, {"reason": "no_approved_development_dates"}
     newest = min(now.date(), date.fromisoformat(allowed[-1]))
     begin = newest - timedelta(days=CACHE_DAYS - 1)
-    cohort, selected, gaps = [], [], 0
-    latest = []
-    previous = []
-    for day in equity_sessions(begin, newest + timedelta(days=1)):
-        ends = [datetime.fromtimestamp(i, timezone.utc).isoformat() for i in day.cuts]
+    rows, days, counts = [], [], {symbol: 0 for symbol in ALLOWED}
+    minute_hash = sha256()
+    missing = accrued_late = expected = incomplete = 0
+    for day in reversed(equity_sessions(begin, newest + timedelta(days=1))):
         if datetime.fromtimestamp(day.cuts[-1], timezone.utc) >= now:
-            break
-        date_key = day.label
-        key = "equity/" + date_key
-        if date_key not in allowed or read(c, "partition", key) != {"role": "development"}:
-            cohort, selected = [], []
+            continue
+        key = "equity/" + day.label
+        if day.label not in allowed or read(c, "partition", key) != {"role": "development"}:
+            if days:
+                break
             continue
         try:
-            _guard(c, (("equity", date_key),))
+            _guard(c, (("equity", day.label),))
         except ExperimentIntegrityError:
             raise
         except ValueError:
-            cohort, selected = [], []
+            if days:
+                break
             continue
-        rows = [dict(row) for row in c.execute("""SELECT symbol,t AS timestamp, o AS open,h AS high,l AS low,
-            c AS close,v AS volume, interval_kind,interval_start,interval_end,received_at,feed,content_hash
-            FROM usable_bars WHERE t BETWEEN ? AND ? AND interval_kind='XNYS_1m' AND feed=?
-            AND julianday(received_at)<=julianday(?) ORDER BY symbol,t""",
-            (ends[0], ends[-1], "authorized_equity/" + SOURCE, now.isoformat())) if row["symbol"] in ALLOWED]
-        expected = {(symbol, t) for symbol in ALLOWED for t in ends}
-        actual = {(row["symbol"], datetime.fromisoformat(row["timestamp"]).isoformat()) for row in rows}
-        if actual != expected:
-            gaps += 1
-            cohort, selected = [], []
+        cuts = [datetime.fromtimestamp(s, timezone.utc) for s in minute_cuts(day)]
+        by_end = {(cut - timedelta(minutes=1)).isoformat(): cut for cut in cuts}
+        block = []
+        for symbol in ALLOWED:
+            start = symbol + "/" + next(iter(by_end))
+            end = symbol + "/" + next(reversed(by_end))
+            for (identity,) in c.execute("""SELECT o.id FROM experiment_records o WHERE o.kind=?
+                AND o.id BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM experiment_records d
+                WHERE d.kind=? AND d.id=o.id) ORDER BY o.id""", (ORIGINAL, start, end, DISPUTED)):
+                raw = needed(c, ORIGINAL, identity)
+                cut = by_end.get(raw["start"])
+                arrival = datetime.fromisoformat(raw["acquired_at"])
+                if (cut is None or raw["symbol"] != symbol or identity != symbol + "/" + raw["start"]
+                        or datetime.fromisoformat(raw["event_at"]) != cut
+                        or not cut <= datetime.fromisoformat(raw["available_at"]) <= arrival):
+                    raise ExperimentIntegrityError("invalid retained original minute chronology")
+                if arrival <= now:
+                    minute_hash.update(encode([identity, raw]))
+                    block.append(dict(symbol=symbol, timestamp=cut, interval_start=cut - timedelta(minutes=1),
+                                      interval_end=cut, interval_kind=MINUTE_INTERVAL, received_at=raw["acquired_at"],
+                                      feed="authorized_equity/" + SOURCE, receipt=raw["receipt"],
+                                      **{field: raw[field] for field in FIELDS}))
+        if not block and not days:
             continue
-        cohort.extend(rows)
-        selected.append(date_key)
-        latest, previous = cohort, selected
-    if not latest:
-        return pd.DataFrame(), None, {"reason": "incomplete_approved_cohort", "incomplete_sessions": gaps}
-    identity = checksum(encode([previous, [(row["symbol"], row["timestamp"], row["content_hash"],
-                                           row["received_at"]) for row in latest]]))
-    frame = pd.DataFrame(latest)
-    for col in ("timestamp", "interval_start", "interval_end"):
-        frame[col] = pd.to_datetime(frame[col], utc=True, format="ISO8601")
+        days.append(day.label)
+        expected += len(cuts) * len(ALLOWED)
+        missing += len(cuts) * len(ALLOWED) - len(block)
+        incomplete += len(block) != len(cuts) * len(ALLOWED)
+        for row in block:
+            counts[row["symbol"]] += 1
+            accrued_late += datetime.fromisoformat(row["received_at"]) >= row["timestamp"] + timedelta(minutes=1)
+        rows.extend(block)
+        if len(days) == MAX_MINUTE_SESSIONS:
+            break
+    if not rows:
+        return pd.DataFrame(), None, {"reason": "no_admitted_original_minutes"}
+    frame = pd.DataFrame(rows)
     frame = frame.set_index(["symbol", "timestamp"]).sort_index()
-    return frame, identity, {"first": previous[0], "last": previous[-1], "sessions": len(previous),
-                             "rows": len(frame), "incomplete_sessions": gaps}
+    identity = checksum(encode([MINUTE_INTERVAL, days, minute_hash.hexdigest()]))
+    return frame, identity, {"first": days[-1], "last": days[0], "sessions": len(days),
+                             "rows": len(frame), "expected_minutes": expected, "missing_minutes": missing,
+                             "late_minutes": accrued_late, "incomplete_sessions": incomplete, "observed_by_symbol": counts}
 
 
 def _director(path, frame, identity, panel, settings, admission, implementation):
@@ -201,7 +222,7 @@ def _director(path, frame, identity, panel, settings, admission, implementation)
         if used >= 100 and not old:
             return {"state": "waiting", "reason": "shared_daily_budget", **panel}
         put(c, ACTIVE, identity)
-    result = direct(path, settings, frame, {}, origin="historical", adaptive=True, admission=admission)
+    result = direct(path, settings, frame, {}, origin="historical", adaptive=True, admission=admission, gap_aware=True)
     can_finish = admission.eligible()
     with db(path, True) as c:
         reserved = result.get("batch") and c.execute("""SELECT 1 FROM director_proposals p
@@ -230,12 +251,12 @@ def daily_report(path, folder, day, *, admitted=True):
                 WHERE at>=? AND at<? AND state IN ('completed','failed','expired') GROUP BY state""",
                                   (start.timestamp(), end.timestamp())))
         director = stored.get("director", {})
-        lines = [f"Phoenix V2.2 research digest — {day} UTC", "",
+        lines = [f"Phoenix V2.2.1 research digest — {day} UTC", "",
                  f"Committed transfer pages  {cursor['sequence']}",
                  f"Observed source cursor  {cursor['through']}",
                  "Terminal job transitions during the UTC day  " + json.dumps(jobs, sort_keys=True),
                  "Latest consumer status at report time  " + json.dumps(stored, sort_keys=True),
-                 "Research-only. F16 hold. Historical next-open results and retained quote simulations remain exploratory.",
+                 "Research-only. F16 hold. Historical bar comparisons and retained quote simulations remain exploratory.",
                  ""]
         if admitted:
             from adaptive_research import RECEIPT
