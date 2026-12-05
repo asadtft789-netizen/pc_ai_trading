@@ -50,6 +50,13 @@ esac
 
 exec 9>/run/lock/phoenix-v22-stage.lock
 flock -n 9 || fail 'Another V2.2 staging operation is active.'
+for parent in /opt /opt/phoenix-v22; do
+    if ! absent "$parent"; then
+        [[ -d $parent && ! -L $parent && $(stat -c '%u' "$parent") == 0 ]] || fail "Expected a root-controlled directory: $parent"
+        permissions=$(stat -c '%a' "$parent")
+        (( (8#$permissions & 022) == 0 )) || fail "Unsafe write permissions: $parent"
+    fi
+done
 for path in "$base" "${state_paths[@]}"; do
     absent "$path" || fail "Existing path preserved: $path. Review a prior partial installation before retrying."
 done
