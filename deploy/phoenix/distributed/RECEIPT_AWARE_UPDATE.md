@@ -32,7 +32,19 @@ sudo -u phoenix-dist env PYTHON_DOTENV_DISABLED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM
 )
 ```
 
-## Reproduce the December 4 benchmark
+## Diagnose an original collector snapshot before admission
+
+Use the independently verified collector archive and SQLite pins on an offline verifier with the pinned dependencies. The command verifies the original receipt evidence and reports acquisition-clock delays and scheduled-path readiness. Its preprocessing uses receipt times and the presence of undisputed minute records. Experiment evaluation and learning require separate development admission.
+
+```bash
+python -B collector_receipt_diagnostics.py "$COLLECTOR_ARCHIVE" \
+  --archive-sha256 "$COLLECTOR_ARCHIVE_SHA256" \
+  --sqlite-sha256 "$COLLECTOR_SQLITE_SHA256" --session 2026-12-04
+```
+
+For a sealed SQLite file, pass its path with `--sqlite-sha256` and omit the archive option. `late_at_request` counts late minutes whose request already started after the cutoff. `crossed_cutoff_during_request` counts minutes whose requests began earlier and whose receipts arrived at or beyond the cutoff. `receipt_ready_with_complete_path` is a timing and completeness count. Regime, strategy and evidence thresholds are part of the separate admitted benchmark.
+
+## Reproduce the admitted December 4 benchmark
 
 Use a verified, sealed copy of the **admitted Server 2 research ledger** with the original December 4 minute receipts. Use the source hash and current approved development declaration from independent custody. The ledger must have the December 4 development partition admitted. The benchmark checks both pins, reads only that date, runs the regular director against a temporary ledger, and emits aggregate timing, readiness, completed jobs, receipts and resource consumption. The source is opened read-only. Reservations and receipts go into the disposable ledger.
 
