@@ -5,18 +5,21 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from collector_alpaca import AlpacaData
+from collector_alpaca import AlpacaData, DataKeys
 from distributed_research import BINDING, CURSOR, PAGE, admit_next, publish_next_report, tick
 from distributed_transfer import checksum, export, name
 from experiment_store import DEVELOPMENT_EXPOSURE, OVERLAP_QUARANTINE, append, needed, read, require_unquarantined
-from future_authority import Authority, EXPLORATION, OWNER_PRINCIPAL, PRINCIPAL, VERSION
+from future_authority import Authority, EXPLORATION, OWNER_EXPLORATION, OWNER_MODE, OWNER_PRINCIPAL, PRINCIPAL, VERSION
 from future_collector import FutureCollector, next_bar_slot
 from future_research import FutureInputs, initialize_empty
 from future_transfer import probe_ssh, verified_batch
 from market_data_collector import _get, _regular
 from paper_store import db, get
+from research_report import owner_audit
+from review_future_provider import run as review_provider
 from sqlite_snapshot import copy_verified
 from test_market_data_collector import Fixture, SOURCE
 from test_replay_scheduler import ADMITTED
@@ -145,6 +148,119 @@ class FutureResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot be extended'):
             self.approve()
         self.assertEqual(len(self.authority.load(ADMISSION).eligible()), 3)
+
+    def test_owner_mode_requires_explicit_scope_key_and_namespace(self):
+        key = self.owner_trust()
+        original = self.authority
+        owner = Authority(self.store, self.signers, OWNER_MODE, owner=os.geteuid(),
+                          owner_signers=original.owner_signers, owner_pin=original.owner_pin)
+        body = self.exploration() | {'profile': OWNER_EXPLORATION, 'ledger': 'd' * 32}
+        with self.assertRaisesRegex(ValueError, 'outside the configured'):
+            original.draft('owner_exploration', body, ADMISSION)
+        with self.assertRaisesRegex(ValueError, 'outside the configured'):
+            owner.draft('boundary', {}, ADMISSION)
+        with self.assertRaisesRegex(ValueError, 'exactly three'):
+            owner.draft('owner_exploration', body | {'cohort': body['cohort'][:2]}, ADMISSION)
+        draft = owner.draft('owner_exploration', body, ADMISSION)
+        for signer, namespace in ((key, EXPLORATION), (self.key, OWNER_EXPLORATION)):
+            with self.assertRaisesRegex(ValueError, 'unauthenticated'):
+                owner.append(json.loads(draft), self.sign(draft, key=signer, namespace=namespace), ADMISSION)
+        with self.assertRaisesRegex(ValueError, 'must still be future'):
+            owner.append(json.loads(draft), self.sign(draft, key=key, namespace=OWNER_EXPLORATION), OPEN)
+        owner.append(json.loads(draft), self.sign(draft, key=key, namespace=OWNER_EXPLORATION), ADMISSION)
+        with self.assertRaisesRegex(ValueError, 'outside the configured'):
+            original.load(ADMISSION)
+
+    def test_owner_daily_verification_terminal_ledger_and_advisory_audit(self):
+        key = self.owner_trust()
+        owner = Authority(self.store, self.signers, OWNER_MODE, owner=os.geteuid(),
+                          owner_signers=self.authority.owner_signers, owner_pin=self.authority.owner_pin)
+        private, inbox, spool, reports = [self.root / name for name in ('private', 'identity', 'spool', 'reports')]
+        for path in (private, inbox, spool, reports):
+            path.mkdir(mode=0o700)
+        path = self.root / 'research.sqlite'
+        initialize_empty(path)
+        with db(path) as c:
+            ledger = get(c, 'operational_store_id')
+        source = Fixture()
+        close = datetime.fromtimestamp(_regular(DAY).cuts[-1], timezone.utc)
+        source.at = close + timedelta(minutes=30)
+        journal = private / 'collector.sqlite'
+        worker = FutureCollector(journal, inbox, AlpacaData(source, 'iex', clock=source.clock))
+        missing = int(OPEN.timestamp()) + 60
+        source.missing = {(symbol, t) for symbol in ('AAPL', 'MSFT', 'NVDA', 'QQQ', 'SPY', 'TSLA')
+                          for t in range(missing, int(close.timestamp()), 60)}
+        with worker.open() as (c, _):
+            rows, _ = worker.provider.fetch('bars', ('AAPL', 'MSFT', 'NVDA', 'QQQ', 'SPY', 'TSLA'),
+                                            lambda receipt: worker._retain(c, receipt), first=OPEN, stop=OPEN + timedelta(minutes=1))
+            worker._bars(c, DAY, rows, int(OPEN.timestamp()), int(close.timestamp()),
+                         {'session': DAY.isoformat(), 'stage': 'final', 'next': int(close.timestamp())})
+        sealed = self.root / 'sealed.sqlite'
+        copy_verified(journal, sealed)
+        keys = DataKeys('fixture-verifier', 'fixture-secret')
+        body = self.exploration(worker.generation) | {'profile': OWNER_EXPLORATION, 'ledger': ledger}
+        disposition = self.root / 'disposition.json'
+        disposition.write_text(json.dumps({'profile': OWNER_EXPLORATION, 'generation': worker.generation, 'ledger': ledger,
+                                           'development': [entry['session'] for entry in body['cohort']],
+                                           'collector_key_id_sha256': checksum(b'fixture-collector'),
+                                           'verifier_key_id_sha256': checksum(keys.key_id.encode())}))
+        draft = owner.draft('owner_exploration', body | {'commitments': checksum(disposition.read_bytes())}, ADMISSION)
+        owner.append(json.loads(draft), self.sign(draft, key=key, namespace=OWNER_EXPLORATION), ADMISSION)
+        export(journal, spool, worker.generation, 0)
+        args = SimpleNamespace(authority=self.store, review_signers=self.signers, review_pin=OWNER_MODE,
+                               owner_signers=owner.owner_signers, owner_pin=owner.owner_pin, disposition=disposition,
+                               candidate_spool=spool, session=DAY, snapshot=sealed, journal_sha256=checksum(sealed.read_bytes()),
+                               credentials=self.root / 'private-key-file', output=self.root / 'verification')
+        verifying = Fixture()
+        verifying.missing = source.missing.copy()
+        real_load = owner.load
+
+        class ReviewClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return source.at
+
+        with patch.object(owner, 'load', side_effect=lambda now=None: real_load(now or source.at)), \
+                patch('review_future_provider.Authority', return_value=owner), \
+                patch('review_future_provider.credentials', return_value=keys), \
+                patch('review_future_provider.AlpacaHTTPS', return_value=verifying), \
+                patch('review_future_provider.AlpacaData', side_effect=lambda get, feed: AlpacaData(get, feed, clock=source.clock)), \
+                patch('review_future_provider.datetime', ReviewClock):
+            with self.assertRaisesRegex(ValueError, 'automated provider review'):
+                verified_batch(owner, sealed, args.journal_sha256, spool, 1, source.at)
+            with self.assertRaisesRegex(ValueError, 'terminal cursor'):
+                verified_batch(owner, sealed, args.journal_sha256, spool, 1, source.at,
+                               provider_review={'sha256': 'a' * 64, 'session': DAY.isoformat(), 'terminal': 7})
+            inputs = FutureInputs(spool, os.geteuid(), owner)
+            other = self.root / 'wrong.sqlite'
+            initialize_empty(other)
+            with self.assertRaisesRegex(ValueError, 'owner-signed vacant store'):
+                inputs.refresh(other)
+            inputs.refresh(path)
+            self.assertEqual(admit_next(path, inputs, ADMITTED, source.at)['reason'], 'independent_page_pin')
+            result = review_provider(args)
+            self.assertEqual((result['state'], result['expected_terminal']), ('corroborated', 6))
+            coverage = (args.output / 'coverage-to-sign.json').read_bytes()
+            record = json.loads(coverage)
+            self.assertEqual(record['body']['provider_review']['sha256'], checksum((args.output / 'summary.json').read_bytes()))
+            principal = self.sign(coverage, key=key, namespace=OWNER_EXPLORATION)
+            owner.append(record, principal, source.at)
+            inputs.refresh(path)
+            with patch('equity_intake.os.geteuid', return_value=inputs.owner + 1):
+                intake = admit_next(path, inputs, ADMITTED, source.at)
+            with db(path, True) as c:
+                self.assertEqual(json.loads(get(c, CURSOR)), {'sequence': 1, 'through': 6}, intake)
+                self.assertFalse(owner_audit(c)['human_independent_validation'])
+                self.assertEqual(needed(c, PAGE, '1')['exploration_profile'], OWNER_EXPLORATION)
+                with self.assertRaisesRegex(ValueError, 'confirmatory'):
+                    append(c, 'campaign', 'forbidden', {})
+            quarantine = owner.draft('quarantine', {'session': DAY.isoformat(), 'reason': 'late_discovered_overlap',
+                                                    'evidence': 'b' * 64}, source.at)
+            owner.append(json.loads(quarantine), self.sign(quarantine, key=key, namespace=OWNER_EXPLORATION), source.at)
+            with self.assertRaisesRegex(ValueError, 'quarantined'):
+                inputs.refresh(path)
+            with db(path) as c:
+                self.assertEqual(owner_audit(c)['disposition'], 'quarantined')
 
     def test_late_overlap_keeps_exposure_and_evidence_then_blocks_the_entire_cohort(self):
         body = self.exploration()

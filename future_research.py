@@ -8,7 +8,7 @@ from pathlib import Path
 from distributed_research import BINDING, CURSOR, REPORT, STATUS, _assert_bound, _binding, run
 from distributed_transfer import encode, exclusive, require
 from experiment_store import DEVELOPMENT_EXPOSURE, EXPLORATORY_SCOPE, OVERLAP_QUARANTINE, append, needed, read
-from future_authority import Authority, EXPLORATION, ZERO
+from future_authority import Authority, OWNER_EXPLORATION, ZERO
 from paper_store import db, get, init, put
 
 ROOT = Path("/srv/phoenix-future/research")
@@ -38,6 +38,9 @@ class FutureInputs:
         current = self.authority.load()
         with db(path, True) as c:
             needed(c, BOOTSTRAP, "purpose")
+            if current.profile == OWNER_EXPLORATION:
+                require(get(c, "operational_store_id") == current.ledger,
+                        "research ledger differs from the owner-signed vacant store identity")
             prior = json.loads(get(c, HEAD, encode([0, ZERO])))
             current.require_prefix(prior)
             if current.head != tuple(prior):
@@ -45,8 +48,11 @@ class FutureInputs:
                 # Keep the observed head even when it suspends all subsequent writes.
                 put(c, HEAD, encode(current.head).decode())
             if current.exploration:
-                cohort = {"profile": EXPLORATION, "authorization": current.exploration, "generation": current.generation,
+                cohort = {"profile": current.profile, "authorization": current.exploration, "generation": current.generation,
                           "cohort": sorted(current.development), "confirmatory": False}
+                if current.profile == OWNER_EXPLORATION:
+                    cohort["validation"] = "owner_supervised_automated_checks"
+                    cohort["ledger"] = current.ledger
                 if read(c, EXPLORATORY_SCOPE, "purpose") is None:
                     require(c.execute("SELECT count(*) FROM experiment_records").fetchone()[0] == 1,
                             "exploration requires the original empty future ledger")

@@ -126,6 +126,8 @@ def admit_next(path, inputs, admission, now):
                                                               "receipt": item["receipt"], "page": sequence})
             result = writer._accept(c, sequence, packet, now, verified_source_clock=True)
             provenance = {"exploration": approval["exploration"]} if "exploration" in approval else {}
+            if "exploration_profile" in approval:
+                provenance["exploration_profile"] = approval["exploration_profile"]
             append(c, PAGE, str(sequence), {"sha256": expected, "policy": inputs.pin, "session": page["session"],
                                             "through": page["through"], "receipts": sorted(page["receipts"]),
                                             "received_at": now.isoformat(), **provenance})
@@ -277,6 +279,9 @@ def daily_report(path, folder, day, *, admitted=True):
         if exploratory:
             lines.extend([f"V2.2.3 bounded future exploration cohort {exploratory['authorization']}.",
                           "Historical commitments remain unresolved. Permanent development exposure; no holdout or confirmatory eligibility.", ""])
+            if exploratory.get("validation") == "owner_supervised_automated_checks":
+                lines.extend(["Owner-supervised exploration with automated source checks. Human-independent validation: absent.",
+                              "AI audit is advisory. A favorable backtest or completed experiment supplies no promotion evidence.", ""])
         if admitted:
             from adaptive_research import RECEIPT
             from research_report import render, snapshot

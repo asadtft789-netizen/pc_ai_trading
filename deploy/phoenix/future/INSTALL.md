@@ -2,6 +2,8 @@
 
 The procedure uses separate service identities, a new isolated collector generation and an empty research ledger. December 4 and all earlier records remain under their existing dispositions. The old collector, databases, credentials, F16 and broker authority stay in place.
 
+For a sole human owner without an independent reviewer, use the separately authorized [owner-supervised exploratory profile](OWNER_SUPERVISED.md) after staging. Its signed records use a distinct trust setting and signature namespace.
+
 ## Stage both servers from Termux
 
 Use the exact commit, script SHA-256 and release-archive SHA-256 from the release handoff on draft PR #41. Run from the Termux prompt. The operator connections must already work with the trusted host keys for both numeric addresses and noninteractive `sudo -n`. Set `PHOENIX_KNOWN_HOSTS` if those pins are outside `$HOME/.ssh/known_hosts`. Set `VERIFIED_RESCUE_EGRESS_IP` to the already verified public address seen by Server 1 or enter it at the prompt. The rescue server's inbound address alone does not establish its outbound address. Use the existing host-key custody process if a pin is missing.
