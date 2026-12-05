@@ -1,0 +1,29 @@
+[Unit]
+Description=Fetch independently pinned Phoenix receipt pages over SSH
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=phoenix-dist-fetch
+Group=phoenix-dist-inbox
+EnvironmentFile=/etc/phoenix-dist-transfer/python.env
+ExecStart=/usr/bin/env ${DIST_PYTHON} -IB /opt/phoenix-dist/distributed_transfer.py fetch /srv/phoenix-dist/inbox /etc/phoenix-dist-approvals /etc/phoenix-dist-transfer/ssh_config
+TimeoutStartSec=35
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+ReadWritePaths=/srv/phoenix-dist/inbox
+InaccessiblePaths=-/srv/phoenix-dist/research -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix
+Nice=15
+CPUQuota=15%
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=5

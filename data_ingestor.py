@@ -5,12 +5,11 @@ to help the LLM understand the context of strategy performance.
 """
 
 from __future__ import annotations
-import os
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
-from config import Settings
+from config import Settings, require_research_environment
 from memory import MemoryManager
 
 # === Advanced Market Indicators (self-evolving intelligence) ===
@@ -78,16 +77,6 @@ def _add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 class EquityFeedUnavailable(RuntimeError):
     """Equity observations require a separately provisioned data-only feed."""
-
-
-def require_research_environment():
-    broker_credentials = (
-        'ALPACA_API_KEY', 'ALPACA_API_SECRET', 'ALPACA_API_KEY_ID', 'ALPACA_SECRET_KEY',
-        'APCA_API_KEY_ID', 'APCA_API_SECRET_KEY', 'APCA_API_OAUTH_TOKEN',
-        'ALPACA_OAUTH_TOKEN', 'ALPACA_ACCESS_TOKEN',
-    )
-    if any(os.environ.get(name) for name in broker_credentials):
-        raise ValueError('research requires a separate environment without broker credentials')
 
 
 class DataIngestor:

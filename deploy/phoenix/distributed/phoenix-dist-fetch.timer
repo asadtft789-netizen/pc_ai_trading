@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll for independently pinned receipt pages every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:30
+Persistent=yes
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -15,6 +15,16 @@ PAPER_ORIGIN = "https://paper-api.alpaca.markets"
 PAPER_EQUITIES = frozenset(("AAPL", "MSFT", "NVDA", "TSLA"))
 
 
+def require_research_environment():
+    broker_credentials = (
+        'ALPACA_API_KEY', 'ALPACA_API_SECRET', 'ALPACA_API_KEY_ID', 'ALPACA_SECRET_KEY',
+        'APCA_API_KEY_ID', 'APCA_API_SECRET_KEY', 'APCA_API_OAUTH_TOKEN',
+        'ALPACA_OAUTH_TOKEN', 'ALPACA_ACCESS_TOKEN',
+    )
+    if any(os.environ.get(name) for name in broker_credentials):
+        raise ValueError('research requires a separate environment without broker credentials')
+
+
 def _getenv(key: str, default: str) -> str:
     return os.environ.get(key, default)
 
