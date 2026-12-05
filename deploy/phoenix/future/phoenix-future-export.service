@@ -1,0 +1,38 @@
+[Unit]
+Description=Phoenix future source receipt export
+ConditionPathExists=/etc/phoenix-future/authority.env
+ConditionPathExists=/etc/phoenix-future/authority/00000001.json
+
+[Service]
+WorkingDirectory=@APP@
+Environment=PYTHON_DOTENV_DISABLED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+EnvironmentFile=/etc/phoenix-future/authority.env
+UnsetEnvironment=PYTHONHOME PYTHONPATH PAPER_ENTRIES_ENABLED LLM_API_KEY ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY PHOENIX_PAPER_ACCOUNT_ID
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemorySwapMax=0
+Nice=15
+InaccessiblePaths=-/srv/phoenix-market-data -/srv/phoenix-dist -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+Type=oneshot
+User=phoenix-future-md
+Group=phoenix-future-read
+InaccessiblePaths=-/srv/phoenix-future-source/private/alpaca-data.json
+ReadOnlyPaths=/srv/phoenix-future-source/private
+ReadWritePaths=/srv/phoenix-future-source/outbox
+ExecStart=@PYTHON@ -B @APP@/future_transfer.py --pin ${AUTHORITY_PIN} export
+SupplementaryGroups=phoenix-future-authority
+UMask=0027
+MemoryMax=64M
+CPUQuota=20%
+TasksMax=4
+TimeoutStartSec=120

@@ -1,0 +1,37 @@
+[Unit]
+Description=Phoenix future independently verified SSH page fetch
+ConditionPathExists=/etc/phoenix-future/authority.env
+ConditionPathExists=/etc/phoenix-future/authority/00000001.json
+ConditionPathExists=/etc/phoenix-future/ssh_config
+
+[Service]
+WorkingDirectory=@APP@
+Environment=PYTHON_DOTENV_DISABLED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+EnvironmentFile=/etc/phoenix-future/authority.env
+UnsetEnvironment=PYTHONHOME PYTHONPATH PAPER_ENTRIES_ENABLED LLM_API_KEY ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY PHOENIX_PAPER_ACCOUNT_ID
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemorySwapMax=0
+Nice=15
+InaccessiblePaths=-/srv/phoenix-market-data -/srv/phoenix-dist -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix
+Type=oneshot
+User=phoenix-future-fetch
+Group=phoenix-future-inbox
+SupplementaryGroups=phoenix-future-fetch phoenix-future-authority
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=/srv/phoenix-future/research
+ReadWritePaths=/srv/phoenix-future/inbox
+ExecStart=@PYTHON@ -B @APP@/future_transfer.py --pin ${AUTHORITY_PIN} fetch
+UMask=0027
+MemoryMax=64M
+CPUQuota=15%
+TasksMax=5
+TimeoutStartSec=35

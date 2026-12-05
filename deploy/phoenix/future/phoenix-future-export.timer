@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Phoenix future export each minute
+
+[Timer]
+OnCalendar=*-*-* *:*:35
+AccuracySec=2s
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

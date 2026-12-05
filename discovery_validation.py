@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 from discovery_models import evaluate
-from experiment_store import append, read
+from experiment_store import append, read, require_unquarantined
 from learning_loop import digest
 from market_time import equity_sessions
 from paper_store import db, get
@@ -184,6 +184,7 @@ def _implementation():
 
 def _guard(c, dependencies):
     _need(get(c, "state_role") == "research", "retained study requires a research ledger")
+    require_unquarantined(c)
     for scope, day in dependencies:
         key = f"{scope}/{day}"
         _need(read(c, "partition", key) == {"role": "development"}

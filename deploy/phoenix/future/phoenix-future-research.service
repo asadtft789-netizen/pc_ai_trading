@@ -1,0 +1,46 @@
+[Unit]
+Description=Phoenix future receipt-aware research and daily reports
+ConditionPathExists=/etc/phoenix-future/authority.env
+ConditionPathExists=/etc/phoenix-future/authority/00000001.json
+ConditionPathExists=/etc/phoenix-future/research.env
+
+[Service]
+WorkingDirectory=@APP@
+Environment=PYTHON_DOTENV_DISABLED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+EnvironmentFile=/etc/phoenix-future/authority.env
+UnsetEnvironment=PYTHONHOME PYTHONPATH PAPER_ENTRIES_ENABLED LLM_API_KEY ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY PHOENIX_PAPER_ACCOUNT_ID
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemorySwapMax=0
+Nice=15
+InaccessiblePaths=-/srv/phoenix-market-data -/srv/phoenix-dist -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+User=phoenix-future-research
+Group=phoenix-future-research
+SupplementaryGroups=phoenix-future-inbox phoenix-future-authority
+EnvironmentFile=/etc/phoenix-future/research.env
+InaccessiblePaths=-/etc/phoenix-future/ssh_config -/etc/phoenix-future/known_hosts -/var/lib/phoenix-future-fetch
+ReadOnlyPaths=/srv/phoenix-future/inbox /etc/phoenix-future/authority
+ReadWritePaths=/srv/phoenix-future/research
+ExecStart=@PYTHON@ -B @APP@/future_research.py run --pin ${AUTHORITY_PIN} --spool-owner ${FETCH_UID}
+UMask=0077
+MemoryHigh=160M
+MemoryMax=256M
+LimitAS=943718400
+CPUQuota=35%
+TasksMax=12
+Restart=on-failure
+RestartSec=30s
+RestartPreventExitStatus=1 2
+
+[Install]
+WantedBy=multi-user.target

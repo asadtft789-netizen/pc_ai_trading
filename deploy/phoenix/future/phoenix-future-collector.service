@@ -1,0 +1,47 @@
+[Unit]
+Description=Phoenix future-only IEX bars collector
+ConditionPathExists=/etc/phoenix-future/authority.env
+ConditionPathExists=/etc/phoenix-future/authority/00000001.json
+ConditionPathExists=/run/netns/phoenix-md-reviewed
+ConditionPathExists=/run/phoenix-md-isolation/ready
+ConditionPathExists=/srv/phoenix-future-source/private/alpaca-data.json
+Requisite=phoenix-md-isolated-bridge.service
+After=phoenix-md-isolated-bridge.service
+
+[Service]
+WorkingDirectory=@APP@
+Environment=PYTHON_DOTENV_DISABLED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+EnvironmentFile=/etc/phoenix-future/authority.env
+UnsetEnvironment=PYTHONHOME PYTHONPATH PAPER_ENTRIES_ENABLED LLM_API_KEY ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY PHOENIX_PAPER_ACCOUNT_ID
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemorySwapMax=0
+Nice=15
+InaccessiblePaths=-/srv/phoenix-market-data -/srv/phoenix-dist -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor -/etc/phoenix
+User=phoenix-future-md
+Group=phoenix-future-md
+NetworkNamespacePath=/run/netns/phoenix-md-reviewed
+RestrictAddressFamilies=AF_INET
+EnvironmentFile=/run/phoenix-md-isolation/trust.env
+BindReadOnlyPaths=/run/phoenix-md-isolation/hosts:/etc/hosts /run/phoenix-md-isolation/nsswitch.conf:/etc/nsswitch.conf
+InaccessiblePaths=/run/phoenix-md-isolation/upstream.sock
+ReadWritePaths=/srv/phoenix-future-source/private /srv/phoenix-future-source/identity
+ExecStart=@PYTHON@ -B @APP@/future_collector.py run --pin ${AUTHORITY_PIN}
+SupplementaryGroups=phoenix-future-authority
+UMask=0077
+MemoryHigh=128M
+MemoryMax=192M
+LimitAS=943718400
+CPUQuota=30%
+TasksMax=12
+
+[Install]
+WantedBy=multi-user.target
