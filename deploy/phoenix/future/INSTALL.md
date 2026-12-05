@@ -1,6 +1,6 @@
 # V2.2.3 future-only operator handoff
 
-Stage the candidate `7badaee9049aa387d4fbf4257d4eb85d12222141` beside all current releases. The December 4 dataset and all earlier history stay held and unchanged. The new authority rejects those dates even if a valid signature names them. Existing broker services, F16, current credentials, the collector and both servers' legacy databases remain outside this procedure.
+Stage the candidate `bea89a11360e175fde58d83e4f8bd6fd3c99b086` beside all current releases. The December 4 dataset and all earlier history stay held and unchanged. The new authority rejects those dates even if a valid signature names them. Existing broker services, F16, current credentials, the collector and both servers' legacy databases remain outside this procedure.
 
 ## Batch 1. Stage the new source and rescue roles
 
@@ -10,8 +10,8 @@ Stage the candidate `7badaee9049aa387d4fbf4257d4eb85d12222141` beside all curren
 (
 set -euo pipefail
 role=source
-revision=7badaee9049aa387d4fbf4257d4eb85d12222141
-archive_pin=d3abcdd40b52b269fb7f55597b323a5397a1c874fbe6e272f7c011c227b05ec0
+revision=bea89a11360e175fde58d83e4f8bd6fd3c99b086
+archive_pin=a5f5ce14168a211ab221302da38c39dbe8cb3a7bfd5b434339a1b54bf11811ff
 base=/opt/phoenix-v22/$revision
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -45,7 +45,7 @@ Task 1 prints the new collector generation and verifies the original collector P
 ```bash
 (
 set -euo pipefail
-app=/opt/phoenix-v22/7badaee9049aa387d4fbf4257d4eb85d12222141/app
+app=/opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app
 py=/opt/phoenix/current/venv/bin/python
 key_file=${FUTURE_TRANSFER_PUBLIC_KEY:?Trusted public-key file}
 egress=${VERIFIED_RESCUE_EGRESS_IP:?Trusted observed source IP}
@@ -134,7 +134,7 @@ printf 'AUTHORITY_PIN=%s\n' "$pin" | sudo install -o root -g root -m 0644 /dev/s
 After verified review, draft the authorized body on Server 2. Agent 4 signs the exact canonical bytes off-host in namespace `phoenix-future-authority/v1`, then returns the detached signature. The authenticated key remains with its custodian. Use the same path for successive approvals. Never author the review body from the example alone.
 
 ```bash
-app=/opt/phoenix-v22/7badaee9049aa387d4fbf4257d4eb85d12222141/app
+app=/opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app
 py=/opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python
 cfg=/etc/phoenix-future
 pin=$(sudo sed -n 's/^AUTHORITY_PIN=//p' "$cfg/authority.env")
@@ -158,7 +158,7 @@ known=${PHOENIX_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
 ssh_opts=(-T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no)
 ssh "${ssh_opts[@]}" opc@51.170.86.71 "sudo -n cat /etc/phoenix-future/authority/$record.json" |
   ssh "${ssh_opts[@]}" ubuntu@129.151.146.152 \
-  'set -e; cfg=/etc/phoenix-future; pin=$(sudo -n sed -n "s/^AUTHORITY_PIN=//p" "$cfg/authority.env"); sudo -n /opt/phoenix/current/venv/bin/python -B /opt/phoenix-v22/7badaee9049aa387d4fbf4257d4eb85d12222141/app/future_authority.py "$cfg/authority" "$cfg/review-signers" "$pin" mirror-record'
+  'set -e; cfg=/etc/phoenix-future; pin=$(sudo -n sed -n "s/^AUTHORITY_PIN=//p" "$cfg/authority.env"); sudo -n /opt/phoenix/current/venv/bin/python -B /opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app/future_authority.py "$cfg/authority" "$cfg/review-signers" "$pin" mirror-record'
 )
 ```
 
@@ -175,4 +175,4 @@ sudo "${REVIEW_PYTHON:?}" -B "${REVIEWED_APP:?}/future_transfer.py" \
   "${PRIVATE_CANDIDATE_PAGES_DIR:?}" --limit 64 > "${PRIVATE_COVERAGE_RECORD:?}"
 ```
 
-Gaps or unapproved sessions stop the prefix. Early closure, receipt timing and missing market minutes remain visible to the V2.2.2 engine. Daily intelligence reports, durable lessons, job budgets, immutable receipts and research checkpoints live only in the new role's own ledger and report directory. Status on Server 2 is `sudo -u phoenix-future-research /opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python -B /opt/phoenix-v22/7badaee9049aa387d4fbf4257d4eb85d12222141/app/future_research.py status`. Daily reports use completed UTC dates. Keep all original captures, page bytes, signed records and trusted public key, cursor, previous states, and independent pins in recoverable backup custody. Compare retained accepted heads before any restore. Stop only V2.2.3 services/timers to exercise restart or backup. Preserve F16 and the existing broker authority. This procedure establishes no installed or elapsed qualification until its actual evidence is recorded.
+Gaps or unapproved sessions stop the prefix. Early closure, receipt timing and missing market minutes remain visible to the V2.2.2 engine. Daily intelligence reports, durable lessons, job budgets, immutable receipts and research checkpoints live only in the new role's own ledger and report directory. Status on Server 2 is `sudo -u phoenix-future-research /opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python -B /opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app/future_research.py status`. Daily reports use completed UTC dates. Keep all original captures, page bytes, signed records and trusted public key, cursor, previous states, and independent pins in recoverable backup custody. Compare retained accepted heads before any restore. Stop only V2.2.3 services/timers to exercise restart or backup. Preserve F16 and the existing broker authority. This procedure establishes no installed or elapsed qualification until its actual evidence is recorded.
