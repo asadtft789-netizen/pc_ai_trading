@@ -203,10 +203,12 @@ class FutureResearchTests(unittest.TestCase):
         self.exercise_intake_pipeline(exploratory=True)
 
     def exercise_intake_pipeline(self, *, exploratory):
-        paths = [self.root / sub for sub in ('journal', 'identity', 'outbox', 'research', 'reports')]
-        for path in paths:
+        journal, inbox, spool, ledger_dir, reports = [
+            self.root / sub for sub in ('journal', 'identity', 'outbox', 'research', 'reports')]
+        for path in (journal, ledger_dir, reports):
+            path.mkdir(mode=0o700)
+        for path in (inbox, spool):
             path.mkdir(mode=0o750)
-        journal, inbox, spool, ledger_dir, reports = paths
         fixture = Fixture()
         fixture.at = OPEN + timedelta(seconds=80)
         journal = journal / 'collector.sqlite'
