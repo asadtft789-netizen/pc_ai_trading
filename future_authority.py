@@ -185,6 +185,12 @@ class Authority:
         view.apply(record, now)
         return encode(record)
 
+    def publish(self, path, blob):
+        # Every publisher holds the same exclusive lock on this root-controlled
+        # directory. Rename the single-link file once validation has succeeded.
+        require(not path.exists() and not path.is_symlink(), "existing authority record cannot be replaced")
+        write_file(path, blob, replace=True)
+
     def append(self, record, signature, now=None):
         _directory(self.root, self.owner)
         verify_signature(self.trusted(), encode(record), signature)
@@ -199,7 +205,7 @@ class Authority:
             before.apply(record, now)
             packet = encode({"record": record, "signature": base64.b64encode(signature).decode("ascii")})
             require(len(packet) <= MAX_RECORD, "authority record too large")
-            write_file(self.root / f"{record['sequence']:08d}.json", packet)
+            self.publish(self.root / f"{record['sequence']:08d}.json", packet)
         return before.head
 
     def mirror(self, source, now=None):
@@ -215,7 +221,7 @@ class Authority:
                 packet = json.loads(blob, object_pairs_hook=strict)
                 require(checksum(encode(packet["record"])) == candidate.hashes[index], "replica changed during copy")
                 verify_signature(self.trusted(), encode(packet["record"]), base64.b64decode(packet["signature"], validate=True))
-                write_file(self.root / name, blob)
+                self.publish(self.root / name, blob)
         return candidate.head
 
     def mirror_record(self, blob, now=None):
@@ -233,7 +239,7 @@ class Authority:
                 view.require_prefix((sequence, checksum(encode(record))))
             else:
                 view.apply(record, now or datetime.now(timezone.utc))
-                write_file(self.root / f"{sequence:08d}.json", blob)
+                self.publish(self.root / f"{sequence:08d}.json", blob)
         return view.head
 
 
