@@ -62,13 +62,14 @@ class FutureCollector(Collector):
         view = authority.load()
         prior = _get(c, HEAD, [0, ZERO])
         view.require_prefix(prior)
-        if not view.eligible():
-            return self._status(c, fd, "awaiting_independent_development_approval")
-        require(view.generation == self.generation, "collector generation differs from the signed boundary")
+        if view.generation:
+            require(view.generation == self.generation, "collector generation differs from the signed boundary")
         if view.head != tuple(prior):
             view.calendar()
             with c:
                 _put(c, HEAD, view.head)
+        if not view.eligible():
+            return self._status(c, fd, "awaiting_independent_development_approval")
         available = available_mib()
         if available is None or available < 256:
             return self._status(c, fd, "resource_admission_paused")

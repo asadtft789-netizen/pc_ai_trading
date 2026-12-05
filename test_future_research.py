@@ -154,11 +154,18 @@ class FutureResearchTests(unittest.TestCase):
             publish_next_report(path, reports, now.date() + timedelta(days=1), ADMITTED)
             self.assertTrue((reports / (DAY.isoformat() + '.txt')).is_file())
 
-            self.add('hold', {'session': DAY.isoformat(), 'review': 'd' * 64}, now)
+            hold_head = self.add('hold', {'session': DAY.isoformat(), 'review': 'd' * 64}, now)
             with self.assertRaisesRegex(ValueError, 'no independently signed development|placed on hold'):
                 restarted.refresh(path)
+            with worker.open() as (c, fd):
+                self.assertEqual(worker.tick_future(c, fd, self.authority)['state'], 'awaiting_independent_development_approval')
+                self.assertEqual(tuple(_get(c, 'future_authority_head/v1')), hold_head)
             with db(path) as c:
                 self.assertEqual(json.loads(get(c, CURSOR))['sequence'], 2)
+                self.assertEqual(tuple(json.loads(get(c, 'future_authority_head/v1'))), hold_head)
+            (self.store / f'{hold_head[0]:08d}.json').unlink()  # Disposable, stale replica rehearsal.
+            with self.assertRaisesRegex(ValueError, 'truncated'):
+                restarted.refresh(path)
 
 
 if __name__ == '__main__':

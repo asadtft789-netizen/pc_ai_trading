@@ -39,10 +39,13 @@ class FutureInputs:
             needed(c, BOOTSTRAP, "purpose")
             prior = json.loads(get(c, HEAD, encode([0, ZERO])))
             current.require_prefix(prior)
-            approval = current.policy()
-            require(approval["development"], "no independently signed development sessions")
             if current.head != tuple(prior):
                 current.calendar()
+                # Keep the observed head even when it suspends all subsequent writes.
+                put(c, HEAD, encode(current.head).decode())
+        approval = current.policy()
+        require(approval["development"], "no independently signed development sessions")
+        with db(path, True) as c:
             if read(c, BINDING, "source") is None:
                 append(c, BINDING, "source", _binding(approval))
                 put(c, CURSOR, encode({"sequence": 0, "through": 0}).decode())
@@ -50,8 +53,6 @@ class FutureInputs:
             received = json.loads(get(c, CURSOR))
             require(not any(index <= received["sequence"] and page["session"] in current.holds
                             for index, page in current.pages.items()), "admitted evidence was placed on hold; supervisor review required")
-            if current.head != tuple(prior):
-                put(c, HEAD, encode(current.head).decode())
         self.view = current
 
 
