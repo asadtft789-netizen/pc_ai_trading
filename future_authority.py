@@ -16,6 +16,10 @@ from distributed_transfer import (GENERATION, HEX, SOURCE, _directory, checksum,
 
 VERSION = "phoenix-future-authority/v1"
 EXPLORATION = "phoenix-future-exploration/v1"
+OWNER_EXPLORATION = "phoenix-owner-supervised-exploration/v1"
+OWNER_MODE = "owner-supervised"
+EXPLORATION_PROFILES = {"exploration": EXPLORATION, "owner_exploration": OWNER_EXPLORATION}
+OWNER_KINDS = frozenset(("owner_exploration", "coverage", "hold", "quarantine"))
 PRINCIPAL = "phoenix-agent-4"
 OWNER_PRINCIPAL = "phoenix-owner"
 FIRST = "00000001.json"
@@ -49,6 +53,9 @@ class View:
     development: dict = field(default_factory=dict)
     holds: set = field(default_factory=set)
     exploration: str | None = None
+    profile: str = VERSION
+    commitments: str | None = None
+    ledger: str | None = None
     overlaps: dict = field(default_factory=dict)
     pages: dict = field(default_factory=dict)
     through: int = 0
@@ -72,6 +79,8 @@ class View:
                   "after": 0, "authority": self.hashes[1], "development": self.eligible()}
         if self.exploration:
             policy["exploration"] = self.exploration
+        if self.profile == OWNER_EXPLORATION:
+            policy["exploration_profile"] = self.profile
         return policy
 
     def calendar(self):
@@ -85,6 +94,15 @@ class View:
             events = equity_sessions(session, session + timedelta(days=1))
             require(len(events) == 1 and instant(self.development[value]).timestamp() == events[0].opened,
                     "independent development approval does not match the XNYS open")
+
+    def check_owner_coverage_close(self, record):
+        from datetime import timedelta
+        from market_time import equity_sessions
+
+        session = day(record["body"]["provider_review"]["session"])
+        events = equity_sessions(session, session + timedelta(days=1))
+        require(len(events) == 1 and instant(record["issued_at"]).timestamp() >= events[0].cuts[-1],
+                "owner coverage must follow the actual XNYS close")
 
     def apply(self, record, now):
         require(isinstance(record, dict) and set(record) == {"version", "sequence", "previous", "issued_at", "kind", "body"}
@@ -102,12 +120,20 @@ class View:
                     and digest_ok(body["commitments"]) and day(body["first_session"]) > max(HISTORICAL_HOLD, at.date()),
                     "boundary requires reviewed unknown-commitment disposition and a future-only generation")
             self.generation, self.first = body["generation"], body["first_session"]
-        elif kind == "exploration":
-            require(not self.generation and set(body) == {"profile", "generation", "source", "commitments", "decision", "cohort"}
-                    and body["profile"] == EXPLORATION and body["source"] == SOURCE and isinstance(body["generation"], str)
+        elif kind in EXPLORATION_PROFILES:
+            profile = EXPLORATION_PROFILES[kind]
+            fields = {"profile", "generation", "source", "commitments", "decision", "cohort"}
+            if profile == OWNER_EXPLORATION:
+                fields.add("ledger")
+            require(not self.generation and set(body) == fields
+                    and body["profile"] == profile and body["source"] == SOURCE and isinstance(body["generation"], str)
                     and GENERATION.fullmatch(body["generation"]) and body["decision"] == "accept_unresolved_historical_commitments"
                     and digest_ok(body["commitments"]) and isinstance(body["cohort"], list) and 1 <= len(body["cohort"]) <= 3,
                     "exploration requires a separate unresolved-commitments disposition and at most three sessions")
+            if profile == OWNER_EXPLORATION:
+                require(len(body["cohort"]) == 3 and isinstance(body["ledger"], str) and GENERATION.fullmatch(body["ledger"]),
+                        "owner-supervised genesis requires exactly three sessions and a vacant ledger identity")
+                self.ledger = body["ledger"]
             previous_day = HISTORICAL_HOLD
             for entry in body["cohort"]:
                 require(isinstance(entry, dict) and set(entry) == {"session", "opens_at"}, "invalid exploratory session")
@@ -119,6 +145,8 @@ class View:
                 previous_day = value
             self.generation, self.first = body["generation"], next(iter(self.development))
             self.exploration = checksum(encode(record))
+            self.profile = profile
+            self.commitments = body["commitments"]
         else:
             require(self.generation, "missing signed future boundary")
             if kind == "development":
@@ -142,9 +170,20 @@ class View:
                 # Learning can cross sessions. Quarantine the whole cohort and retain its exposure.
                 self.holds.update(self.development)
             elif kind == "coverage":
-                require(set(body) == {"journal_sha256", "pages"} and digest_ok(body["journal_sha256"])
+                fields = {"journal_sha256", "pages"}
+                owner_coverage = self.profile == OWNER_EXPLORATION
+                if owner_coverage:
+                    fields.add("provider_review")
+                require(set(body) == fields and digest_ok(body["journal_sha256"])
                         and isinstance(body["pages"], list) and 0 < len(body["pages"]) <= MAX_BATCH,
                         "coverage needs a pinned detached journal and a bounded page inventory")
+                if owner_coverage:
+                    evidence = body["provider_review"]
+                    require(isinstance(evidence, dict) and set(evidence) == {"sha256", "session", "terminal"}
+                            and digest_ok(evidence["sha256"]) and evidence["session"] in self.development
+                            and type(evidence["terminal"]) is int
+                            and all(page["session"] != evidence["session"] for page in self.pages.values()),
+                            "owner coverage requires one verified final-session provider report")
                 for page in body["pages"]:
                     require(isinstance(page, dict) and set(page) == {"sequence", "after", "through", "session", "sha256"}
                             and type(page["sequence"]) is int and page["sequence"] == len(self.pages) + 1
@@ -155,6 +194,10 @@ class View:
                             "page has a gap, changed cursor, or session outside the signed scope")
                     self.pages[page["sequence"]] = page
                     self.through = page["through"]
+                if owner_coverage:
+                    require(all(page["session"] == evidence["session"] for page in body["pages"])
+                            and self.through == evidence["terminal"],
+                            "owner coverage must reach the verified terminal cursor of exactly one session")
             else:
                 raise ValueError("unknown authority event")
         self.issued = at
@@ -178,6 +221,15 @@ class Authority:
         self.owner_signers, self.owner_pin = owner_signers, owner_pin
         self.cached = None
 
+    @property
+    def owner_supervised(self):
+        return self.pin == OWNER_MODE
+
+    def trust(self):
+        if self.owner_supervised:
+            return None, self.trusted(project_owner=True)
+        return self.trusted(), self.trusted(project_owner=True) if self.owner_pin else None
+
     def trusted(self, *, project_owner=False):
         path = self.owner_signers if project_owner else self.signers
         pin = self.owner_pin if project_owner else self.pin
@@ -191,12 +243,17 @@ class Authority:
     def verify_packet(self, packet, signers, project_owner):
         require(isinstance(packet, dict) and isinstance(packet.get("record"), dict), "invalid signed authority packet")
         record = packet["record"]
-        needs_owner = record.get("kind") == "exploration"
+        kind = record.get("kind")
+        require(kind in OWNER_KINDS if self.owner_supervised else kind != "owner_exploration",
+                "record is outside the configured authority profile")
+        needs_owner = kind == "exploration"
         fields = {"record", "signature", "owner_signature"} if needs_owner else {"record", "signature"}
         require(set(packet) == fields, "authority packet requires its exact signer set")
         data = encode(record)
         signature = base64.b64decode(packet["signature"], validate=True)
-        if needs_owner:
+        if self.owner_supervised:
+            verify_signature(project_owner, data, signature, principal=OWNER_PRINCIPAL, namespace=OWNER_EXPLORATION)
+        elif needs_owner:
             require(project_owner and base64.b64decode(project_owner.split()[2], validate=True) !=
                     base64.b64decode(signers.split()[2], validate=True), "distinct authenticated owner and reviewer keys required")
             verify_signature(signers, data, signature, namespace=EXPLORATION)
@@ -211,10 +268,11 @@ class Authority:
         view = View()
         paths = sorted(p for p in self.root.iterdir() if FILENAME.fullmatch(p.name))
         if not paths:
+            if self.owner_supervised:
+                self.trust()
             return view
         require(len(paths) <= MAX_ROWS, "authority retention limit")
-        signers = self.trusted()
-        project_owner = self.trusted(project_owner=True) if self.owner_pin else None
+        signers, project_owner = self.trust()
         now = now or datetime.now(timezone.utc)
         stamps = []
         for path in paths:
@@ -234,13 +292,17 @@ class Authority:
         return view
 
     def draft(self, kind, body, now):
+        require(kind in OWNER_KINDS if self.owner_supervised else kind != "owner_exploration",
+                "record is outside the configured authority profile")
         view = deepcopy(self.load(now))
         sequence, previous = view.head
         record = dict(version=VERSION, sequence=sequence + 1, previous=previous, issued_at=now.isoformat(),
                       kind=kind, body=body)
         view.apply(record, now)
-        if kind == "exploration":
+        if kind in EXPLORATION_PROFILES:
             view.calendar()
+        if self.owner_supervised and kind == "coverage":
+            view.check_owner_coverage_close(record)
         return encode(record)
 
     def publish(self, path, blob):
@@ -254,7 +316,7 @@ class Authority:
         payload = {"record": record, "signature": base64.b64encode(signature).decode("ascii")}
         if owner_signature is not None:
             payload["owner_signature"] = base64.b64encode(owner_signature).decode("ascii")
-        self.verify_packet(payload, self.trusted(), self.trusted(project_owner=True) if self.owner_pin else None)
+        self.verify_packet(payload, *self.trust())
         now = now or datetime.now(timezone.utc)
         kind = record.get("kind")
         if kind == "development":
@@ -264,9 +326,11 @@ class Authority:
         with exclusive(self.root / ".append.lock"):
             before = deepcopy(self.load(now))
             before.apply(record, now)
-            if kind == "exploration":
+            if kind in EXPLORATION_PROFILES:
                 require(all(instant(opens) > now for opens in before.development.values()), "canonical exploratory cohort must still be future")
                 before.calendar()
+            if self.owner_supervised and kind == "coverage":
+                before.check_owner_coverage_close(record)
             packet = encode(payload)
             require(len(packet) <= MAX_RECORD, "authority record too large")
             self.publish(self.root / f"{record['sequence']:08d}.json", packet)
@@ -285,7 +349,9 @@ class Authority:
                 blob = read_file(source / name, MAX_RECORD, owner=self.owner)
                 packet = json.loads(blob, object_pairs_hook=strict)
                 require(checksum(encode(packet["record"])) == candidate.hashes[index], "replica changed during copy")
-                self.verify_packet(packet, self.trusted(), self.trusted(project_owner=True) if self.owner_pin else None)
+                record = self.verify_packet(packet, *self.trust())
+                if self.owner_supervised and record["kind"] == "coverage":
+                    candidate.check_owner_coverage_close(record)
                 self.publish(self.root / name, blob)
         return candidate.head
 
@@ -294,7 +360,7 @@ class Authority:
         _directory(self.root, self.owner)
         require(0 < len(blob) <= MAX_RECORD, "invalid replica record size")
         packet = json.loads(blob, object_pairs_hook=strict)
-        record = self.verify_packet(packet, self.trusted(), self.trusted(project_owner=True) if self.owner_pin else None)
+        record = self.verify_packet(packet, *self.trust())
         with exclusive(self.root / ".append.lock"):
             view = deepcopy(self.load(now))
             sequence = record["sequence"]
@@ -302,6 +368,10 @@ class Authority:
                 view.require_prefix((sequence, checksum(encode(record))))
             else:
                 view.apply(record, now or datetime.now(timezone.utc))
+                if self.owner_supervised and record["kind"] in EXPLORATION_PROFILES:
+                    view.calendar()
+                if self.owner_supervised and record["kind"] == "coverage":
+                    view.check_owner_coverage_close(record)
                 self.publish(self.root / f"{sequence:08d}.json", blob)
         return view.head
 
@@ -316,7 +386,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
     draft = commands.add_parser("draft")
-    draft.add_argument("kind", choices=("boundary", "development", "hold", "exploration", "quarantine"))
+    draft.add_argument("kind", choices=("boundary", "development", "hold", "exploration", "owner_exploration", "quarantine"))
     draft.add_argument("body", type=Path)
     append = commands.add_parser("append")
     append.add_argument("record", type=Path)
@@ -347,7 +417,7 @@ def main():
         view = authority.load()
         print(json.dumps(dict(head=view.head, generation=view.generation, first=view.first,
                               development=view.eligible(), holds=sorted(view.holds), verified_pages=len(view.pages),
-                              profile=EXPLORATION if view.exploration else VERSION,
+                              profile=view.profile,
                               permanent_exposure=sorted(view.development) if view.exploration else [], overlaps=view.overlaps)))
 
 

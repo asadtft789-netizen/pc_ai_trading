@@ -3,7 +3,7 @@ import argparse
 import json
 
 from adaptive_research import CLAIM, EXAM, PLAN, RECEIPT, meta, records
-from experiment_store import needed, read
+from experiment_store import EXPLORATORY_SCOPE, OVERLAP_QUARANTINE, needed, read
 from paper_store import db, get
 from replay_scheduler import BATCH, DELIVERED, INVESTIGATE, RETRY
 from replay_dependence import describe
@@ -253,12 +253,47 @@ def render(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ledger')
-    parser.add_argument('--scope', required=True)
+    parser.add_argument('--scope')
     parser.add_argument('--origin', choices=ORIGINS, default='historical')
+    parser.add_argument('--owner-audit', action='store_true', help='export the full exploratory search for advisory AI audit')
     args = parser.parse_args()
+    if not args.owner_audit and args.scope is None:
+        parser.error('--scope is required for a rendered report')
     with db(args.ledger) as c:
-        report = snapshot(c, args.origin, args.scope)
+        report = owner_audit(c) if args.owner_audit else snapshot(c, args.origin, args.scope)
+    if args.owner_audit:
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
+        return
     print(render(report))
+
+
+def owner_audit(c):
+    from distributed_research import CURSOR, PAGE, STATUS
+    from future_authority import OWNER_EXPLORATION
+    from statistical_release import BLOCKER, RELEASED_PROTOCOLS
+
+    cohort = needed(c, EXPLORATORY_SCOPE, 'purpose')
+    if cohort['profile'] != OWNER_EXPLORATION or cohort.get('confirmatory') is not False or RELEASED_PROTOCOLS:
+        raise ValueError('an owner-supervised exploratory ledger with the statistical hold is required')
+
+    def records_of(kind):
+        return {identity: needed(c, kind, identity) for identity, in c.execute(
+            'SELECT id FROM experiment_records WHERE kind=? ORDER BY rowid', (kind,))}
+
+    tables = {name for name, in c.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    jobs = []
+    slots = []
+    if 'research_jobs' in tables:
+        for row in c.execute('SELECT * FROM research_jobs ORDER BY registered_at,id'):
+            jobs.append(dict(row) | {'request': json.loads(row['request']),
+                                     'result': json.loads(row['result']) if row['result'] is not None else None})
+    if 'research_candidate_slots' in tables:
+        slots = [dict(row) for row in c.execute('SELECT * FROM research_candidate_slots ORDER BY issued_at,id')]
+    quarantine = records_of(OVERLAP_QUARANTINE)
+    return dict(format='phoenix-owner-exploratory-audit/v1', disposition='quarantined' if quarantine else 'exploratory_only',
+                human_independent_validation=False, statistical_release_hold=BLOCKER, cohort=cohort, quarantine=quarantine,
+                cursor=json.loads(get(c, CURSOR, '{}')), latest_status=json.loads(get(c, STATUS, '{}')),
+                pages=records_of(PAGE), plans=records_of(PLAN), outcomes=records_of(RECEIPT), jobs=jobs, slots=slots)
 
 
 if __name__ == '__main__':

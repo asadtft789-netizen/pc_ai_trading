@@ -45,8 +45,10 @@ def trusted_head(authority, path):
     return view
 
 
-def verified_batch(authority, journal, journal_pin, spool, limit, now):
+def verified_batch(authority, journal, journal_pin, spool, limit, now, *, provider_review=None):
     require(digest_ok(journal_pin) and 1 <= limit <= MAX_BATCH, "independent detached journal pin and bounded batch required")
+    require(authority.owner_supervised == (provider_review is not None),
+            "owner-supervised coverage requires the automated provider review workflow")
     view = authority.load(now)
     policy = view.policy()
     # Use the previous independently signed transfer boundary, not a sender-provided cursor.
@@ -65,10 +67,15 @@ def verified_batch(authority, journal, journal_pin, spool, limit, now):
             require(original == blob, "candidate differs from independent collector journal")
             pages.append({key: packet[key] for key in ("sequence", "after", "through", "session")} | {"sha256": expected})
             after = packet["through"]
+            if provider_review is not None and after == provider_review["terminal"]:
+                break
     require(pages, "no contiguous candidate page was supplied for independent review")
     # A different prefix requires a new review. This output is an unsigned proposal only.
     require(authority.load(now).head == view.head, "partition authority changed during batch verification")
-    record = authority.draft("coverage", {"journal_sha256": journal_pin, "pages": pages}, now)
+    body = {"journal_sha256": journal_pin, "pages": pages}
+    if provider_review is not None:
+        body["provider_review"] = provider_review
+    record = authority.draft("coverage", body, now)
     require(json.loads(record)["previous"] == view.head[1], "partition authority changed before drafting coverage")
     return record
 
