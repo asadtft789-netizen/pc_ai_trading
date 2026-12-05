@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Phoenix future fetch each minute
+
+[Timer]
+OnCalendar=*-*-* *:*:45
+AccuracySec=2s
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

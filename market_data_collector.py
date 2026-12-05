@@ -445,10 +445,13 @@ class Collector:
             if lane == "quotes":
                 self._empty_quotes(c, at.astimezone(NEW_YORK).date(), self.provider.clock(), "unavailable")
         else:
-            status["next_at"] = receipt.acquired_at.timestamp() + (QUOTE_SECONDS if lane == "quotes" else BAR_SECONDS)
+            status["next_at"] = self._next_poll(lane, receipt.acquired_at.timestamp())
         with c:
             _put(c, lane, status)
         return status
+
+    def _next_poll(self, lane, acquired):
+        return acquired + (QUOTE_SECONDS if lane == "quotes" else BAR_SECONDS)
 
     def _window(self, c, at, today):
         cursor = _get(c, "bar_cursor")

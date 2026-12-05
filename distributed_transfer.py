@@ -212,7 +212,7 @@ def _cursor(root, generation, start):
     return current
 
 
-def export(journal, spool, generation, start):
+def export(journal, spool, generation, start, *, allowed_sessions=None):
     """Stage one incremental page. Publication precedes durable cursor advancement."""
     _directory(spool, os.geteuid())
     require(GENERATION.fullmatch(generation) and 0 <= start < 2**63, "invalid export source")
@@ -229,10 +229,15 @@ def export(journal, spool, generation, start):
                 blob = _batch(c, generation, sequence, current["through"])
             if blob is None:
                 return {"state": "idle", "sequence": current["sequence"]}
+            if allowed_sessions is not None:
+                require(json.loads(blob, object_pairs_hook=strict)["session"] in allowed_sessions,
+                        "export head is outside approved development sessions")
             write_file(output, blob)
         page = json.loads(blob, object_pairs_hook=strict)
         require((page["source"], page["generation"], page["sequence"], page["after"])
                 == (SOURCE, generation, sequence, current["through"]), "staged export disagrees with cursor")
+        if allowed_sessions is not None:
+            require(page["session"] in allowed_sessions, "export head is outside approved development sessions")
         write_file(spool / "cursor.json", encode(dict(current, sequence=sequence, through=page["through"])), replace=True)
         return {"state": "exported", "sequence": sequence, "sha256": checksum(blob), "session": page["session"]}
 
@@ -313,7 +318,7 @@ def download(config, sequence):
             child.stdout.close()
 
 
-def fetch(spool, approvals, config, *, approval_owner=0):
+def fetch(spool, approvals, config, *, approval_owner=0, pin_for=None):
     _directory(spool, os.geteuid())
     with exclusive(spool / "fetch.lock"):
         cursor = spool / "fetch-cursor.json"
@@ -321,7 +326,7 @@ def fetch(spool, approvals, config, *, approval_owner=0):
             sequence = int(read_file(cursor, 64)) + 1
         except FileNotFoundError:
             sequence = 1
-        pin = approved_digest(approvals, sequence, owner=approval_owner)
+        pin = (approved_digest(approvals, sequence, owner=approval_owner) if pin_for is None else pin_for(sequence))
         if pin is None:
             return {"state": "waiting", "reason": "independent_page_pin", "sequence": sequence}
         path = spool / name(sequence)
@@ -332,6 +337,8 @@ def fetch(spool, approvals, config, *, approval_owner=0):
                 return {"state": "waiting", "reason": "spool_limit", "sequence": sequence}
             blob = download(config, sequence)
         require(checksum(blob) == pin, "transport bytes differ from independent page pin")
+        if pin_for is not None:
+            require(pin_for(sequence) == pin, "independent page authority changed during transport")
         write_file(path, blob)
         write_file(cursor, str(sequence).encode("ascii"), replace=True)
         return {"state": "received", "sequence": sequence, "sha256": pin}

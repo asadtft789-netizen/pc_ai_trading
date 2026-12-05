@@ -41,9 +41,15 @@ class Inputs:
     def approval(self):
         return policy(self.approvals, self.pin, owner=self.approval_owner)
 
+    def page_pin(self, sequence):
+        return approved_digest(self.approvals, sequence, owner=self.approval_owner)
+
 
 def _binding(p):
-    return {key: p[key] for key in ("source", "generation", "after")}
+    keys = ("source", "generation", "after")
+    if "authority" in p:
+        keys += ("authority",)
+    return {key: p[key] for key in keys}
 
 
 def initialize(path, inputs):
@@ -89,7 +95,7 @@ def admit_next(path, inputs, admission, now):
     try:
         if inputs.spool.lstat().st_uid != inputs.owner or inputs.spool.is_symlink() or inputs.spool.stat().st_mode & 0o022:
             raise ValueError("unsafe transfer inbox")
-        expected = approved_digest(inputs.approvals, sequence, owner=inputs.approval_owner)
+        expected = inputs.page_pin(sequence)
         if not expected:
             return {"state": "waiting", "reason": "independent_page_pin", "sequence": sequence}
         try:
@@ -103,7 +109,7 @@ def admit_next(path, inputs, admission, now):
             _assert_bound(c, approval)
             if cursor != json.loads(get(c, CURSOR)):
                 raise ResearchRetry("transfer checkpoint changed")
-            if inputs.approval() != approval or approved_digest(inputs.approvals, sequence, owner=inputs.approval_owner) != expected:
+            if inputs.approval() != approval or inputs.page_pin(sequence) != expected:
                 raise ResearchRetry("independent approval changed during intake")
             _admit_day(c, approval, page["session"])
             for item in page["observations"]:
@@ -357,7 +363,7 @@ def storage_ok(path):
                    if (part := Path(str(base) + suffix)).exists()) < LIMIT_BYTES for base in paths)
 
 
-def run(path, inputs, reports, *, catalog=None, once=False):
+def run(path, inputs, reports, *, catalog=None, once=False, before_tick=None):
     from config import require_research_environment
 
     require_research_environment()
@@ -366,6 +372,8 @@ def run(path, inputs, reports, *, catalog=None, once=False):
         admission = LabAdmission(path, path.parent, lambda: storage_ok(path), small=True)
         while True:
             now = datetime.now(timezone.utc)
+            if before_tick is not None:
+                before_tick()
             results = tick(path, inputs, admission, now, catalog)
             publish_status(path, results, now)
             publish_next_report(path, reports, now.date(), admission)
