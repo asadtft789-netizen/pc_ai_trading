@@ -10,7 +10,7 @@ import numpy as np
 
 import pandas as pd
 
-from experiment_store import append, needed, read
+from experiment_store import append, needed, read, require_unquarantined
 from learning_loop import digest, require
 from market_time import equity_sessions
 from paper_store import db
@@ -102,6 +102,7 @@ def register_dataset(path, frame, *, scope, features, provenance, horizon_sessio
 
 
 def _development_window(c, frame):
+    require_unquarantined(c)
     crypto = frame.index.get_level_values("symbol").str.contains("/", regex=False)
     keep = np.zeros(len(frame), dtype=bool)
     for scope, active in (("equity", ~crypto), ("crypto", crypto)):

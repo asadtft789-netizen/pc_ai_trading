@@ -2,12 +2,13 @@
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 
 from distributed_research import BINDING, CURSOR, REPORT, STATUS, _assert_bound, _binding, run
 from distributed_transfer import encode, exclusive, require
-from experiment_store import append, needed, read
-from future_authority import Authority, ZERO
+from experiment_store import DEVELOPMENT_EXPOSURE, EXPLORATORY_SCOPE, OVERLAP_QUARANTINE, append, needed, read
+from future_authority import Authority, EXPLORATION, ZERO
 from paper_store import db, get, init, put
 
 ROOT = Path("/srv/phoenix-future/research")
@@ -43,6 +44,23 @@ class FutureInputs:
                 current.calendar()
                 # Keep the observed head even when it suspends all subsequent writes.
                 put(c, HEAD, encode(current.head).decode())
+            if current.exploration:
+                cohort = {"profile": EXPLORATION, "authorization": current.exploration, "generation": current.generation,
+                          "cohort": sorted(current.development), "confirmatory": False}
+                if read(c, EXPLORATORY_SCOPE, "purpose") is None:
+                    require(c.execute("SELECT count(*) FROM experiment_records").fetchone()[0] == 1,
+                            "exploration requires the original empty future ledger")
+                append(c, EXPLORATORY_SCOPE, "purpose", cohort)
+                for session, opens in current.development.items():
+                    append(c, DEVELOPMENT_EXPOSURE, "equity/" + session,
+                           {"authorization": current.exploration, "opens_at": opens, "confirmatory": False})
+                for session, event in current.overlaps.items():
+                    append(c, OVERLAP_QUARANTINE, "equity/" + session, {**event, "authorization": current.exploration,
+                                                                     "quarantined_cohort": cohort["cohort"]})
+                if current.overlaps:
+                    put(c, STATUS, encode({"state": "quarantined", "reason": "late_discovered_overlap",
+                                          "cohort": cohort["cohort"], "authority": current.head[1]}).decode())
+        require(not current.overlaps, "late overlap quarantined this exploratory cohort; evidence remains retained")
         approval = current.policy()
         require(approval["development"], "no independently signed development sessions")
         with db(path, True) as c:
@@ -77,12 +95,14 @@ def main():
         with db(LEDGER) as c:
             print(json.dumps({"cursor": json.loads(get(c, CURSOR, "{}")), "status": json.loads(get(c, STATUS, "{}")),
                               "daily_report": json.loads(get(c, REPORT, "{}")),
-                              "authority_head": json.loads(get(c, HEAD, "[0,null]"))}, sort_keys=True))
+                              "authority_head": json.loads(get(c, HEAD, "[0,null]")),
+                              "exploration": read(c, EXPLORATORY_SCOPE, "purpose")}, sort_keys=True))
         return
     require(type(args.spool_owner) is int and args.spool_owner > 0, "dedicated fetch identity required")
     config = Path("/etc/phoenix-future")
     inputs = FutureInputs(ROOT.parent / "inbox", args.spool_owner,
-                          Authority(config / "authority", config / "review-signers", args.pin))
+                          Authority(config / "authority", config / "review-signers", args.pin,
+                                    owner_signers=config / "owner-signers", owner_pin=os.getenv("AUTHORITY_OWNER_PIN")))
     run(LEDGER, inputs, ROOT / "reports", before_tick=lambda: inputs.refresh(LEDGER))
 
 

@@ -3,6 +3,7 @@ import argparse
 from datetime import date
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -101,7 +102,8 @@ def main():
                 print(json.dumps({"generation": pending.generation, "state": "vacant_capture"}))
             return
         require(JOURNAL.is_file() and (IDENTITY / "collector-identity.json").is_file(), "initialize the new dedicated generation first")
-        authority = Authority(config / "authority", config / "review-signers", args.pin)
+        authority = Authority(config / "authority", config / "review-signers", args.pin,
+                              owner_signers=config / "owner-signers", owner_pin=os.getenv("AUTHORITY_OWNER_PIN"))
         boundary = authority.load()
         require(boundary.eligible(), "no signed future development session")
         boundary.calendar()

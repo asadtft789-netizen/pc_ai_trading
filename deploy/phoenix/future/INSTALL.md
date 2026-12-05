@@ -1,178 +1,145 @@
-# V2.2.3 future-only operator handoff
+# Phoenix V2.2.3 future research
 
-Stage the candidate `bea89a11360e175fde58d83e4f8bd6fd3c99b086` beside all current releases. The December 4 dataset and all earlier history stay held and unchanged. The new authority rejects those dates even if a valid signature names them. Existing broker services, F16, current credentials, the collector and both servers' legacy databases remain outside this procedure.
+The procedure uses separate service identities, a new isolated collector generation and an empty research ledger. December 4 and all earlier records remain under their existing dispositions. The old collector, databases, credentials, F16 and broker authority stay in place.
 
-## Batch 1. Stage the new source and rescue roles
+## Stage both servers from Termux
 
-**Task 1, Server 1** and **Task 2, Server 2** use the same paste. Leave `role=source` at the `ubuntu@vcn-trading` prompt. Change only that line to `role=rescue` at `opc@phoenix-rescue-v2`. Use the existing authenticated Termux SSH sessions. The helper uses existing root-controlled Python and verifies the existing dependency pins. It initializes only empty V2.2.3 state under an offline transient unit. No provider connection or approval is needed.
+Use the exact commit, script SHA-256 and release-archive SHA-256 from the release handoff on draft PR #41. Run from the Termux prompt. The operator connections must already work with the trusted host keys for both numeric addresses and noninteractive `sudo -n`. Set `PHOENIX_KNOWN_HOSTS` if those pins are outside `$HOME/.ssh/known_hosts`. Set `VERIFIED_RESCUE_EGRESS_IP` to the already verified public address seen by Server 1 or enter it at the prompt. The rescue server's inbound address alone does not establish its outbound address. Use the existing host-key custody process if a pin is missing.
 
 ```bash
 (
 set -euo pipefail
-role=source
-revision=bea89a11360e175fde58d83e4f8bd6fd3c99b086
-archive_pin=a5f5ce14168a211ab221302da38c39dbe8cb3a7bfd5b434339a1b54bf11811ff
-base=/opt/phoenix-v22/$revision
+revision=${V223_REVISION:?Release commit from PR 41}
+archive_sha=${V223_ARCHIVE_SHA256:?Archive SHA-256 from PR 41}
+script_sha=${V223_SCRIPT_SHA256:?Script SHA-256 from PR 41}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-case "$role" in
-  source) py=/opt/phoenix/current/venv/bin/python ;;
-  rescue) py=/opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python ;;
-  *) exit 2 ;;
-esac
-test -x "$py"
 curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
-  "https://codeload.github.com/asadtft789-netizen/pc_ai_trading/tar.gz/$revision" -o "$work/release.tar.gz"
-printf '%s  %s\n' "$archive_pin" "$work/release.tar.gz" | sha256sum -c -
-if ! sudo test -e /opt/phoenix-v22; then
-  sudo install -d -o root -g root -m 0755 /opt/phoenix-v22
-fi
-sudo test ! -L /opt/phoenix-v22
-test "$(sudo stat -c '%u:%g:%a' /opt/phoenix-v22)" = 0:0:755
-sudo test ! -e "$base" && sudo test ! -L "$base"
-sudo install -d -o root -g root -m 0755 "$base" "$base/app"
-sudo tar -xzf "$work/release.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$base/app"
-sudo bash "$base/app/deploy/phoenix/future/stage.sh" "$role" "$base/app" "$py"
+  "https://raw.githubusercontent.com/asadtft789-netizen/pc_ai_trading/$revision/deploy/phoenix/future/termux-stage.sh" \
+  -o "$work/termux-stage.sh"
+printf '%s  %s\n' "$script_sha" "$work/termux-stage.sh" | sha256sum -c -
+bash "$work/termux-stage.sh" "$revision" "$archive_sha"
 )
 ```
 
-Task 1 prints the new collector generation and verifies the original collector PID did not change. Task 2 prints the new transfer public fingerprint and creates a research-only ledger with zero partitions, no admitted source or cursor, and no imported history. Both write inactive unit files. Source collector/export limits are 192 MiB/30% and 64 MiB/20%. Rescue fetch/research limits are 64 MiB/15% and 256 MiB/35%. Research retains 900 MiB virtual address space, single-thread numerical libraries and the existing admission holds. Swap is disabled only for the new units. If the helper stops, preserve its partial new stage for inspection. Keep old paths and units untouched.
+1. The script verifies the archive in Termux and on both hosts. It stages root-owned files under `/opt/phoenix-v22/<commit>/app`, verifies the installed Python dependency pins, and initializes new state offline. A compliant empty partial stage can be resumed without changing the collector generation or transfer key. An active future unit, signed authority, populated ledger or unrecognized file halts staging. A minimum of 384 MiB available memory is required during staging.
+2. On Oracle Linux, root generates a dedicated Ed25519 key in root-only temporary storage and installs it as `phoenix-future-fetch:phoenix-future-fetch` with private mode `0600`. Only the public key crosses Termux. On Ubuntu it is restricted to the verified rescue egress address and the fixed page-reader command. On rescue, the sandbox starts the existing Python interpreter, which invokes OpenSSH as a child with strict host-key checking. Success requires exit 2 from the remote forced command with the exact forbidden-command response and no stdout. A systemd `203/EXEC`, SSH trust failure or unexpected command response is a failure.
 
-## Batch 2. Prepare transfer authentication before admission
+Both tasks leave the new collector and its timers inactive and preserve the original collector PID. No dependency or operating-system packages are installed. Source collector/export limits are 192 MiB/30% and 64 MiB/20%. Rescue fetch/research limits are 64 MiB/15% and 256 MiB/35%. Research retains 900 MiB virtual address space, single-thread numerical libraries and the existing admission holds. The new units use zero swap. If staging stops, preserve the partial state and identify the failed prerequisite. Keep SSH, PAM, SELinux and firewall protections enabled.
 
-**Task 3, Server 1.** From Server 2, export only `sudo cat /var/lib/phoenix-future-fetch/transfer.pub` and its verified public fingerprint. Transfer that public line through the existing operator SSH channel. Set `FUTURE_TRANSFER_PUBLIC_KEY`, `FUTURE_TRANSFER_FINGERPRINT` and `VERIFIED_RESCUE_EGRESS_IP` from trusted evidence. `51.170.86.71` is the rescue server address. Use it in the key restriction only if it is the verified outbound address seen by Server 1. Existing SSH daemon settings and deployed keys stay unchanged.
+## Install authenticated public trust before admission
+
+The canonical append-only register is Server 2 `/etc/phoenix-future/authority`. Server 1 has a verified replica. The owner and Agent 4 authenticate their public Ed25519 fingerprints separately through the trusted handoff and retain their private keys. A transfer key cannot be used as a decision key. Once those identities are verified, run on each server with the same two public files and independent fingerprints. If trust is already provisioned, compare it to the authenticated fingerprint and pin under the existing custody procedure before any change.
 
 ```bash
 (
 set -euo pipefail
-app=/opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app
-py=/opt/phoenix/current/venv/bin/python
-key_file=${FUTURE_TRANSFER_PUBLIC_KEY:?Trusted public-key file}
-egress=${VERIFIED_RESCUE_EGRESS_IP:?Trusted observed source IP}
-/usr/bin/python3 -IB -c 'import ipaddress,sys; assert "%" not in sys.argv[1]; ipaddress.ip_address(sys.argv[1])' "$egress"
-test "$(ssh-keygen -lf "$key_file" -E sha256 | awk '{print $2}')" = "${FUTURE_TRANSFER_FINGERPRINT:?}"
-test "$(wc -l < "$key_file")" -eq 1
-read -r keytype key _ < "$key_file"
-[[ $keytype == ssh-ed25519 && $key =~ ^[A-Za-z0-9+/=]+$ ]]
-authorized=/var/lib/phoenix-future-reader/.ssh/authorized_keys
-sudo test ! -e "$authorized" && sudo test ! -L "$authorized"
-printf 'restrict,from="%s",command="/usr/bin/env -u PYTHONPATH -u PYTHONHOME %s -B %s/future_transfer.py serve" %s %s\n' \
-  "$egress" "$py" "$app" "$keytype" "$key" | sudo install -o root -g root -m 0644 /dev/stdin "$authorized"
-sudo -u phoenix-future-reader test ! -x /srv/phoenix-future-source/private
-sudo -u phoenix-future-reader test ! -w /srv/phoenix-future-source/outbox
-)
-```
-
-**Task 4, Server 2.** Set `COLLECTOR_KNOWN_HOSTS` to the exact verified Server 1 entry and `COLLECTOR_HOST_FINGERPRINT` to its independently compared fingerprint. Test authentication and forced-command denial without starting a service timer or accepting a page.
-
-```bash
-(
-set -euo pipefail
-known=${COLLECTOR_KNOWN_HOSTS:?Trusted single Server 1 known-hosts entry}
-ssh-keygen -F 129.151.146.152 -f "$known" >/dev/null
-test "$(ssh-keygen -lf "$known" -E sha256 | awk '{print $2}')" = "${COLLECTOR_HOST_FINGERPRINT:?}"
 cfg=/etc/phoenix-future
-for file in known_hosts ssh_config research.env; do
-  sudo test ! -e "$cfg/$file" && sudo test ! -L "$cfg/$file"
+for file in review-signers owner-signers authority.env; do
+  sudo -n test ! -e "$cfg/$file"
+  sudo -n test ! -L "$cfg/$file"
 done
-sudo install -o root -g phoenix-future-fetch -m 0640 "$known" "$cfg/known_hosts"
-cat <<'CONF' | sudo install -o root -g phoenix-future-fetch -m 0640 /dev/stdin "$cfg/ssh_config"
-Host phoenix-collector-export
-  HostName 129.151.146.152
-  Port 22
-  User phoenix-future-reader
-  IdentityFile /var/lib/phoenix-future-fetch/transfer
-  IdentitiesOnly yes
-  IdentityAgent none
-  UserKnownHostsFile /etc/phoenix-future/known_hosts
-  GlobalKnownHostsFile /dev/null
-  StrictHostKeyChecking yes
-  BatchMode yes
-  PasswordAuthentication no
-  KbdInteractiveAuthentication no
-  RequestTTY no
-  ClearAllForwardings yes
-  ConnectTimeout 8
-CONF
-printf 'FETCH_UID=%s\n' "$(id -u phoenix-future-fetch)" |
-  sudo install -o root -g root -m 0644 /dev/stdin "$cfg/research.env"
-code=0
-out=$(sudo systemd-run --quiet --wait --pipe --collect --uid=phoenix-future-fetch --gid=phoenix-future-inbox \
-  -p SupplementaryGroups=phoenix-future-fetch -p ProtectHome=yes \
-  /usr/bin/ssh -F "$cfg/ssh_config" phoenix-collector-export v223-forbidden-command 2>&1) || code=$?
-test "$code" -eq 2
-[[ $out == *'only a numbered future research page can be requested'* ]]
-printf '%s\n' 'Restricted authenticated transport passed.'
+reviewer=${REVIEWER_PUBLIC_KEY:?Authenticated Agent 4 public key file}
+owner=${OWNER_PUBLIC_KEY:?Authenticated owner public key file}
+test "$(ssh-keygen -lf "$reviewer" -E sha256 | awk '{print $2}')" = "${REVIEWER_FINGERPRINT:?}"
+test "$(ssh-keygen -lf "$owner" -E sha256 | awk '{print $2}')" = "${OWNER_FINGERPRINT:?}"
+test "$REVIEWER_FINGERPRINT" != "$OWNER_FINGERPRINT"
+test "$(wc -l < "$reviewer")" -eq 1
+test "$(wc -l < "$owner")" -eq 1
+read -r reviewer_type reviewer_key _ < "$reviewer"
+read -r owner_type owner_key _ < "$owner"
+[[ $reviewer_type == ssh-ed25519 && $reviewer_key =~ ^[A-Za-z0-9+/=]+$ ]]
+[[ $owner_type == ssh-ed25519 && $owner_key =~ ^[A-Za-z0-9+/=]+$ ]]
+printf 'phoenix-agent-4 %s %s\n' "$reviewer_type" "$reviewer_key" |
+  sudo -n install -o root -g root -m 0644 /dev/stdin "$cfg/review-signers"
+printf 'phoenix-owner %s %s\n' "$owner_type" "$owner_key" |
+  sudo -n install -o root -g root -m 0644 /dev/stdin "$cfg/owner-signers"
+reviewer_pin=$(sudo -n sha256sum "$cfg/review-signers" | cut -d' ' -f1)
+owner_pin=$(sudo -n sha256sum "$cfg/owner-signers" | cut -d' ' -f1)
+printf 'AUTHORITY_PIN=%s\nAUTHORITY_OWNER_PIN=%s\n' "$reviewer_pin" "$owner_pin" |
+  sudo -n install -o root -g root -m 0644 /dev/stdin "$cfg/authority.env"
 )
 ```
 
-Missing root-controlled Python, SELinux/PAM restrictions on the new SSH reader, cgroup controllers, low memory, or a missing Server 1 isolation bridge are installed checks. Keep current host protections in force. The future collector reuses the already reviewed network-only IEX gateway. It uses its own UID, journal and freshly authorized data credential. Its unit requires the current boot's namespace and ready marker. Reapply the existing approved isolation procedure after any reboot before restarting the new collector. Monitor original collector cadence under co-tenancy and pause only V2.2.3 if the original workload degrades.
+### Exploratory authority
 
-## Batch 3. Install trust and agree future authority before activation
+Agent 4 must independently review the exact generation and proposed cohort. Document which historical records were checked, the commitments that remain unresolved and the disposition of any known overlap. Retain this document in independent custody. Approval under `phoenix-future-exploration/v1` explicitly accepts the residual uncertainty for development only. A known overlap is a reason to exclude the session. Each approved session is permanently marked exposed, even when no pages arrive. The cohort never supports a holdout, a confirmatory claim, activation or routing. Before any other register accepts a future claim on these dates, its custodian must consult this canonical exposure history.
 
-**Task 5, both hosts.** Install only the public Agent 4 key whose fingerprint was separately authenticated. The canonical register is Server 2 `/etc/phoenix-future/authority`. Server 1 is a verified replica of the same chain. Set `REVIEWER_PUBLIC_KEY` and `REVIEWER_FINGERPRINT` from the trusted handoff. This task establishes identity and generates no approval.
+Use one reviewed genesis body with these exact fields.
 
-```bash
-(
-set -euo pipefail
-public=${REVIEWER_PUBLIC_KEY:?Authenticated Agent 4 public key file}
-test "$(ssh-keygen -lf "$public" -E sha256 | awk '{print $2}')" = "${REVIEWER_FINGERPRINT:?}"
-test "$(wc -l < "$public")" -eq 1
-read -r type key _ < "$public"
-[[ $type == ssh-ed25519 && $key =~ ^[A-Za-z0-9+/=]+$ ]]
-cfg=/etc/phoenix-future
-for file in review-signers authority.env; do sudo test ! -e "$cfg/$file" && sudo test ! -L "$cfg/$file"; done
-printf 'phoenix-agent-4 %s %s\n' "$type" "$key" |
-  sudo install -o root -g root -m 0644 /dev/stdin "$cfg/review-signers"
-pin=$(sudo sha256sum "$cfg/review-signers" | cut -d' ' -f1)
-printf 'AUTHORITY_PIN=%s\n' "$pin" | sudo install -o root -g root -m 0644 /dev/stdin "$cfg/authority.env"
-)
-```
+| Field | Value |
+| --- | --- |
+| `profile` | `phoenix-future-exploration/v1` |
+| `source` | `alpaca-iex-raw-v1` |
+| `generation` | Exact 32-character generation printed by source staging |
+| `commitments` | SHA-256 of the independently retained owner/reviewer disposition |
+| `decision` | `accept_unresolved_historical_commitments` |
+| `cohort` | One to three distinct ordered objects with `session` and UTC `opens_at` for the actual XNYS opens |
 
-**Task 6, Agent 4 and owner.** Review, preserve and attest the disposition of unknown historical commitments. Historical archive completeness and a possible long-dated registration cannot be inferred from time elapsed. If a specific future date's non-overlap is unresolved, it stays on HOLD. The boundary body binds the new exact collector `generation`, `source=alpaca-iex-raw-v1`, exact future `first_session`, independent SHA-256 `commitments` of the owner/reviewer disposition, and `decision=reviewed_future_non_overlap`. A separate `development` body binds each `session`, actual XNYS `opens_at` in UTC and independently retained `review` SHA-256. It must be canonically appended before the real market open. The boundary alone permits no session. The code refuses December 4 by date even with a valid signature. Preserve any authoritative files discovered later and apply a signed `hold` if they conflict. Quiesce only the future units before adding a HOLD affecting used evidence. Retain issued decisions, stable cursors and old outcomes for review.
+The register only accepts the fixed cohort as its first record. Sessions must be after December 4 and still unopened at canonical append. Expired sessions, extensions and a switch to strict registration are refused. The strict `reviewed_future_non_overlap` procedure remains available on an empty register when that separate finding is actually established.
 
-After verified review, draft the authorized body on Server 2. Agent 4 signs the exact canonical bytes off-host in namespace `phoenix-future-authority/v1`, then returns the detached signature. The authenticated key remains with its custodian. Use the same path for successive approvals. Never author the review body from the example alone.
+Run in a private operator workspace on Server 2 with `V223_REVISION` set to the staged code. Generate the canonical bytes from the independently reviewed body, then send those exact bytes to the two signers. Each signs off-host with the corresponding custody key under SSH namespace `phoenix-future-exploration/v1`. Only return the detached signatures.
 
 ```bash
-app=/opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app
+app=/opt/phoenix-v22/${V223_REVISION:?}/app
 py=/opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python
 cfg=/etc/phoenix-future
-pin=$(sudo sed -n 's/^AUTHORITY_PIN=//p' "$cfg/authority.env")
-sudo "$py" -B "$app/future_authority.py" "$cfg/authority" "$cfg/review-signers" "$pin" \
-  draft "${REVIEWED_KIND:?boundary, development, or hold}" "${VERIFIED_REVIEW_BODY:?}" > "${PRIVATE_RECORD_OUT:?}"
-# Agent 4 only, on the separate signing system after reviewing the exact bytes:
-# ssh-keygen -Y sign -n phoenix-future-authority/v1 -f "$AGENT4_SIGNING_KEY" "$PRIVATE_RECORD_OUT"
-# After the authentic detached signature is returned from the reviewer:
-sudo "$py" -B "$app/future_authority.py" "$cfg/authority" "$cfg/review-signers" "$pin" \
-  append "${PRIVATE_RECORD_OUT:?}" "${INDEPENDENT_SIGNATURE:?}"
+pin=$(sudo -n sed -n 's/^AUTHORITY_PIN=//p' "$cfg/authority.env")
+owner_pin=$(sudo -n sed -n 's/^AUTHORITY_OWNER_PIN=//p' "$cfg/authority.env")
+authority=(sudo -n "$py" -B "$app/future_authority.py" "$cfg/authority" "$cfg/review-signers" "$pin" --owner-pin "$owner_pin")
+umask 077
+"${authority[@]}" draft exploration "${REVIEWED_COHORT_BODY:?}" > "${PRIVATE_RECORD_OUT:?}"
 ```
 
-Mirror each newly appended record through the same trusted Termux SSH route. Pass the exact 8-digit index displayed in the canonical head. The replica verifies the signature and previous record hash, refuses gaps, and accepts identical replay. For a sequence, run in ascending order. Keep any rejected replica controlled; forging a later approval or discarding its high-water mark cannot repair a gap.
+Each authentic signer runs `ssh-keygen -Y sign -n phoenix-future-exploration/v1 -f "$CUSTODY_SIGNING_KEY" "$EXACT_CANONICAL_RECORD"` in their own signing environment. After both signatures return and before the first market open, append using the same `authority` shell array.
+
+```bash
+"${authority[@]}" append "${PRIVATE_RECORD_OUT:?}" "${AGENT4_DETACHED_SIGNATURE:?}" \
+  --owner-signature "${OWNER_DETACHED_SIGNATURE:?}"
+"${authority[@]}" status
+```
+
+### Replicate the exact signed authority prefix
+
+Set `V223_REVISION` and `FUTURE_AUTHORITY_INDEX` in Termux for each signed record, in order. Compare the final head on both servers. The replica checks the signatures and predecessor and accepts repetition of identical records. Keep the highest accepted heads and all verification pins independently retained.
 
 ```bash
 (
 set -euo pipefail
-record=${FUTURE_AUTHORITY_INDEX:?8-digit canonical record index}
-[[ $record =~ ^[0-9]{8}$ ]]
+record=${FUTURE_AUTHORITY_INDEX:?8-digit canonical index}
+rev=${V223_REVISION:?Staged code revision}
+[[ $record =~ ^[0-9]{8}$ && $rev =~ ^[0-9a-f]{40}$ ]]
 known=${PHOENIX_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
-ssh_opts=(-T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no)
+ssh_opts=(-T -p 22 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no)
+read_command='set -e
+cfg=/etc/phoenix-future
+pin=$(sudo -n sed -n "s/^AUTHORITY_PIN=//p" "$cfg/authority.env")
+owner_pin=$(sudo -n sed -n "s/^AUTHORITY_OWNER_PIN=//p" "$cfg/authority.env")
+sudo -n /opt/phoenix/current/venv/bin/python -B "$1" "$cfg/authority" "$cfg/review-signers" "$pin" --owner-pin "$owner_pin" mirror-record'
+printf -v command '%q ' /bin/bash -c "$read_command" phoenix-mirror "/opt/phoenix-v22/$rev/app/future_authority.py"
 ssh "${ssh_opts[@]}" opc@51.170.86.71 "sudo -n cat /etc/phoenix-future/authority/$record.json" |
-  ssh "${ssh_opts[@]}" ubuntu@129.151.146.152 \
-  'set -e; cfg=/etc/phoenix-future; pin=$(sudo -n sed -n "s/^AUTHORITY_PIN=//p" "$cfg/authority.env"); sudo -n /opt/phoenix/current/venv/bin/python -B /opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app/future_authority.py "$cfg/authority" "$cfg/review-signers" "$pin" mirror-record'
+  ssh "${ssh_opts[@]}" ubuntu@129.151.146.152 "$command"
 )
 ```
 
-## Batch 4. Start the admitted stream and review pages in batches
+### Late-discovered overlap
 
-**Task 7, controlled start.** Only after Agent 4's signed boundary and at least one signed session are present on both hosts, provision a separately authorized dedicated data credential with trusted private delivery, mode `0400`, owner `phoenix-future-md`, at `/srv/phoenix-future-source/private/alpaca-data.json`. Use the authorized secret-custody procedure, with the new role and path. Do not copy a prior exposed/trading key, guess entitlement, or expose its contents. On Server 1 verify the existing collector PID before and after, confirm synchronized UTC and adequate headroom, then run `sudo systemctl enable --now phoenix-future-collector.service phoenix-future-export.timer`. On Server 2 run `sudo systemctl enable --now phoenix-future-fetch.timer phoenix-future-research.service`. The capture-only collector polls bars after the `:15` grace boundary, using the next absolute minute boundary after a successful request. The quotes lane stays off. Failed polls retain provider backoff and visible gaps. The old collector runs throughout.
+Pause the new cohort as soon as credible conflicting evidence appears. Stop only the future workers and timers if already running. Preserve the discovered original records, the new archive and all previous outcomes. Have Agent 4 verify the conflict and sign a `quarantine` record using `future_authority.py draft quarantine`. Its exact body fields are `session` (a roster date), `reason=late_discovered_overlap` and `evidence` (the independently retained evidence SHA-256). Agent 4 signs its canonical bytes under `phoenix-future-authority/v1`. Append with the reviewer signature and mirror the record to Server 1. This disables the whole cohort because derived learning can combine sessions. The next research authority refresh commits the quarantine and stops before intake or new reports. It retains source receipts, cursor, prior reports, learned records and permanent exposure. Do not restore a stale prefix or use the affected artifacts on another ledger. Preserve the quarantined cohort for review. Its sessions cannot be reissued on this register.
 
-**Task 8, batch verify and release pages.** Carry genuine original collector evidence to the independent reviewer via the trusted custody route. The source command `future_transfer.py seal /absolute/vacant/collector.sqlite` creates a detached candidate copy of the **new** collector journal. Its printed digest marks an unadmitted candidate. Authenticate the actual journal pin separately and verify provider originals. Provide the candidate numbered export pages in a private read-only spool. On the independent reviewer host use the frozen candidate and the authentic copy of the canonical register. This command reconstructs the next contiguous pages from that exact pinned journal, re-decodes the original HTTP bodies and validates source, generation, session and cursor. It produces a single unsigned coverage record for up to 64 pages. After independent review sign that record once, then append and mirror through the same authority path. The fetch timer retrieves only signed pages, and the researcher repeats the checks before committing its durable cursor.
+## Separately authorized operation and page verification
+
+Start only after the independently approved decision and both copies of the register agree, the new service identities and resource limits are verified, and the dedicated IEX data credential is separately authorized and privately provisioned. Use mode `0400`, owner `phoenix-future-md`, at `/srv/phoenix-future-source/private/alpaca-data.json`. On Server 1, verify the existing approved IEX network namespace and ready marker from the current boot. Reapply the approved isolation after reboot before restarting the new collector. Verify synchronized time, fresh entitlement evidence, memory headroom and the existing collector's cadence and PID. In that separate window the admitted units are `phoenix-future-collector.service` and `phoenix-future-export.timer` on Server 1, and `phoenix-future-fetch.timer` and `phoenix-future-research.service` on Server 2. Pause only V2.2.3 if the old workload degrades.
+
+The capture-only collector polls after the `:15` grace boundary. Each successful poll schedules the next absolute minute boundary. Failed polls retain provider backoff and report gaps. The quote lane stays off. `future_transfer.py seal /absolute/vacant/collector.sqlite` snapshots only the new journal and prints a candidate digest. Carry the exact detached copy, candidate pages and original evidence through private custody. The reviewer independently obtains the journal pin, verifies the originals and runs the following against an authenticated authority copy.
 
 ```bash
 sudo "${REVIEW_PYTHON:?}" -B "${REVIEWED_APP:?}/future_transfer.py" \
-  --authority "${PRIVATE_AUTHORITY_COPY:?}" --signers "${TRUSTED_SIGNERS:?}" --pin "${SIGNERS_SHA256:?}" \
+  --authority "${PRIVATE_AUTHORITY_COPY:?}" --signers "${TRUSTED_REVIEW_SIGNERS:?}" --pin "${REVIEW_SIGNERS_SHA256:?}" \
+  --owner-signers "${TRUSTED_OWNER_SIGNERS:?}" --owner-pin "${OWNER_SIGNERS_SHA256:?}" \
   review-batch "${INDEPENDENT_JOURNAL_COPY:?}" "${INDEPENDENT_JOURNAL_SHA256:?}" \
   "${PRIVATE_CANDIDATE_PAGES_DIR:?}" --limit 64 > "${PRIVATE_COVERAGE_RECORD:?}"
 ```
 
-Gaps or unapproved sessions stop the prefix. Early closure, receipt timing and missing market minutes remain visible to the V2.2.2 engine. Daily intelligence reports, durable lessons, job budgets, immutable receipts and research checkpoints live only in the new role's own ledger and report directory. Status on Server 2 is `sudo -u phoenix-future-research /opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python -B /opt/phoenix-v22/bea89a11360e175fde58d83e4f8bd6fd3c99b086/app/future_research.py status`. Daily reports use completed UTC dates. Keep all original captures, page bytes, signed records and trusted public key, cursor, previous states, and independent pins in recoverable backup custody. Compare retained accepted heads before any restore. Stop only V2.2.3 services/timers to exercise restart or backup. Preserve F16 and the existing broker authority. This procedure establishes no installed or elapsed qualification until its actual evidence is recorded.
+The verifier reconstructs up to 64 contiguous candidate pages and checks their provider bodies, session, source, generation and cursor. Agent 4 signs the exact coverage record once under `phoenix-future-authority/v1`. Append and mirror it through the same register. Fetch and research accept only the independently signed page bytes and repeat their own checks. Gaps or revoked sessions halt the prefix.
+
+On Server 2, inspect `future_research.py status` as `phoenix-future-research` through the pinned Python. Confirm the committed cursor, reports for completed UTC dates, visible gaps and resource-admission status. Preserve the new journal, original receipts, immutable pages, signed prefix, independent pins and research ledger plus sidecars in recoverable custody. Compare retained heads before any restore, and keep this cohort separate from production recovery authority. Installed authentication, live intake, restart and continuous-runtime qualification require their own observed evidence.

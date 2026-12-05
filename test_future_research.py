@@ -8,13 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from collector_alpaca import AlpacaData
-from distributed_research import BINDING, CURSOR, PAGE, admit_next, publish_next_report
+from distributed_research import BINDING, CURSOR, PAGE, admit_next, publish_next_report, tick
 from distributed_transfer import checksum, export, name
-from experiment_store import needed, read
-from future_authority import Authority, PRINCIPAL, VERSION
+from experiment_store import DEVELOPMENT_EXPOSURE, OVERLAP_QUARANTINE, append, needed, read, require_unquarantined
+from future_authority import Authority, EXPLORATION, OWNER_PRINCIPAL, PRINCIPAL, VERSION
 from future_collector import FutureCollector, next_bar_slot
 from future_research import FutureInputs, initialize_empty
-from future_transfer import verified_batch
+from future_transfer import probe_ssh, verified_batch
 from market_data_collector import _get, _regular
 from paper_store import db, get
 from sqlite_snapshot import copy_verified
@@ -40,12 +40,12 @@ class FutureResearchTests(unittest.TestCase):
         self.pin = checksum(self.signers.read_bytes())
         self.authority = Authority(self.store, self.signers, self.pin, owner=os.geteuid())
 
-    def sign(self, blob):
+    def sign(self, blob, *, key=None, namespace=VERSION):
         record = self.root / 'record'
         record.write_bytes(blob)
         signature = record.with_suffix('.sig')
         signature.unlink(missing_ok=True)
-        subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', str(self.key), '-n', VERSION, str(record)],
+        subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', str(key or self.key), '-n', namespace, str(record)],
                        check=True, capture_output=True)
         return signature.read_bytes()
 
@@ -96,7 +96,113 @@ class FutureResearchTests(unittest.TestCase):
             self.assertEqual(next_bar_slot(first + offset), first + 75)
         self.assertEqual(next_bar_slot(first + 77), first + 135)
 
+    def exploration(self, generation='b' * 32):
+        entries = []
+        for index in range(3):
+            session = DAY + timedelta(days=index)
+            opens = datetime.fromtimestamp(_regular(session).opened, timezone.utc)
+            entries.append({'session': session.isoformat(), 'opens_at': opens.isoformat()})
+        return {'profile': EXPLORATION, 'generation': generation, 'source': SOURCE, 'commitments': 'c' * 64,
+                'decision': 'accept_unresolved_historical_commitments', 'cohort': entries}
+
+    def owner_trust(self, *, reuse_reviewer=False):
+        key = self.key if reuse_reviewer else self.root / 'test-owner-key'
+        if not reuse_reviewer:
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+        owner_signers = self.root / 'owner-signers'
+        owner_signers.write_text(' '.join([OWNER_PRINCIPAL, *key.with_suffix('.pub').read_text().split()[:2]]) + '\n')
+        self.authority.owner_signers = owner_signers
+        self.authority.owner_pin = checksum(owner_signers.read_bytes())
+        return key
+
+    def test_exploration_needs_distinct_keys_and_cannot_extend_or_admit_historical(self):
+        body = self.exploration()
+        bad = dict(body, cohort=body['cohort'] + [body['cohort'][-1]])
+        with self.assertRaisesRegex(ValueError, 'at most three'):
+            self.authority.draft('exploration', bad, ADMISSION)
+        bad['cohort'] = [{'session': '2026-12-04', 'opens_at': '2026-12-04T14:30:00+00:00'}]
+        with self.assertRaisesRegex(ValueError, 'strictly future'):
+            self.authority.draft('exploration', bad, ADMISSION)
+        bad['cohort'] = [{'session': DAY.isoformat(), 'opens_at': (OPEN + timedelta(microseconds=1)).isoformat()}]
+        with self.assertRaisesRegex(ValueError, 'does not match the XNYS open'):
+            self.authority.draft('exploration', bad, ADMISSION)
+        draft = self.authority.draft('exploration', body, ADMISSION)
+        signature = self.sign(draft, namespace=EXPLORATION)
+        with self.assertRaisesRegex(ValueError, 'signer set'):
+            self.authority.append(json.loads(draft), signature, ADMISSION)
+        self.owner_trust(reuse_reviewer=True)
+        with self.assertRaisesRegex(ValueError, 'distinct authenticated'):
+            self.authority.append(json.loads(draft), signature, ADMISSION, owner_signature=signature)
+        owner = self.owner_trust()
+        changed = self.authority.draft('exploration', dict(body, commitments='d' * 64), ADMISSION)
+        with self.assertRaisesRegex(ValueError, 'phoenix-owner'):
+            self.authority.append(json.loads(draft), signature, ADMISSION,
+                                  owner_signature=self.sign(changed, key=owner, namespace=EXPLORATION))
+        both = self.sign(draft, key=owner, namespace=EXPLORATION)
+        with self.assertRaisesRegex(ValueError, 'must still be future'):
+            self.authority.append(json.loads(draft), signature, OPEN, owner_signature=both)
+        self.authority.append(json.loads(draft), signature, ADMISSION, owner_signature=both)
+        with self.assertRaisesRegex(ValueError, 'cannot be extended'):
+            self.approve()
+        self.assertEqual(len(self.authority.load(ADMISSION).eligible()), 3)
+
+    def test_late_overlap_keeps_exposure_and_evidence_then_blocks_the_entire_cohort(self):
+        body = self.exploration()
+        key = self.owner_trust()
+        draft = self.authority.draft('exploration', body, ADMISSION)
+        self.authority.append(json.loads(draft), self.sign(draft, namespace=EXPLORATION), ADMISSION,
+                              owner_signature=self.sign(draft, key=key, namespace=EXPLORATION))
+        path = self.root / 'research.sqlite'
+        initialize_empty(path)
+        inputs = FutureInputs(self.root, os.geteuid(), self.authority)
+        asof = OPEN + timedelta(minutes=5)
+        load = self.authority.load
+        with patch.object(self.authority, 'load', side_effect=lambda now=None: load(now or asof)):
+            inputs.refresh(path)
+            with db(path, True) as c:
+                total = c.execute('SELECT count(*) FROM experiment_records WHERE kind=?', (DEVELOPMENT_EXPOSURE,)).fetchone()[0]
+                self.assertEqual(total, 3)
+                self.assertIsNone(read(c, PAGE, '1'))
+                with self.assertRaisesRegex(ValueError, 'confirmatory'):
+                    append(c, 'campaign', 'attempt', {})
+                append(c, 'test_derived_evidence', 'immutable', {'source': DAY.isoformat()})
+            overlap = {'session': DAY.isoformat(), 'evidence': 'e' * 64, 'reason': 'late_discovered_overlap'}
+            observed = self.add('quarantine', overlap, asof)
+            with self.assertRaisesRegex(ValueError, 'quarantined'):
+                inputs.refresh(path)
+            self.assertFalse(self.authority.load(asof).eligible())
+            with self.assertRaisesRegex(ValueError, 'quarantined'):
+                tick(path, inputs, ADMITTED, asof)
+            with db(path) as c:
+                record = needed(c, OVERLAP_QUARANTINE, 'equity/' + DAY.isoformat())
+                self.assertEqual(len(record['quarantined_cohort']), 3)
+                self.assertEqual(record['evidence'], overlap['evidence'])
+                self.assertEqual(needed(c, 'test_derived_evidence', 'immutable')['source'], DAY.isoformat())
+                self.assertFalse(needed(c, DEVELOPMENT_EXPOSURE, 'equity/' + DAY.isoformat())['confirmatory'])
+                with self.assertRaisesRegex(ValueError, 'quarantined'):
+                    require_unquarantined(c)
+            (self.store / f'{observed[0]:08d}.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'truncated'):
+                inputs.refresh(path)
+
+    def test_ssh_probe_distinguishes_forced_refusal_from_sandbox_failure(self):
+        config = self.root / 'ssh_config'
+        refused = subprocess.CompletedProcess([], 2, '', 'Future transfer blocked: only a numbered future research page can be requested')
+        with patch('future_transfer.subprocess.run', return_value=refused) as process:
+            self.assertEqual(probe_ssh(config)['state'], 'restricted_ssh_verified')
+            command = process.call_args.args[0]
+            self.assertEqual(command, ['/usr/bin/ssh', '-F', str(config), 'phoenix-collector-export', 'v223-forbidden-command'])
+        with patch('future_transfer.subprocess.run', side_effect=PermissionError):
+            with self.assertRaisesRegex(ValueError, 'SSH child'):
+                probe_ssh(config)
+
     def test_real_intake_pipeline_uses_one_signed_batch_and_persistent_receipts(self):
+        self.exercise_intake_pipeline(exploratory=False)
+
+    def test_exploratory_intake_retains_authorization_and_labels_the_report(self):
+        self.exercise_intake_pipeline(exploratory=True)
+
+    def exercise_intake_pipeline(self, *, exploratory):
         paths = [self.root / sub for sub in ('journal', 'identity', 'outbox', 'research', 'reports')]
         for path in paths:
             path.mkdir(mode=0o750)
@@ -106,8 +212,14 @@ class FutureResearchTests(unittest.TestCase):
         journal = journal / 'collector.sqlite'
         worker = FutureCollector(journal, inbox, AlpacaData(fixture, 'iex', clock=fixture.clock))
         with worker.open():
-            self.boundary(worker.generation)
-        self.approve()
+            if exploratory:
+                owner = self.owner_trust()
+                draft = self.authority.draft('exploration', self.exploration(worker.generation), ADMISSION)
+                self.authority.append(json.loads(draft), self.sign(draft, namespace=EXPLORATION), ADMISSION,
+                                      owner_signature=self.sign(draft, key=owner, namespace=EXPLORATION))
+            else:
+                self.boundary(worker.generation)
+                self.approve()
         load = self.authority.load
         with patch.object(self.authority, 'load', side_effect=lambda now=None: load(now or fixture.at)), \
                 patch('future_collector.available_mib', return_value=512):
@@ -150,9 +262,15 @@ class FutureResearchTests(unittest.TestCase):
                 self.assertEqual(second['state'], 'accepted', second)
             with db(path) as c:
                 self.assertEqual(json.loads(get(c, CURSOR))['sequence'], 2)
-                self.assertEqual(needed(c, PAGE, '2')['sha256'], checksum((spool / name(2)).read_bytes()))
+                page = needed(c, PAGE, '2')
+                self.assertEqual(page['sha256'], checksum((spool / name(2)).read_bytes()))
+                if exploratory:
+                    self.assertEqual(page['exploration'], self.authority.load(now).exploration)
             publish_next_report(path, reports, now.date() + timedelta(days=1), ADMITTED)
-            self.assertTrue((reports / (DAY.isoformat() + '.txt')).is_file())
+            report = (reports / (DAY.isoformat() + '.txt')).read_text()
+            if exploratory:
+                self.assertIn('Permanent development exposure; no holdout or confirmatory eligibility.', report)
+                return
 
             hold_head = self.add('hold', {'session': DAY.isoformat(), 'review': 'd' * 64}, now)
             with self.assertRaisesRegex(ValueError, 'no independently signed development|placed on hold'):

@@ -2,6 +2,11 @@
 import json
 from learning_loop import digest, encode
 
+EXPLORATORY_SCOPE = "future_exploratory_scope/v1"
+DEVELOPMENT_EXPOSURE = "future_development_exposure/v1"
+OVERLAP_QUARANTINE = "future_overlap_quarantine/v1"
+CONFIRMATORY_KINDS = frozenset(("dataset", "campaign", "budget", "consumption", "holdout_family", "certificate"))
+
 
 class ExperimentIntegrityError(ValueError):
     """A required immutable record is missing, altered or internally inconsistent."""
@@ -35,6 +40,8 @@ def read(c, kind, identity):
 
 
 def append(c, kind, identity, body):
+    if kind in CONFIRMATORY_KINDS and read(c, EXPLORATORY_SCOPE, "purpose") is not None:
+        raise ExperimentIntegrityError("future exploration ledger cannot register confirmatory or holdout authority")
     previous = read(c, kind, identity)
     if previous is not None:
         if encode(previous) != encode(body):
@@ -49,3 +56,9 @@ def needed(c, kind, identity):
     if record is None:
         raise ExperimentIntegrityError(f"unregistered {kind}")
     return record
+
+
+def require_unquarantined(c):
+    if (read(c, EXPLORATORY_SCOPE, "purpose") is not None and c.execute(
+            "SELECT 1 FROM experiment_records WHERE kind=? LIMIT 1", (OVERLAP_QUARANTINE,)).fetchone()):
+        raise ExperimentIntegrityError("late-discovered overlap quarantined this exploratory ledger")

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 from distributed_transfer import (MAX_PAGE, NAME, _batch, _directory, checksum, detached, export, fetch,
@@ -15,6 +16,19 @@ SOURCE_ROOT = Path("/srv/phoenix-future-source")
 SOURCE_SPOOL = SOURCE_ROOT / "outbox"
 SINK_SPOOL = Path("/srv/phoenix-future/inbox")
 JOURNAL = SOURCE_ROOT / "private/collector.sqlite"
+
+
+def probe_ssh(config):
+    """Run the same SSH child as the fetch service without fetching an eligible page."""
+    try:
+        result = subprocess.run(["/usr/bin/ssh", "-F", str(config), "phoenix-collector-export", "v223-forbidden-command"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("sandboxed Python could not complete the SSH child probe") from exc
+    require(result.returncode == 2 and not result.stdout
+            and "only a numbered future research page can be requested" in result.stderr,
+            "SSH trust, key restriction or remote command refusal is unverified")
+    return {"state": "restricted_ssh_verified"}
 
 
 def trusted_head(authority, path):
@@ -66,8 +80,10 @@ def main():
     p.add_argument("--authority", type=Path, default=CONFIG / "authority")
     p.add_argument("--signers", type=Path, default=CONFIG / "review-signers")
     p.add_argument("--pin")
+    p.add_argument("--owner-signers", type=Path, default=CONFIG / "owner-signers")
+    p.add_argument("--owner-pin", default=os.getenv("AUTHORITY_OWNER_PIN"))
     cmd = p.add_subparsers(dest="command", required=True)
-    for action in ("export", "fetch", "serve"):
+    for action in ("export", "fetch", "serve", "probe-ssh"):
         cmd.add_parser(action)
     review = cmd.add_parser("review-batch")
     review.add_argument("journal", type=Path)
@@ -77,8 +93,12 @@ def main():
     seal = cmd.add_parser("seal")
     seal.add_argument("copy", type=Path)
     args = p.parse_args()
-    authority = Authority(args.authority, args.signers, args.pin)
+    authority = Authority(args.authority, args.signers, args.pin,
+                          owner_signers=args.owner_signers, owner_pin=args.owner_pin)
     try:
+        if args.command == "probe-ssh":
+            print(json.dumps(probe_ssh(CONFIG / "ssh_config")))
+            return
         if args.command == "serve":
             requested = os.getenv("SSH_ORIGINAL_COMMAND", "")
             require(NAME.fullmatch(requested), "only a numbered future research page can be requested")

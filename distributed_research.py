@@ -10,7 +10,7 @@ import time
 
 from distributed_transfer import (MAX_PAGE, SOURCE, approved_digest, checksum, encode, exclusive, name,
                                   policy, read_file, require, verify, write_file)
-from experiment_store import ExperimentIntegrityError, append, needed, read
+from experiment_store import EXPLORATORY_SCOPE, ExperimentIntegrityError, append, needed, read, require_unquarantined
 from paper_store import db, get, init, put
 from research_consumers import ResearchRetry, run_consumer, sqlite_contended
 from small_host import LabAdmission
@@ -49,6 +49,8 @@ def _binding(p):
     keys = ("source", "generation", "after")
     if "authority" in p:
         keys += ("authority",)
+    if "exploration" in p:
+        keys += ("exploration",)
     return {key: p[key] for key in keys}
 
 
@@ -66,6 +68,7 @@ def initialize(path, inputs):
 
 
 def _assert_bound(c, approval):
+    require_unquarantined(c)
     if get(c, "state_role") != "research" or needed(c, BINDING, "source") != _binding(approval):
         raise ExperimentIntegrityError("distributed ledger is not bound to this approved collector source")
 
@@ -122,9 +125,10 @@ def admit_next(path, inputs, admission, now):
                 append(c, OBSERVATION, str(item["sequence"]), {"key": identity, "revision_of": original,
                                                               "receipt": item["receipt"], "page": sequence})
             result = writer._accept(c, sequence, packet, now, verified_source_clock=True)
+            provenance = {"exploration": approval["exploration"]} if "exploration" in approval else {}
             append(c, PAGE, str(sequence), {"sha256": expected, "policy": inputs.pin, "session": page["session"],
                                             "through": page["through"], "receipts": sorted(page["receipts"]),
-                                            "received_at": now.isoformat()})
+                                            "received_at": now.isoformat(), **provenance})
             put(c, CURSOR, encode({"sequence": sequence, "through": page["through"]}).decode())
             return result
     except WorkerBusy as exc:
@@ -269,6 +273,10 @@ def daily_report(path, folder, day, *, admitted=True):
                  "Latest consumer status at report time  " + json.dumps(stored, sort_keys=True),
                  "Research-only. F16 hold. Historical bar comparisons and retained quote simulations remain exploratory.",
                  ""]
+        exploratory = read(c, EXPLORATORY_SCOPE, "purpose")
+        if exploratory:
+            lines.extend([f"V2.2.3 bounded future exploration cohort {exploratory['authorization']}.",
+                          "Historical commitments remain unresolved. Permanent development exposure; no holdout or confirmatory eligibility.", ""])
         if admitted:
             from adaptive_research import RECEIPT
             from research_report import render, snapshot
