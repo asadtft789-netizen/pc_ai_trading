@@ -74,11 +74,11 @@ class GapResearchTests(unittest.TestCase):
         self.assertNotIn(('TSLA', MISSING_TSLA), panel.index)
         self.assertIn(('AAPL', MISSING_TSLA), panel.index)
         self.assertNotIn('QQQ', panel.index.get_level_values('symbol'))
-        results = tick(self.path, self.inputs, ADMITTED, NOW)
+        results = tick(self.path, self.inputs, ADMITTED, NOW, receipt_aware=False)
         self.assertEqual(results['director']['state'], 'development', results)
         self.assertEqual(results['director']['jobs'], {'completed': 7})
         self.assertEqual(results['director']['lessons'], 7)
-        self.assertEqual(tick(self.path, self.inputs, ADMITTED, NOW)['director']['state'], 'unchanged')
+        self.assertEqual(tick(self.path, self.inputs, ADMITTED, NOW, receipt_aware=False)['director']['state'], 'unchanged')
         with db(self.path) as c:
             self.assertEqual(json.loads(get(c, CURSOR))['sequence'], 0)
             jobs = [(json.loads(request), json.loads(result)) for request, result in

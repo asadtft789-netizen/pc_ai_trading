@@ -14,6 +14,7 @@ import adaptive_exam
 import adaptive_features
 import research_diagnostics
 import research_gap
+import research_receipt
 from behavior_revision import seen_revision
 
 from experiment_store import ExperimentIntegrityError, append, needed
@@ -46,6 +47,7 @@ def implementation():
                  'research_spec', 'research_exam', 'backtester', 'portfolio_policy', 'regime_detector',
                  'hourly_features', 'market_time', 'strategy_worker', 'historical_validation', 'experiment_store',
                  'adaptive_research', 'adaptive_features', 'adaptive_exam', 'behavior_revision', 'research_gap',
+                 'research_receipt',
                  'research_diagnostics', 'legacy_research'):
         checksum.update(Path(__file__).with_name(name + '.py').read_bytes())
     checksum.update(adaptive_features.implementation().encode())
@@ -277,6 +279,10 @@ def _initial(c, batch, origin, scope, observation, report, deadline, input_id, p
     if protocol is not None:
         diagnostics = research_diagnostics.questions(c, origin, scope, protocol)
         recent = adaptive_memory.records(c, adaptive_memory.RECEIPT, origin=origin, scope=scope, limit=64)
+        if 'receipt_policy' in protocol:
+            recent = [(ident, row) for ident, row in recent
+                      if needed(c, 'exploratory_registration', ident)['protocol'].get('receipt_policy')
+                      == protocol['receipt_policy']]
         yield_by_action = adaptive_memory.meta(c, origin, scope)
     for ordinal in range(5):
         mode = _mode(c, origin)
@@ -341,7 +347,7 @@ def _experience_intervention(c, questions):
     return None
 
 
-def _next(c, batch, origin, scope, deadline, input_id):
+def _next(c, batch, origin, scope, deadline, input_id, *, allow_paper_policy=True):
     """Select a counterfactual, including a second distinct test after repeated failure."""
     later = c.execute("""SELECT p.ordinal,p.experiment,p.parent,r.direction FROM director_proposals p
         LEFT JOIN director_receipts r ON p.slot=r.job WHERE p.batch=? AND p.ordinal>=5
@@ -354,7 +360,8 @@ def _next(c, batch, origin, scope, deadline, input_id):
         return None
     lessons, questions = _context(c, origin, scope)
     mode = _mode(c, origin)
-    intervention = _experience_intervention(c, questions) if origin == 'historical' and not later else None
+    intervention = (_experience_intervention(c, questions)
+                    if allow_paper_policy and origin == 'historical' and not later else None)
     if intervention:
         question, experiment, policy = intervention
         lane = question['lane'] if question['lane'] is not None else 4
@@ -396,8 +403,9 @@ def _next(c, batch, origin, scope, deadline, input_id):
 
 
 def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed, protocol):
+    allow_paper_policy = 'receipt_policy' not in protocol
     if not passed:
-        return _next(c, batch, origin, scope, deadline, input_id)
+        return _next(c, batch, origin, scope, deadline, input_id, allow_paper_policy=allow_paper_policy)
     if c.execute("""SELECT 1 FROM director_proposals p JOIN research_candidate_slots s ON s.id=p.slot
         LEFT JOIN research_jobs j ON j.id=s.job WHERE p.batch=?
         AND (s.state='reserved' OR j.state IN ('queued','running','retry'))""", (batch,)).fetchone():
@@ -449,7 +457,8 @@ def _next_adaptive(c, batch, origin, scope, deadline, input_id, passed, protocol
                 uncertainty=5 if contrary and action == 'competing'
                 else 5 if action == 'feature_competing' and row['direction'] != 'unknown'
                 else 3 if action == 'refinement' or row['direction'] != 'unknown' else 1))
-    intervention = _experience_intervention(c, questions) if origin == 'historical' and not late else None
+    intervention = (_experience_intervention(c, questions)
+                    if allow_paper_policy and origin == 'historical' and not late else None)
     if intervention:
         question, experiment, policy = intervention
         lane = question['lane'] if question['lane'] is not None else 4
@@ -485,6 +494,7 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
     try:
         context = json.loads(plan['context'])
         parent_policy = context.get('parent_policy')
+        receipt = 'receipt_policy' in protocol
         if parent_policy:
             guard = parent_policy['guard']
             spec = StrategySpec(dict(feature='flag_' + guard, op='eq', value=True))
@@ -493,6 +503,8 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
         elif parent:
             spec = StrategySpec.from_dict(parent['request']['spec'])
             provenance = dict(parent['request']['proposal'], reuse_parent=parent['id'])
+        elif receipt:
+            spec, provenance = research_receipt.proposal(plan['lane'], plan['variant'])
         else:
             spec, provenance = select_proposal(plan['lane'], plan['variant'], provider)
         action = plan['experiment']
@@ -502,7 +514,8 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             candidate = key('paper-policy', parent_policy)
             behavior = key('paper-policy-behavior', parent_policy)
         minute = protocol.get('minute_comparison') == research_gap.VERSION
-        declaration = endpoint(action, partitioned='development_window' in protocol, gap_aware=minute)
+        declaration = (research_receipt.endpoint(action, plan['lane']) if receipt else
+                       endpoint(action, partitioned='development_window' in protocol, gap_aware=minute))
         hypothesis = (f"In {scope}, test whether {FOCUSES[plan['lane']]} has positive "
                       f"net difference for {declaration['candidate']} versus {declaration['control']}.")
         if action in ('refinement', 'competing'):
@@ -515,7 +528,8 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
             hypothesis = (f"In {scope}, changing {encode(edit['before'])} to {encode(edit['after'])} "
                           "improves matched exploratory net outcomes.")
         if action == 'feature_discovery':
-            feature = adaptive_features.discover(plan['variant'], minute=minute)
+            feature = (research_receipt.discover(plan['variant']) if receipt else
+                       adaptive_features.discover(plan['variant'], minute=minute))
             candidate = key('expression-gate', feature['identity'], spec.identity)
             behavior = key('expression-behavior', feature['identity'], spec.behavior)
             extra.update(comparison_id=spec.identity, discovered_feature=feature)
@@ -530,6 +544,10 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
                           "matched exploratory outcomes relative to requiring it to be positive.")
         if parent and parent['request'].get('hypothesis_id'):
             extra['parent_hypothesis'] = parent['request']['hypothesis_id']
+        if receipt:
+            if not research_receipt.spec_features(spec.to_dict()) <= research_receipt.BASE_FEATURES:
+                raise ValueError('proposal requires unavailable receipt-aware features')
+            behavior = key('receipt-behavior', declaration['horizon_minutes'], behavior)
         request = dict(registration_id=slot, producer='wp5-director', origin=origin, scope=scope, observation=observation,
                        input_id=protocol['input_id'], candidate_id=candidate, behavior=behavior,
                        lane=plan['lane'], mode=plan['mode'], spec=spec.to_dict(), proposal=provenance,
@@ -566,9 +584,10 @@ def _materialize(path, slot, batch, origin, scope, observation, protocol, deadli
 
 
 def direct(path, settings, train, routing, *, origin='historical', provider=None, admission=None, adaptive=False,
-           gap_aware=False):
+           gap_aware=False, receipt_aware=False):
     """Run a seven-slot maximum batch on the inherited development split; replay is idempotent."""
-    if origin not in ('synthetic', 'historical') or (gap_aware and origin != 'historical'):
+    if (origin not in ('synthetic', 'historical') or ((gap_aware or receipt_aware) and origin != 'historical')
+            or (receipt_aware and (gap_aware or not adaptive))):
         raise ValueError('invalid development origin')
     with db(path, True) as c:
         install(c)
@@ -576,7 +595,13 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
     recover_jobs(path)
     with db(path, True) as c:
         _receive(c)
-    panel, routes, scope, facts = _window(path, train, routing, settings, origin, gap_aware=gap_aware)
+    study = None
+    if receipt_aware:
+        symbols = sorted(set(settings.universe.equities) - {'SPY', 'QQQ'})
+        study = research_receipt.prepare(path, train, symbols)
+        scope, facts = study.scope, study.facts
+    else:
+        panel, routes, scope, facts = _window(path, train, routing, settings, origin, gap_aware=gap_aware)
     input_id = key('development-input', origin, facts)
     protocol = dict(input_id=input_id, implementation=implementation(), symbols=facts['symbols'],
                     risk=asdict(settings.risk), feature_version=NUMERIC_VERSION, probes=PROBE_VERSION,
@@ -586,6 +611,11 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
         protocol['development_window'] = facts['development_window']
     if gap_aware:
         protocol.update(minute_comparison=research_gap.VERSION, sample='paired minute development targets')
+    if receipt_aware:
+        protocol.update(receipt_policy=research_receipt.policy(), sample='paired receipt-aware development targets',
+                        feature_version=research_receipt.FEATURE_VERSION)
+    coverage = (dict(horizons=facts.get('horizons', {}), decision_timestamps=facts.get('decision_timestamps', 0),
+                     recovered_late_decisions=facts.get('recovered_late_decisions', 0)) if receipt_aware else {})
     if adaptive:
         protocol['planner'] = adaptive_memory.VERSION
     batch = key('director-batch', origin, scope, protocol)
@@ -595,8 +625,9 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                                retest='Refresh completed, source-identified observations and anchor history.')
         if scope == 'unknown':
             qid = record_question(c, origin, scope, 'market conditions', 'knowledge_gap',
-                                  'Acquire usable equities and a ready SPY regime before screening.')
-            return dict(state='waiting', reason=facts['reason'], question=qid, observation=observation)
+                                  'Acquire enough original receipts and complete target windows before screening.'
+                                  if receipt_aware else 'Acquire usable equities and a ready SPY regime before screening.')
+            return dict(state='waiting', reason=facts['reason'], question=qid, observation=observation, **coverage)
     if admission and not admission.eligible():
         return dict(state='waiting', reason='available_memory', observation=observation)
     # Persisted batches can resume reserved proposals after worker interruption.
@@ -633,8 +664,6 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                     raise ExperimentIntegrityError('protected development partitions changed')
         if registered != request or request['input_id'] != input_id:
             raise ExperimentIntegrityError('frozen input mismatch')
-        if features is None:
-            features = research_features(panel)
         def seen_signal(signature):
             with db(path) as c:
                 return c.execute("""SELECT 1 FROM research_jobs WHERE state='completed'
@@ -649,6 +678,10 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
                      encode(request['protocol']['endpoint']), encode(request['protocol']['risk']),
                      signature)).fetchone() is not None
 
+        if study is not None:
+            return research_receipt.evaluate(request, study, settings, seen_signal)
+        if features is None:
+            features = research_features(panel)
         expression = adaptive_features.values(request['discovered_feature'], panel, origin) \
             if 'discovered_feature' in request else None
         kwargs = dict(expression_values=expression, seen_signal=seen_signal) if adaptive else {}
@@ -673,4 +706,4 @@ def direct(path, settings, train, routing, *, origin='historical', provider=None
         count = c.execute('SELECT count(*) FROM director_receipts WHERE batch=?', (batch,)).fetchone()[0]
         next_q = open_questions(c, origin, scope, 1)
     return dict(batch=batch, observation=observation, jobs=states, lessons=count,
-                state='development', next_question=next_q[0]['id'] if next_q else None)
+                state='development', next_question=next_q[0]['id'] if next_q else None, **coverage)

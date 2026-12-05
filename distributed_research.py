@@ -205,24 +205,29 @@ def eligible_panel(c, approval, now):
                              "late_minutes": accrued_late, "incomplete_sessions": incomplete, "observed_by_symbol": counts}
 
 
-def _director(path, frame, identity, panel, settings, admission, implementation):
+def _director(path, frame, identity, panel, settings, admission, implementation, *, receipt_aware=True):
     from research_director import direct
+    from research_receipt import VERSION
 
     if identity is None:
         return {"state": "waiting", **panel}
-    identity = checksum(encode([identity, implementation]))
+    identity = checksum(encode([identity, implementation, VERSION] if receipt_aware else [identity, implementation]))
     with db(path, True) as c:
         old = get(c, ACTIVE)
         if old and old != identity:
             append(c, "distributed_panel_invalidation/v1", old, {"reason": "admitted panel changed before resume"})
             c.execute("DELETE FROM meta WHERE k=?", (ACTIVE,))
-        if read(c, DONE, identity) is not None:
-            return {"state": "unchanged", "panel": identity, **panel}
+        previous = read(c, DONE, identity)
+        if previous is not None:
+            metrics = {k: previous['result'][k] for k in ('horizons', 'decision_timestamps', 'recovered_late_decisions')
+                       if k in previous['result']}
+            return {"state": "unchanged", "panel": identity, **panel, **metrics}
         used = int(get(c, "development_reserved/" + datetime.now(timezone.utc).date().isoformat(), 0))
         if used >= 100 and not old:
             return {"state": "waiting", "reason": "shared_daily_budget", **panel}
         put(c, ACTIVE, identity)
-    result = direct(path, settings, frame, {}, origin="historical", adaptive=True, admission=admission, gap_aware=True)
+    result = direct(path, settings, frame, {}, origin="historical", adaptive=True, admission=admission,
+                    gap_aware=not receipt_aware, receipt_aware=receipt_aware)
     can_finish = admission.eligible()
     with db(path, True) as c:
         reserved = result.get("batch") and c.execute("""SELECT 1 FROM director_proposals p
@@ -251,7 +256,7 @@ def daily_report(path, folder, day, *, admitted=True):
                 WHERE at>=? AND at<? AND state IN ('completed','failed','expired') GROUP BY state""",
                                   (start.timestamp(), end.timestamp())))
         director = stored.get("director", {})
-        lines = [f"Phoenix V2.2.1 research digest — {day} UTC", "",
+        lines = [f"Phoenix V2.2.2 research digest — {day} UTC", "",
                  f"Committed transfer pages  {cursor['sequence']}",
                  f"Observed source cursor  {cursor['through']}",
                  "Terminal job transitions during the UTC day  " + json.dumps(jobs, sort_keys=True),
@@ -279,7 +284,7 @@ def daily_report(path, folder, day, *, admitted=True):
     return target
 
 
-def tick(path, inputs, admission, now, catalog=None):
+def tick(path, inputs, admission, now, catalog=None, *, receipt_aware=True):
     approval = inputs.approval()
     with db(path) as c:
         _assert_bound(c, approval)
@@ -317,7 +322,7 @@ def tick(path, inputs, admission, now, catalog=None):
             frame, identity, detail = eligible_panel(c, approval, now)
         settings = replace(Settings.load(), universe=UniverseConfig(list(ALLOWED)))
         results["director"] = run_consumer(path, "distributed_director",
-            lambda: _director(path, frame, identity, detail, settings, admission, implementation()))
+            lambda: _director(path, frame, identity, detail, settings, admission, implementation(), receipt_aware=receipt_aware))
     else:
         results["director"] = {"state": "waiting", "reason": "resource_admission"}
     return results
