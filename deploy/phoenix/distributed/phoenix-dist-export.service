@@ -1,0 +1,30 @@
+[Unit]
+Description=Stage bounded Phoenix collector receipt pages
+
+[Service]
+Type=oneshot
+User=phoenix-md
+Group=phoenix-dist-read
+EnvironmentFile=/etc/phoenix-dist-export/source.env
+ExecStart=/usr/bin/python3 -IB /opt/phoenix-dist/distributed_transfer.py export ${COLLECTOR_JOURNAL} /srv/phoenix-dist-export/outbox --generation ${COLLECTOR_GENERATION} --after ${COLLECTOR_AFTER}
+TimeoutStartSec=120
+UMask=0027
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+CapabilityBoundingSet=
+ReadWritePaths=/srv/phoenix-dist-export/outbox
+InaccessiblePaths=-/srv/phoenix-market-data/private/alpaca-data.json -/etc/phoenix-market-data -/var/lib/phoenix -/var/lib/phoenix-paper-supervisor
+Nice=15
+CPUQuota=20%
+CPUWeight=10
+IOSchedulingClass=idle
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=4

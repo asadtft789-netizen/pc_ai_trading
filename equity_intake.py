@@ -124,7 +124,7 @@ class EquityInbox:
         finally:
             os.close(descriptor)
 
-    def _accept(self, c, sequence, blob, now):
+    def _accept(self, c, sequence, blob, now, *, verified_source_clock=False):
         day, rows, affected = _batch(blob, origin=self.origin, source=self.source, sequence=sequence, now=now)
         _guard(c, (("equity", day),))
         append(c, BINDING, "equity", {"source": self.source, "origin": self.origin})
@@ -154,8 +154,11 @@ class EquityInbox:
             raw = pd.DataFrame([{name: item[name] for name in FIELDS} for item in original], index=index)
             frame = aggregate_equity_minutes(raw, now)
             for (_, completed), row in frame.iterrows():
+                # Distributed intake independently reconstructs the collector's receipt
+                # clock. Its later research intake time stays on the BATCH receipt.
+                received = max(_instant(item["acquired_at"]) for item in original) if verified_source_clock else now
                 record_observation(c, symbol, completed.isoformat(), dict(
-                    row, feed=self.origin + "/" + self.source, received_at=now.isoformat()))
+                    row, feed=self.origin + "/" + self.source, received_at=received.isoformat()))
                 complete += 1
         append(c, BATCH, str(sequence), {"sha256": sha256(blob).hexdigest(), "session": day,
                                          "source": self.source, "acquired_by_research_at": now.isoformat(),
