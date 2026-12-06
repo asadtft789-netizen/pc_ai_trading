@@ -11,6 +11,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 import history_evaluation as evaluator
+import history_diagnosis as diagnosis
 import history_inputs as source
 import history_quality as quality
 
@@ -366,6 +367,9 @@ def enable_opportunities(path):
 
 
 def _reserve(c, history, now):
+    if diagnosis.benchmark(c) is not None:
+        set_metadata(c, 'state', 'examined_archive_frozen')
+        return None
     waiting = c.execute("SELECT id,request,attempts FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
     if waiting:
         return waiting
@@ -397,7 +401,7 @@ def _reserve(c, history, now):
     return identity, source.encode(request), 0
 
 
-def tick(path):
+def tick(path, *, freeze_examined=False):
     with storage(path):
         pass
     lock = path.with_suffix('.worker.lock')
@@ -409,6 +413,8 @@ def tick(path):
         with storage(path, write=True) as c:
             history = metadata(c, 'history')
             with c:
+                if freeze_examined:
+                    diagnosis.record(c)
                 _record_turnover_report(c)
                 if not history or not history['window']:
                     return _status(c)
@@ -462,9 +468,10 @@ def _status(c):
             outcomes[identity].update(horizon_hours=lesson['horizon_hours'], feature_group=lesson['feature_group'],
                                       forecasts=lesson['predictions'], settled=lesson['settled'],
                                       drift=lesson['performance_drift']['status'])
-    following = next(_select(c, history), None) if history and history['window'] else None
+    benchmark = diagnosis.benchmark(c)
+    following = next(_select(c, history), None) if not benchmark and history and history['window'] else None
     pending = c.execute("SELECT request FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
-    next_request = json.loads(pending[0]) if pending else following[1] if following else None
+    next_request = None if benchmark else json.loads(pending[0]) if pending else following[1] if following else None
     report = _turnover_report(c)
     previous = c.execute('SELECT 1 FROM prior WHERE id=?', (SUPERSEDED_TURNOVER_REPORT_ID,)).fetchone()
     correction = dict(status='corrected' if report else 'correction_pending',
@@ -483,6 +490,7 @@ def _status(c):
                 imported_prior=_prior_digest(c), jobs=counts, learning_receipts=len(outcomes),
                 outcomes=outcomes, inputs=sources, validated_strategies=0,
                 next_experiment=next_request['action'] if next_request else None, opportunity=opportunity,
+                v23_benchmark=benchmark, examined_search_frozen=benchmark is not None,
                 reported_turnover_failure=report, turnover_correction=correction, capital_default='cash',
                 evidence='already_examined_exploratory')
 
@@ -490,7 +498,7 @@ def _status(c):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('init', 'tick', 'status', 'report', 'inventory', 'correct-turnover', 'backup',
-                                              'enable-opportunities'))
+                                              'enable-opportunities', 'record-v23-benchmark', 'diagnose-alpha'))
     parser.add_argument('ledger', type=Path, nargs='?')
     parser.add_argument('--destination', type=Path, help='vacant destination for backup')
     args = parser.parse_args()
@@ -503,7 +511,7 @@ def main():
         elif args.operation == 'init':
             result = initialize(args.ledger, roots)
         elif args.operation == 'tick':
-            result = tick(args.ledger)
+            result = tick(args.ledger, freeze_examined=True)
         elif args.operation == 'backup':
             if args.destination is None:
                 parser.error('backup needs --destination')
@@ -513,6 +521,14 @@ def main():
                 result = _record_turnover_report(c)
         elif args.operation == 'enable-opportunities':
             result = enable_opportunities(args.ledger)
+        elif args.operation == 'record-v23-benchmark':
+            with storage(args.ledger, write=True) as c, c:
+                result = diagnosis.record(c)
+                set_metadata(c, 'state', 'examined_archive_frozen')
+        elif args.operation == 'diagnose-alpha':
+            with storage(args.ledger) as c:
+                c.execute('BEGIN')
+                result = diagnosis.diagnose(c)
         else:
             with storage(args.ledger) as c:
                 result = _status(c)

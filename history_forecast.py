@@ -124,9 +124,9 @@ def forecast(sample, group):
     return Forecasts(*(np.concatenate(column, axis=0) for column in zip(*folds, strict=True)), models)
 
 
-def _calendar_means(clock, difference):
+def _calendar_means(clock, difference, calendar=None):
     # Aggregate BTC/ETH jointly by UTC day and use the entire fixed test calendar.
-    start, stop = FOLDS[0][0], FOLDS[-1][1]
+    start, stop = calendar if calendar is not None else (FOLDS[0][0], FOLDS[-1][1])
     length = (stop - start) // DAY
     day = (clock - start) // DAY
     daily_sum = np.bincount(day, weights=difference, minlength=length)
@@ -136,9 +136,9 @@ def _calendar_means(clock, difference):
     return np.divide(daily.sum(axis=1), counts, out=np.full(len(counts), np.nan), where=counts >= 5)
 
 
-def contrast(clock, difference):
+def contrast(clock, difference, *, calendar=None, family=FAMILY_TESTS):
     """Centered circular moving-block bootstrap of paired UTC weekly losses."""
-    weekly = _calendar_means(clock, difference)
+    weekly = _calendar_means(clock, difference, calendar)
     eligible = np.isfinite(weekly)
     values = weekly[eligible]
     result = dict(weeks=len(values), mean=float(values.mean()) if len(values) else None,
@@ -164,7 +164,7 @@ def contrast(clock, difference):
             uninformative += int(np.count_nonzero(amount == 0))
         result['block_p'][str(block)] = (1 + exceed + uninformative) / (1 + RESAMPLES)
     result['p'] = max(result['block_p'].values())
-    result['adjusted_p'] = min(1.0, FAMILY_TESTS * result['p'])
+    result['adjusted_p'] = min(1.0, family * result['p'])
     return result
 
 
