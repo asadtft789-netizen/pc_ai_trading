@@ -213,10 +213,11 @@ class RecoveryAndBaselineCases(unittest.TestCase):
                 c.execute('INSERT INTO imports VALUES(?,?)', ('d','{}'))
                 c.execute('INSERT INTO campaigns VALUES(?,?,?,?,?)', ('old','d',3,1,'code'))
                 body = dict(scope='fit_and_screen_only', mechanisms={'volume': {'predictive_support': 16},
-                                                                      'volatility': {'weak': 17}})
+                                                                      'volatility': {'risk_deterioration': 17}})
                 c.execute('INSERT INTO learning VALUES(?,?,?)', ('old', 30, encode(body)))
                 prior = owner._learning_for(c, 30)
                 self.assertEqual(prior['priority'][0], 'volume')
+                self.assertEqual(prior['priority'][-1], 'volatility')
                 self.assertEqual(owner._learning_for(c, 29)['prior_campaigns'], [])
                 proposals = legacy._plans(set(), [], [], 2, prior['priority'])
                 self.assertTrue(all(inputs.MECHANISMS[spec[0][0]] == 'volume' for spec, _, _ in proposals))
@@ -312,6 +313,18 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'file identity changed'):
                     owner.work(site, signers, witness)
                 (root/'original-prospective.sqlite').replace(prospective_db)
+                for _ in range(6):
+                    if owner.work(site, signers, witness)['state'] == 'assessment_slate_frozen':
+                        break
+                else:
+                    self.fail('synthetic campaign did not freeze its assessment')
+                with patch('history_owner_baselines.assess', side_effect=OSError('synthetic worker interruption')):
+                    with self.assertRaisesRegex(OSError, 'worker interruption'):
+                        owner.work(site, signers, witness)
+                with engine.store(registry, read_only=True) as c:
+                    self.assertEqual(c.execute('SELECT count(*) FROM assessment_attempts').fetchone()[0], 1)
+                    self.assertEqual(c.execute('SELECT count(*) FROM experiments').fetchone()[0], 0)
+                    self.assertEqual(c.execute('SELECT count(*) FROM comparisons').fetchone()[0], 0)
                 for _ in range(8):
                     if owner.work(site, signers, witness)['state'] == 'idle':
                         break
@@ -324,6 +337,11 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                         'development_assessment_reserved': 2, 'development_assessment_consumed': 2,
                         'reported_holdout': 28})
                     self.assertGreater(c.execute('SELECT count(*) FROM comparisons').fetchone()[0], 0)
+                    self.assertGreater(c.execute("SELECT count(*) FROM comparisons WHERE json_type(body,'$.risk_replay') IS NOT NULL").fetchone()[0], 0)
+                    self.assertGreaterEqual(c.execute('SELECT max(attempt) FROM assessment_attempts').fetchone()[0], 2)
+                    learning = json.loads(c.execute('SELECT body FROM learning').fetchone()[0])
+                    self.assertEqual(learning['scope'], 'fit_and_screen_only')
+                    self.assertIn('screen_risk', learning)
                     result = json.loads(c.execute('SELECT authorization FROM receipts').fetchone()[0])
                     self.assertEqual(result['approval'], 'owner_authorized')
                     self.assertEqual(result['document']['registry_id'], REGISTRY_ID)

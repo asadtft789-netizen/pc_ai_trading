@@ -2,6 +2,9 @@
 
 This service uses the completed V1, V2 and V3 lab directories on Server 2. It runs as `phoenix-history` with a private ledger under `/var/lib/phoenix-history-sandbox`. The systemd service has a private network namespace, a 192 MiB memory ceiling, 25% of one CPU and one worker at a time. The examined archive remains frozen. The original historical importer rejects bars at or after December 14, 2026 UTC. The signed December 14–16 campaign, broker and collector stores are outside the service's authority.
 
+
+V2.5 adds a held adaptive capital protection replay. Review the synthetic checks and checkpoint behavior before staging. [V2.5 handoff](ADAPTIVE_CAPITAL_PROTECTION.md)
+
 ## Termux
 
 Use the existing verified Server 2 SSH host key and operator login. The Termux driver reuses the interpreter in the installed sandbox unit and keeps the `/usr/bin/env` launcher. A fresh installation uses the pinned interpreter under `/opt/phoenix-v22`. The optional `PHOENIX_HISTORY_PYTHON` override takes the absolute path of an existing verified interpreter under `/opt`.
