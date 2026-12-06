@@ -152,5 +152,5 @@ def assess(connection, dataset, terms, fit, future, cutoff, calendar, family):
     for clock, symbol, receipt in comparisons:
         if (clock, symbol) in receipts:
             receipt['risk_replay'] = receipts[clock, symbol]
-    body.update(fixed_gate_status=status, risk_replay=overlay, adaptive_verdict=verdict)
+    body.update(verdict_arm='fixed', fixed_gate_status=status, risk_replay=overlay, adaptive_verdict=verdict)
     return body, records, comparisons

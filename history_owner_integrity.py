@@ -137,6 +137,10 @@ class Witness:
         self.directory, self.registry, self.key = directory, registry, key
         if directory.is_symlink() or not directory.is_dir() or len(key) != 32:
             raise Hold('external checkpoint witness is unavailable')
+        if retained is not None:
+            primary, independent = directory.resolve(), retained.resolve()
+            if independent.is_relative_to(primary) or primary.is_relative_to(independent):
+                raise Hold('independently retained checkpoints must be outside the local witness tree')
         self.retained = retained
         self.journal = retained if retained is not None else directory
         if self.journal.is_symlink() or not self.journal.is_dir():

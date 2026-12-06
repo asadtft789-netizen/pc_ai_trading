@@ -200,6 +200,8 @@ class AssessmentCheckpointCases(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM legacy_recovery').fetchone()[0], 1)
 
     def test_old_database_and_matching_old_witness_cannot_pass_startup(self):
+        with self.assertRaisesRegex(integrity.Hold, 'outside the local witness tree'):
+            integrity.Witness(self.directory, self.registry, self.key, retained=self.directory)
         (self.directory/'000000000000.head.json').write_bytes((self.retained/'000000000000.head.json').read_bytes())
         untrusted = integrity.Witness(self.directory, self.registry, self.key)
         with engine.store(self.older) as stale, engine.store(self.db) as current:
@@ -258,6 +260,7 @@ class ComparatorCases(unittest.TestCase):
                 self.assertEqual(set(body['primary']), set(baselines.CONTROLS))
                 self.assertEqual(body['comparison_family'], 20)
                 self.assertEqual(body['status'], expected)
+                self.assertEqual(body['verdict_arm'], 'fixed')
                 self.assertEqual(body['risk_replay']['scope'], 'exploratory_shadow_only')
                 adaptive = body['adaptive_verdict']
                 self.assertEqual(adaptive['comparison_family'], 45)
