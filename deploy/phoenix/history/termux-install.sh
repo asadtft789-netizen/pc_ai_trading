@@ -7,8 +7,8 @@ revision=$1
 pin=$2
 host=51.170.86.71
 known=${PHOENIX_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}
-py=${PHOENIX_HISTORY_PYTHON:-/opt/phoenix-v22/9cd9d8a9dc365f7b93a99988b654c6c97e2f8503/venv/bin/python}
-[[ $py =~ ^/opt/[A-Za-z0-9_./-]+$ ]]
+py=${PHOENIX_HISTORY_PYTHON:-auto}
+[[ $py == auto || $py =~ ^/opt/[A-Za-z0-9_./-]+$ ]]
 ssh-keygen -F "$host" -f "$known" >/dev/null
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -20,8 +20,8 @@ remote=$(cat <<'REMOTE'
 set -euo pipefail
 umask 022
 rev=$1; pin=$2; py=$3
-[[ $rev =~ ^[a-f0-9]{40}$ && $pin =~ ^[a-f0-9]{64}$ && $py =~ ^/opt/[A-Za-z0-9_./-]+$ ]]
-test -x "$py"
+[[ $rev =~ ^[a-f0-9]{40}$ && $pin =~ ^[a-f0-9]{64}$ ]]
+[[ $py == auto || ( $py =~ ^/opt/[A-Za-z0-9_./-]+$ && -x $py ) ]]
 exec 9>/run/lock/phoenix-history-install.lock
 flock -n 9
 root=/opt/phoenix-history-sandbox

@@ -25,7 +25,8 @@ def write_json(path, body):
     path.write_text(source.encode(body), encoding='utf-8')
 
 
-def make_exports(root, *, full=False, reversal=False):
+def make_exports(root, *, full=False, reversal=False, rule=None):
+    rule = [24, 12] if rule is None else rule
     roots = {version: root / version for version in source.LABS}
     for version, path in roots.items():
         path.mkdir()
@@ -54,7 +55,7 @@ def make_exports(root, *, full=False, reversal=False):
                 for month in months:
                     gross = .1 if version != 'V1' else None
                     net = (.02 if version == 'V2' else -.04) if reversal else -.03
-                    row = dict(symbol=symbol, month=month, rule=[24, 12],
+                    row = dict(symbol=symbol, month=month, rule=rule,
                                gross_sum=gross, net_sum=net if gross is not None else None,
                                stressed_sum=-.05 if gross is not None else None,
                                status='inconclusive' if version == 'V1' else 'completed')
@@ -65,9 +66,9 @@ def make_exports(root, *, full=False, reversal=False):
     write_json(roots['V2'] / 'plan.json', dict(archives=pins['V1'], cost=.002, stress=.004,
         prior_manifest_sha256=sha(roots['V1'] / 'manifest.json'), prior_trials_sha256=sha(roots['V1'] / 'trials.jsonl')))
     for symbol in source.SYMBOLS:
-        write_json(roots['V2'] / f'{symbol}-all-rules.json', [dict(rule=[24, 12], net_sum=-.1)])
+        write_json(roots['V2'] / f'{symbol}-all-rules.json', [dict(rule=rule, net_sum=-.1)])
     write_json(roots['V3'] / 'plan.json', dict(months=list(source.MONTHS[6:]), cost=.002, stress=.004,
-                                            rules={symbol: [24, 12] for symbol in source.SYMBOLS}))
+                                            rules={symbol: rule for symbol in source.SYMBOLS}))
     write_json(roots['V3'] / 'manifest.json', dict(archives=pins['V3'], plan_sha256=sha(roots['V3'] / 'plan.json'),
                                                  prior_report_sha256=sha(roots['V2'] / 'report.json')))
     return roots
@@ -103,11 +104,16 @@ class HistoricalSandboxTests(unittest.TestCase):
         self.assertEqual(final['learning_receipts'], lab.tick(self.path)['learning_receipts'])
 
     def test_fixed_rule_extension_compares_the_same_settings_and_reversal_selects_regime(self):
-        roots = make_exports(self.root, reversal=True)
+        rule = [3, 0.005, 'momentum', 12]
+        roots = make_exports(self.root, reversal=True, rule=rule)
         status = lab.initialize(self.path, roots)
         self.assertTrue(status['imported_prior']['diagnoses']['fixed_monthly_costs_match'])
         self.assertEqual(status['imported_prior']['diagnoses']['temporal_reversal']['rows'], 24)
         self.assertEqual(status['next_experiment'], 'temporal_regimes')
+        with lab.storage(self.path) as c:
+            retained = c.execute("""SELECT DISTINCT json_extract(p.body,'$.rule') FROM prior p
+                JOIN occurrences o ON o.prior=p.id WHERE o.kind IN ('monthly_trial','rule_summary')""").fetchall()
+            self.assertEqual(retained, [(source.encode(rule),)])
         actual = evaluation.evaluate
         def measured_reversal(c, request):
             result = actual(c, request)
@@ -115,6 +121,11 @@ class HistoricalSandboxTests(unittest.TestCase):
             return result
         with patch('history_evaluation.evaluate', side_effect=measured_reversal):
             self.assertEqual(lab.tick(self.path)['next_experiment'], 'regime_match')
+
+    def test_mixed_parameters_reject_nonfinite_and_nested_values(self):
+        for parameter in (float('inf'), float('nan'), ['momentum'], {}, True):
+            with self.subTest(parameter=parameter):
+                self.assertFalse(source.valid_rule([3, 0.005, parameter, 12]))
 
     def test_restart_reuses_preregistration_and_lesson_is_immutable(self):
         roots = make_exports(self.root)

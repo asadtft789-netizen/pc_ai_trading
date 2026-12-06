@@ -9,7 +9,7 @@ Group=phoenix-history
 StateDirectory=phoenix-history-sandbox
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=@PYTHON@ -B @APP@/history_sandbox.py tick /var/lib/phoenix-history-sandbox/lab.sqlite
+ExecStart=/usr/bin/env @PYTHON@ -B @APP@/history_sandbox.py tick /var/lib/phoenix-history-sandbox/lab.sqlite
 Environment=PYTHONNOUSERSITE=1 PYTHON_DOTENV_DISABLED=1
 UnsetEnvironment=PYTHONPATH PYTHONHOME PAPER_ENTRIES_ENABLED ALPACA_API_KEY ALPACA_API_SECRET APCA_API_KEY_ID APCA_API_SECRET_KEY
 NoNewPrivileges=yes
