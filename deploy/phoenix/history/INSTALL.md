@@ -14,6 +14,8 @@ V2.4 reads any surviving V2.3 forecasts for diagnostics and has a separate prosp
 
 V2.4.1 stages a separate worker for up to 10,000 registered development hypotheses per campaign. The existing timer drives it only after a reviewed development packet and campaign are registered. See [Alpha discovery](ALPHA_DISCOVERY.md) for its evidence contract and limits.
 
+The historical bar-only pathway takes already settled archives through separate signed rights and receipt reviews. See [Historical development data](HISTORICAL_DEVELOPMENT.md) for the source decision and the Server 2 workflow.
+
 ## Evidence and scheduling
 
 - Import reads the 24 Binance BTCUSDT and ETHUSDT monthly ZIPs. It checks the original checksums, verified manifest links, twelve-column microsecond records and exact 5-minute clock. It retains every original bar field, monthly JSONL trial occurrence, V2 aggregate rule record, and the V1–V3 reports and plans. Rule arrays preserve integer, finite decimal and string parameters in their original order, including `[3, 0.005, "momentum", 12]`. Original scripts are hashed as provenance and are never executed. V2 references the same January–June data, which the sandbox reads once.
