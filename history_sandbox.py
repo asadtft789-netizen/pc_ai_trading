@@ -512,17 +512,10 @@ def main():
             result = initialize(args.ledger, roots)
         elif args.operation == 'tick':
             result = tick(args.ledger, freeze_examined=True)
-            registry = args.ledger.with_name('alpha-discovery.sqlite')
-            if registry.exists():
-                import history_discovery
+            import history_owner_research as owner_research
 
-                result['development_discovery'] = history_discovery.tick(registry, args.ledger)
-            archives = args.ledger.with_name('alpha-historical.sqlite')
-            if archives.exists() and result.get('development_discovery', {}).get('state', 'idle') == 'idle':
-                import history_archive_campaign
-
-                result['historical_discovery'] = history_archive_campaign.locked(
-                    args.ledger, history_archive_campaign.work, archives)
+            result['owner_research'] = (owner_research.timer_status() if args.ledger == owner_research.LAB
+                                        else dict(state='HOLD', reason='owner research requires the canonical sandbox'))
         elif args.operation == 'backup':
             if args.destination is None:
                 parser.error('backup needs --destination')

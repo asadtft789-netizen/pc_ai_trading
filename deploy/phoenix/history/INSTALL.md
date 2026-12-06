@@ -14,7 +14,7 @@ V2.4 reads any surviving V2.3 forecasts for diagnostics and has a separate prosp
 
 V2.4.1 stages a separate worker for up to 10,000 registered development hypotheses per campaign. The existing timer drives it only after a reviewed development packet and campaign are registered. See [Alpha discovery](ALPHA_DISCOVERY.md) for its evidence contract and limits.
 
-The historical bar-only pathway takes already settled archives through separate signed rights and receipt reviews. See [Historical development data](HISTORICAL_DEVELOPMENT.md) for the source decision and the Server 2 workflow.
+V2.4.2 keeps historical development on HOLD. Use the owner-supervised profile to recover original exposure records and verify checkpointed backups. The earlier data-source review remains available as a record of the proposal. [Owner workflow](OWNER_RESEARCH_INTEGRITY.md) · [Historical source proposal](HISTORICAL_DEVELOPMENT.md)
 
 ## Evidence and scheduling
 

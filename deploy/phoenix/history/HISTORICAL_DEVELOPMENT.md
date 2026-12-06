@@ -1,5 +1,7 @@
 # Historical development data for Server 2
 
+V2.4.2 keeps the historical intake and execution commands below on HOLD. The source proposal and original review contract remain available for reference. Use the V2.4.2 profile for current exposure recovery and owner authorization. [Owner workflow](OWNER_RESEARCH_INTEGRITY.md)
+
 This pathway fills the full 338-day development calendar from already settled observations. It keeps the 56-day fit, 84-day screen, 196-day assessment, one-day embargoes, existing cash gate and fixed assessment family. Historical assessments remain exploratory. The V2.4 prospective engine and registered studies remain separate.
 
 ## Source decision

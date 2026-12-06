@@ -185,7 +185,7 @@ def start(path, dataset, hypotheses=engine.MAX_HYPOTHESES, family=engine.MAX_FIN
     return campaign
 
 
-def _plans(seen, leaders, sparse, capacity):
+def _plans(seen, leaders, sparse, capacity, priority=()):
     rows = []
 
     def add(terms, reason, parent=None):
@@ -194,7 +194,9 @@ def _plans(seen, leaders, sparse, capacity):
             seen.add(key)
             rows.append((key, reason, parent))
 
-    for name in NAMES:
+    order = sorted(NAMES, key=lambda name: priority.index(inputs.MECHANISMS[name])
+                   if inputs.MECHANISMS[name] in priority else len(priority))
+    for name in order:
         for side, rank in (('high', 60), ('low', 40)):
             add(((name, side, rank),), 'bar_mechanism_seed')
     if rows:
@@ -210,7 +212,7 @@ def _plans(seen, leaders, sparse, capacity):
                     'bar_threshold_refinement', row['id'])
         if len(terms) < 3:
             used = {inputs.MECHANISMS[item[0]] for item in terms}
-            for name in NAMES:
+            for name in order:
                 if inputs.MECHANISMS[name] not in used:
                     for side in ('high', 'low'):
                         for rank in (40, 60, 20, 80, 10, 90, 30, 70, 50, 95):
@@ -220,7 +222,7 @@ def _plans(seen, leaders, sparse, capacity):
     return rows
 
 
-def _reserve(connection, campaign, limit, family):
+def _reserve(connection, campaign, limit, family, priority=()):
     with connection:
         connection.execute('BEGIN IMMEDIATE')
         waiting = connection.execute('''SELECT batch FROM hypotheses h WHERE campaign=? AND NOT EXISTS
@@ -242,7 +244,7 @@ def _reserve(connection, campaign, limit, family):
             *engine._rank(connection, campaign, 'screen_pass', arity=1, limit=100),
             *engine._rank(connection, campaign, 'screen_pass', arity=2, limit=48),
             *engine._rank(connection, campaign, 'screen_pass', limit=32))}
-        plans = _plans(seen, list(leaders.values()), sparse, min(engine.SCREEN_BATCH, limit - count))
+        plans = _plans(seen, list(leaders.values()), sparse, min(engine.SCREEN_BATCH, limit - count), priority)
         if not plans:
             engine._freeze(connection, campaign, family, 'useful_bar_directions_exhausted')
             return None
@@ -325,18 +327,9 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.command == 'register':
-            result = dict(dataset=register(args.registry, archive.read(args.review),
-                                           archive._bytes(args.plan_signature, 8192),
-                                           archive._bytes(args.receipt_signature, 8192)))
-        elif args.command == 'ingest':
-            result = locked(args.historical_ledger, ingest, args.registry, args.dataset, args.packet)
-        elif args.command == 'start':
-            result = dict(campaign=start(args.registry, args.dataset, args.hypotheses, args.family))
-        elif args.command == 'tick':
-            result = locked(args.historical_ledger, work, args.registry)
-        else:
-            result = report(args.registry, args.campaign)
+        if args.command != 'report':
+            raise ValueError('legacy historical registration and execution are on HOLD; use the owner profile status')
+        result = report(args.registry, args.campaign)
     except (OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired) as error:
         parser.exit(2, f'Historical development blocked: {error}\n')
     print(encode(result))
