@@ -222,9 +222,12 @@ def _plans(seen, leaders, sparse, capacity, priority=()):
     return rows
 
 
-def _reserve(connection, campaign, limit, family, priority=()):
-    with connection:
-        connection.execute('BEGIN IMMEDIATE')
+def _reserve(connection, campaign, limit, family, priority=(), *, prepared=False):
+    from contextlib import nullcontext
+
+    with nullcontext() if prepared else connection:
+        if not prepared:
+            connection.execute('BEGIN IMMEDIATE')
         waiting = connection.execute('''SELECT batch FROM hypotheses h WHERE campaign=? AND NOT EXISTS
             (SELECT 1 FROM screens WHERE hypothesis=h.id) ORDER BY slot LIMIT 1''', (campaign,)).fetchone()
         if waiting:

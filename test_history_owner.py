@@ -229,7 +229,9 @@ class AuthenticatedOwnerCases(unittest.TestCase):
             root = Path(temp)
             registry, lab = root/'alpha-owner-v242.sqlite', root/'lab.sqlite'
             prospective_db, witness_dir = root/'prospective.sqlite', root/'external'
+            retained_dir = root/'independently-retained'
             witness_dir.mkdir()
+            retained_dir.mkdir()
             with prospective.store(prospective_db, create=True):
                 pass
             with sandbox.storage(lab, write=True, create=True) as c, c:
@@ -240,7 +242,7 @@ class AuthenticatedOwnerCases(unittest.TestCase):
             info = prospective_db.stat()
             site = dict(registry_id=REGISTRY_ID, owner='fixture-owner', prospective_registry=str(prospective_db),
                         prospective_identity=[info.st_dev, info.st_ino])
-            witness = integrity.Witness(witness_dir, REGISTRY_ID, b'w'*32)
+            witness = integrity.Witness(witness_dir, REGISTRY_ID, b'w'*32, retained=retained_dir)
             plan = archive.proposed(START, prospective_db, [], 'fixture-owner', 'written_data_grant',
                                     sha256(GRANT).hexdigest(), sha256(TERMS).hexdigest())
             (root/'grant').write_bytes(GRANT)
@@ -260,9 +262,20 @@ class AuthenticatedOwnerCases(unittest.TestCase):
 
             doc = auth('acquire', plan=plan)
             sig = sign(doc,'acquire')
+            direct_download = archive.download_authorized
             with patch.multiple(owner, STATE=root, REGISTRY=registry, LAB=lab), patch(
                     'history_archive.download_authorized') as transfer:
                 owner.provision(site, witness)
+                with patch.object(owner, '_site', return_value=(site, signers, witness)), patch(
+                        'history_archive.request.build_opener') as provider:
+                    with self.assertRaisesRegex(integrity.Hold, 'canonical exposure reservation'):
+                        direct_download(plan, root/'grant', root/'source')
+                    with self.assertRaisesRegex(integrity.Hold, 'audit.*unknown'):
+                        direct_download(plan, root/'grant', root/'source', acquisition='c'*64)
+                    with patch.object(owner, '_open_release'):
+                        with self.assertRaisesRegex(integrity.Hold, 'not reserved'):
+                            direct_download(plan, root/'grant', root/'source', acquisition='c'*64)
+                    provider.assert_not_called()
                 rejected = auth('acquire', plan=archive.proposed(archive._day('2024-01-01'), prospective_db, [], 'fixture-owner',
                     'written_data_grant', sha256(GRANT).hexdigest(), sha256(TERMS).hexdigest()))
                 with self.assertRaisesRegex(integrity.Hold, 'holdouts for .*BTC_USD'):
@@ -294,6 +307,13 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                 acquired = owner.acquire(site, signers, witness, doc, sig, root/'grant')['acquisition']
                 owner.acquire(site, signers, witness, doc, sig, root/'grant')
                 self.assertEqual(transfer.call_count, 1)
+                with patch.object(owner, '_site', return_value=(site, signers, witness)), patch(
+                        'history_archive.request.build_opener') as provider:
+                    with self.assertRaisesRegex(integrity.Hold, 'canonical acquisition and custody'):
+                        direct_download(plan, root/'grant', root/'alternate', acquisition=acquired)
+                    with owner.download_admission(plan, owner._custody(acquired)/'source', acquired) as binding:
+                        self.assertEqual(binding, tuple(site['prospective_identity']))
+                    provider.assert_not_called()
                 with self.assertRaisesRegex(integrity.Hold, 'overlaps'):
                     modified = auth('acquire', plan=dict(plan, rights_basis='personal_noncommercial_nonproduction'))
                     owner.acquire(site, signers, witness, modified, sign(modified,'acquire'), root/'grant')
@@ -313,6 +333,19 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'file identity changed'):
                     owner.work(site, signers, witness)
                 (root/'original-prospective.sqlite').replace(prospective_db)
+                append = witness._append
+
+                def fail_after_screen_commit(seq, kind, **payload):
+                    if kind == 'head' and witness._record(seq, 'intent')['operation'] == 'campaign_screen_commit':
+                        raise OSError('screen checkpoint link interrupted')
+                    return append(seq, kind, **payload)
+
+                with patch.object(witness, '_append', side_effect=fail_after_screen_commit):
+                    with self.assertRaisesRegex(OSError, 'screen checkpoint link interrupted'):
+                        owner.work(site, signers, witness)
+                with engine.store(registry, read_only=True) as c:
+                    first_screen, = c.execute('SELECT count(*) FROM screens WHERE campaign=?', (campaign,)).fetchone()
+                    self.assertGreater(first_screen, 0)
                 for _ in range(6):
                     if owner.work(site, signers, witness)['state'] == 'assessment_slate_frozen':
                         break
@@ -332,6 +365,7 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                     self.assertEqual(c.execute('SELECT count(*) FROM campaigns').fetchone()[0], 1)
                     self.assertEqual(c.execute('SELECT count(*) FROM acquisitions').fetchone()[0], 1)
                     self.assertEqual(c.execute('SELECT count(*) FROM learning').fetchone()[0], 1)
+                    self.assertEqual(c.execute('SELECT count(*) FROM screen_attempts WHERE batch=1').fetchone()[0], 1)
                     self.assertEqual(dict(c.execute('SELECT role,count(*) FROM exposures GROUP BY role')), {
                         'authorized_acquisition_spent': 2, 'development_fit': 2, 'development_screen': 2,
                         'development_assessment_reserved': 2, 'development_assessment_consumed': 2,

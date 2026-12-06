@@ -232,8 +232,6 @@ def _reserve_screen(connection, campaign, limit, family):
 
 
 def _screen(connection, campaign, dataset, batch, midpoint):
-    import history_discovery_search as search
-
     with connection:
         next_attempt = 1 + _count(connection, 'SELECT count(*) FROM screen_attempts WHERE campaign=? AND batch=?',
                                   (campaign, batch))
@@ -241,22 +239,28 @@ def _screen(connection, campaign, dataset, batch, midpoint):
             connection.execute('INSERT INTO stops VALUES(?,?)', (campaign, 'screen_attempt_limit'))
             return 'screen_attempt_limit'
         connection.execute('INSERT INTO screen_attempts VALUES(?,?,?)', (campaign, batch, next_attempt))
+    with connection:
+        return _score_screen(connection, campaign, dataset, batch, midpoint)
+
+
+def _score_screen(connection, campaign, dataset, batch, midpoint):
+    import history_discovery_search as search
+
     fit, observed = (search.panel(connection, dataset, phase) for phase in ('fit', 'screen'))
     cutoff = search.thresholds(fit)
     pending = connection.execute('SELECT id,terms FROM hypotheses WHERE campaign=? AND batch=? ORDER BY slot',
                                  (campaign, batch)).fetchall()
-    with connection:
-        for identity, body in pending:
-            signature, result = search.screen(json.loads(body), fit, observed, cutoff, midpoint)
-            duplicate = connection.execute('''SELECT hypothesis FROM screens WHERE campaign=? AND signature=?
-                AND alias_of IS NULL''', (campaign, signature)).fetchone()
-            if duplicate:
-                canonical = duplicate[0]
-                result = dict(status='duplicate', score=None, canonical=canonical)
-            else:
-                canonical = None
-            connection.execute('INSERT INTO screens VALUES(?,?,?,?,?,?,?)',
-                               (identity, campaign, signature, canonical, result['status'], result['score'], encode(result)))
+    for identity, body in pending:
+        signature, result = search.screen(json.loads(body), fit, observed, cutoff, midpoint)
+        duplicate = connection.execute('''SELECT hypothesis FROM screens WHERE campaign=? AND signature=?
+            AND alias_of IS NULL''', (campaign, signature)).fetchone()
+        if duplicate:
+            canonical = duplicate[0]
+            result = dict(status='duplicate', score=None, canonical=canonical)
+        else:
+            canonical = None
+        connection.execute('INSERT INTO screens VALUES(?,?,?,?,?,?,?)',
+                           (identity, campaign, signature, canonical, result['status'], result['score'], encode(result)))
     return 'batch_screened'
 
 

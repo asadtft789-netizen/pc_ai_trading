@@ -1,5 +1,7 @@
 # Phoenix V2.5 adaptive capital protection
 
+**The V2.5 release failed independent audit and must not be staged.** [V2.5.1 review handoff](V251_AUDIT_HANDOFF.md)
+
 V2.5 builds on commit `2fa1214f4ad0f7790f1bbf6e11eaf627e404f85c` from draft PR #49. It adds a versioned development replay to the existing owner research registry. Historical acquisition, registration and execution remain on HOLD. The December campaign, F16, prospective validation, source approvals, broker controls and both installed servers remain outside this change. Review the new release before staging it.
 
 ## Policy and economic comparisons

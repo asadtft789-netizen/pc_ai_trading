@@ -26,6 +26,7 @@ CONTROL = Path('/etc/phoenix-history-owner')
 REGISTRY = STATE / 'alpha-owner-v242.sqlite'
 LAB = STATE / 'lab.sqlite'
 WITNESS_MOUNT = STATE / 'external-checkpoints'
+RETAINED_MOUNT = STATE / 'independent-checkpoints'
 DB_NAME = REGISTRY.name
 NAMESPACE = PROFILE
 # This release cannot clear the hold until the actual PR #48 audit is supplied and resolved.
@@ -59,7 +60,8 @@ def _site():
     raw = _controlled('site.json')
     body = inputs.parse(raw)
     fields = {'profile', 'registry_id', 'owner', 'prospective_registry', 'prospective_identity',
-              'witness_directory', 'witness_key_sha256'}
+              'witness_directory', 'retained_checkpoint_directory', 'retained_checkpoint_identity',
+              'witness_key_sha256'}
     if (not isinstance(body, dict) or set(body) != fields or body['profile'] != PROFILE
             or not inputs._pin(body['registry_id']) or not inputs._name(body['owner'])
             or not isinstance(body['prospective_identity'], list) or len(body['prospective_identity']) != 2
@@ -73,10 +75,16 @@ def _site():
     directory = _canonical(body['witness_directory'])
     if directory != WITNESS_MOUNT or directory.stat().st_dev == STATE.stat().st_dev:
         raise integrity.Hold('checkpoint witness must use separately mounted retained storage')
+    retained = _canonical(body['retained_checkpoint_directory'])
+    retained_stat = retained.stat()
+    if (retained != RETAINED_MOUNT or not retained.is_mount()
+            or retained_stat.st_dev in {directory.stat().st_dev, STATE.stat().st_dev}
+            or body['retained_checkpoint_identity'] != [retained_stat.st_dev, retained_stat.st_ino]):
+        raise integrity.Hold('independent latest checkpoint journal requires its own retained mount')
     key = _controlled('checkpoint.key', 32)
     if len(key) != 32 or sha256(key).hexdigest() != body['witness_key_sha256']:
         raise integrity.Hold('external checkpoint key differs from the owner site profile')
-    return body, signers, integrity.Witness(directory, body['registry_id'], key)
+    return body, signers, integrity.Witness(directory, body['registry_id'], key, retained=retained)
 
 
 def _authorization(site, signers, document, signature, purpose, fields):
@@ -97,7 +105,7 @@ def _locks(witness):
     with storage(LAB) as connection:
         if diagnosis.benchmark(connection) is None:
             raise integrity.Hold('examined 2025 archive must remain frozen')
-    paths = (LAB.with_suffix('.worker.lock'), witness.directory / '.lock')
+    paths = (LAB.with_suffix('.worker.lock'), witness.journal / '.lock')
     descriptors = []
     try:
         for path in paths:
@@ -133,7 +141,9 @@ def _mark_exposure(connection, start, stop, role, source):
 
 def provision(site, witness):
     with _locks(witness):
-        if REGISTRY.exists() or REGISTRY.is_symlink() or witness.head() is not None:
+        legacy_checkpoint = (witness.journal != witness.directory and
+                             any(integrity.RECORD.fullmatch(path.name) for path in witness.directory.iterdir()))
+        if REGISTRY.exists() or REGISTRY.is_symlink() or witness.head() is not None or legacy_checkpoint:
             raise integrity.Hold('canonical registry or external witness already exists; verify restore instead')
         with engine.store(REGISTRY, create=True) as connection:
             integrity.install(connection, site['registry_id'])
@@ -254,24 +264,48 @@ def acquire(site, signers, witness, document, signature, rights):
         _open_release(connection, site, signers)
         _plan(site, plan, connection)
         existing = connection.execute('SELECT body FROM acquisitions WHERE id=?', (identity,)).fetchone()
-        with _protection(site, plan) as binding:
+        with _protection(site, plan):
+            witness.recover_committed(connection)
             if existing is None:
                 _no_overlap(connection, plan)
                 def reserve():
-                    with connection:
-                        connection.execute('INSERT INTO acquisitions VALUES(?,?,?,?)',
-                                           (identity, plan['start'], plan['stop'], encode(receipt)))
-                        _mark_exposure(connection, plan['start'], plan['stop'], 'authorized_acquisition_spent', identity)
+                    connection.execute('INSERT INTO acquisitions VALUES(?,?,?,?)',
+                                       (identity, plan['start'], plan['stop'], encode(receipt)))
+                    _mark_exposure(connection, plan['start'], plan['stop'], 'authorized_acquisition_spent', identity)
 
-                witness.change(connection, 'acquisition_reserved_before_network', identity, reserve)
+                witness.atomic_research(connection, 'acquisition_reserved_before_network', identity, reserve)
             else:
                 witness.verify(integrity.projection(connection))
                 if json.loads(existing[0])['document'] != document:
                     raise integrity.Hold('conflicting acquisition authorization')
             work.mkdir(parents=True, mode=0o700, exist_ok=True)
-            if not (work / 'source').exists():
-                archive.download_authorized(plan, rights, work / 'source', binding=binding)
+    if not (work / 'source').exists():
+        archive.download_authorized(plan, rights, work / 'source', acquisition=identity)
     return dict(state='owner_authorized_archive_retained', acquisition=identity)
+
+
+@contextmanager
+def download_admission(plan, destination, acquisition):
+    """Reload canonical authority at the provider boundary, including direct callers."""
+    if not inputs._pin(acquisition):
+        raise integrity.Hold('historical acquisition is on HOLD without a canonical exposure reservation')
+    site, signers, witness = _site()
+    with _locks(witness), engine.store(REGISTRY, read_only=True) as connection:
+        _bound(connection, site)
+        _open_release(connection, site, signers)
+        witness.verify(integrity.projection(connection))
+        receipt = _acquisition(connection, acquisition)
+        document = receipt['document']
+        _authorization(site, signers, document, receipt['signature'].encode('ascii'), 'acquire', {'plan'})
+        if document['plan'] != plan or destination != _custody(acquisition) / 'source':
+            raise integrity.Hold('download differs from the canonical acquisition and custody')
+        _plan(site, plan, connection)
+        spans = connection.execute('''SELECT instrument,start,stop FROM exposures
+            WHERE role='authorized_acquisition_spent' AND source=?''', (acquisition,)).fetchall()
+        if set(spans) != {(symbol, plan['start'], plan['stop']) for symbol in SYMBOLS}:
+            raise integrity.Hold('download requires an authenticated exposure reservation')
+        with _protection(site, plan) as binding:
+            yield binding
 
 
 def _receipt(site, signers, witness, document, signature):
@@ -288,6 +322,7 @@ def _receipt(site, signers, witness, document, signature):
     with _locks(witness), engine.store(REGISTRY) as connection:
         _bound(connection, site)
         _open_release(connection, site, signers)
+        witness.recover_committed(connection)
         receipt = _acquisition(connection, document['acquisition'])
         plan = receipt['document']['plan']
         _plan(site, plan, connection)
@@ -314,37 +349,40 @@ def _receipt(site, signers, witness, document, signature):
             learning = _learning_for(connection, plan['start'])
 
             def register_packet():
-                with connection:
-                    connection.execute(archive.BAR_TABLE)
-                    connection.executemany('INSERT INTO bars VALUES(?,?,?,?,?,?,?,?,?,?)', legacy._bars(packet, review))
-                    if archive.coverage(connection, plan) != review['coverage']:
-                        raise integrity.Hold('normalized coverage differs from the owner authorization')
-                    connection.execute('INSERT INTO datasets VALUES(?,?,?,?,?,?)',
-                                       (dataset, plan['start'], plan['stop'], encode(body), *binding))
-                    for phase, (start, stop) in inputs.calendar(plan['start']).items():
-                        role = 'development_assessment_reserved' if phase == 'assessment' else f'development_{phase}'
-                        _mark_exposure(connection, start, stop, role, dataset)
-                    connection.executemany('INSERT INTO observations VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                                           ((dataset, *row) for row in legacy._observations(connection, plan)))
-                    settled = dict(connection.execute('''SELECT phase,count(actual) FROM observations
-                        WHERE dataset=? GROUP BY phase''', (dataset,)))
-                    if set(settled) != {'fit', 'screen', 'assessment'} or min(settled.values()) < 48:
-                        raise integrity.Hold('owner packet lacks settled observations across the fixed splits')
-                    connection.execute('INSERT INTO imports VALUES(?,?)', (dataset, encode(settled)))
-                    connection.execute('INSERT INTO receipts VALUES(?,?,?,?)',
-                                       (dataset, document['acquisition'], review['packet_sha256'], encode(owner)))
-                    if not connection.execute('SELECT 1 FROM runtime_receipts WHERE id=?', (runtime_id,)).fetchone():
-                        connection.execute('INSERT INTO runtime_receipts VALUES(?,?)', (runtime_id, encode(snapshot)))
-                    connection.execute('INSERT INTO campaigns VALUES(?,?,?,?,?)',
-                                       (campaign, dataset, budget, family, runtime_id))
-                    connection.execute('INSERT INTO campaign_context VALUES(?,?,?)',
-                                       (campaign, runtime_id, encode(learning)))
+                connection.execute(archive.BAR_TABLE)
+                connection.executemany('INSERT INTO bars VALUES(?,?,?,?,?,?,?,?,?,?)', legacy._bars(packet, review))
+                if archive.coverage(connection, plan) != review['coverage']:
+                    raise integrity.Hold('normalized coverage differs from the owner authorization')
+                connection.execute('INSERT INTO datasets VALUES(?,?,?,?,?,?)',
+                                   (dataset, plan['start'], plan['stop'], encode(body), *binding))
+                for phase, (start, stop) in inputs.calendar(plan['start']).items():
+                    role = 'development_assessment_reserved' if phase == 'assessment' else f'development_{phase}'
+                    _mark_exposure(connection, start, stop, role, dataset)
+                connection.executemany('INSERT INTO observations VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                                       ((dataset, *row) for row in legacy._observations(connection, plan)))
+                settled = dict(connection.execute('''SELECT phase,count(actual) FROM observations
+                    WHERE dataset=? GROUP BY phase''', (dataset,)))
+                if set(settled) != {'fit', 'screen', 'assessment'} or min(settled.values()) < 48:
+                    raise integrity.Hold('owner packet lacks settled observations across the fixed splits')
+                connection.execute('INSERT INTO imports VALUES(?,?)', (dataset, encode(settled)))
+                connection.execute('INSERT INTO receipts VALUES(?,?,?,?)',
+                                   (dataset, document['acquisition'], review['packet_sha256'], encode(owner)))
+                if not connection.execute('SELECT 1 FROM runtime_receipts WHERE id=?', (runtime_id,)).fetchone():
+                    connection.execute('INSERT INTO runtime_receipts VALUES(?,?)', (runtime_id, encode(snapshot)))
+                connection.execute('INSERT INTO campaigns VALUES(?,?,?,?,?)',
+                                   (campaign, dataset, budget, family, runtime_id))
+                connection.execute('INSERT INTO campaign_context VALUES(?,?,?)',
+                                   (campaign, runtime_id, encode(learning)))
                 return dict(dataset=dataset, campaign=campaign, settled=settled, state='owner_authorized_research')
 
-            return witness.change(connection, 'authenticated_receipt_and_campaign', campaign, register_packet)
+            return witness.atomic_research(connection, 'authenticated_receipt_and_campaign', campaign, register_packet)
 
 
 def _learning_for(connection, first):
+    if connection.execute('''SELECT 1 FROM stops JOIN campaigns ON campaigns.id=stops.campaign
+        JOIN datasets ON datasets.id=campaigns.dataset WHERE datasets.stop<=? AND NOT EXISTS
+        (SELECT 1 FROM learning WHERE learning.campaign=campaigns.id) LIMIT 1''', (first,)).fetchone():
+        raise integrity.Hold('terminal learning must be reconciled before planning the next campaign')
     previous = []
     combined = defaultdict(Counter)
     direction = defaultdict(list)
@@ -368,7 +406,7 @@ def _learning_for(connection, first):
                 mechanisms={name: dict(counts) for name, counts in sorted(combined.items())})
 
 
-def _seal_learning(connection, campaign, dataset, screen_stop, stop):
+def _seal_learning(connection, campaign, dataset, screen_stop, stop, *, analyze=True):
     import history_discovery_search as search
     import history_owner_risk as risk
     from history_features import np
@@ -379,13 +417,15 @@ def _seal_learning(connection, campaign, dataset, screen_stop, stop):
         WHERE h.campaign=? AND s.alias_of IS NULL''', (campaign,)):
         for tag in {inputs.MECHANISMS[term[0]] for term in json.loads(terms)}:
             outcomes[tag][status] += 1
-    fit, screen = (search.panel(connection, dataset, phase) for phase in ('fit', 'screen'))
-    cutoff, unconditional = search.thresholds(fit), priors(fit)
-    screen_rows = connection.execute('''SELECT decision,symbol,entry,settled,actual FROM observations
-        WHERE dataset=? AND phase='screen' ORDER BY decision,symbol''', (dataset,)).fetchall()
+    leaders = engine._rank(connection, campaign, 'screen_pass', limit=32) if analyze else []
+    if leaders:
+        fit, screen = (search.panel(connection, dataset, phase) for phase in ('fit', 'screen'))
+        cutoff, unconditional = search.thresholds(fit), priors(fit)
+        screen_rows = connection.execute('''SELECT decision,symbol,entry,settled,actual FROM observations
+            WHERE dataset=? AND phase='screen' ORDER BY decision,symbol''', (dataset,)).fetchall()
     interventions = {}
     # Assessment rows and experiment results are deliberately outside this projection.
-    for row in engine._rank(connection, campaign, 'screen_pass', limit=32):
+    for row in leaders:
         active = search.select(row['terms'], screen, cutoff)
         mask = active & np.isfinite(screen.actual)
         if mask.any():
@@ -405,13 +445,18 @@ def _seal_learning(connection, campaign, dataset, screen_stop, stop):
                     outcomes[tag]['risk_data_gap'] += 1
                 if 'resume' in transitions:
                     outcomes[tag]['risk_recovery_observed'] += 1
+    reason, = connection.execute('SELECT reason FROM stops WHERE campaign=?', (campaign,)).fetchone()
+    finalists = engine._count(connection, 'SELECT count(*) FROM finalists WHERE campaign=?', (campaign,))
+    attempts = engine._count(connection, 'SELECT count(*) FROM screen_attempts WHERE campaign=?', (campaign,))
     connection.execute('INSERT INTO learning VALUES(?,?,?)',
                        (campaign, stop, encode(dict(scope='fit_and_screen_only',
                         mechanisms={key: dict(value) for key, value in outcomes.items()},
-                        screen_risk=interventions))))
+                        screen_risk=interventions,
+                        terminal=dict(reason=reason, finalists=finalists, screen_attempts=attempts,
+                                      recovered_from_existing_stop=not analyze)))))
 
 
-def _assess(connection, witness, campaign, dataset, splits, family):
+def _assess(connection, witness, campaign, dataset, splits, family, resume):
     import history_discovery_search as search
     import history_owner_baselines as benchmarks
 
@@ -420,17 +465,21 @@ def _assess(connection, witness, campaign, dataset, splits, family):
         ORDER BY f.slot LIMIT 1''', (campaign,)).fetchone()
     if waiting is None:
         def finish_campaign():
-            connection.execute('INSERT INTO stops VALUES(?,?)', (campaign, 'frozen_assessment_complete'))
-        witness.atomic_research(connection, 'adaptive_assessment_finalize', campaign, finish_campaign)
-        return 'frozen_assessment_complete'
+            failures = engine._count(connection, "SELECT count(*) FROM experiments WHERE campaign=? AND status='attempt_limit'", (campaign,))
+            reason = 'assessment_attempt_limit' if failures else 'frozen_assessment_complete'
+            connection.execute('INSERT INTO stops VALUES(?,?)', (campaign, reason))
+            if not connection.execute('SELECT 1 FROM learning WHERE campaign=?', (campaign,)).fetchone():
+                _seal_learning(connection, campaign, dataset, splits['screen'][1], splits['assessment'][1])
+            return reason
+        return witness.atomic_research(connection, 'campaign_terminal_learning', campaign, finish_campaign)
     identity, terms = waiting
     attempts = engine._count(connection, 'SELECT count(*) FROM assessment_attempts WHERE hypothesis=?', (identity,))
-    if attempts >= engine.MAX_ATTEMPTS:
+    if attempts >= engine.MAX_ATTEMPTS and resume != 'adaptive_assessment_finalize':
         def exhaust_attempts():
             body = dict(status='attempt_limit', authority='none')
             connection.execute('INSERT INTO experiments VALUES(?,?,?,?,?)',
                                (identity, campaign, body['status'], None, encode(body)))
-        witness.atomic_research(connection, 'adaptive_assessment_finalize', identity, exhaust_attempts)
+        witness.atomic_research(connection, 'adaptive_assessment_exhausted', campaign, exhaust_attempts)
         return 'assessment_attempt_limit'
 
     def reserve_attempt():
@@ -440,7 +489,8 @@ def _assess(connection, witness, campaign, dataset, splits, family):
             _mark_exposure(connection, *splits['assessment'], 'development_assessment_consumed', campaign)
 
     # Charge the attempt and reserve the assessment before reading any outcome.
-    witness.atomic_research(connection, 'adaptive_assessment_reserve', identity, reserve_attempt)
+    if resume != 'adaptive_assessment_finalize':
+        witness.atomic_research(connection, 'adaptive_assessment_reserve', campaign, reserve_attempt)
     fit, later = (search.panel(connection, dataset, phase) for phase in ('fit', 'assessment'))
     body, predictions, comparisons = benchmarks.assess(connection, dataset, json.loads(terms), fit, later,
                                                         search.thresholds(fit), splits['assessment'], family)
@@ -456,7 +506,7 @@ def _assess(connection, witness, campaign, dataset, splits, family):
                                ((identity, *row) for row in predictions))
         connection.executemany('INSERT INTO comparisons VALUES(?,?,?,?)',
                                ((identity, clock, symbol, encode(value)) for clock, symbol, value in comparisons))
-    witness.atomic_research(connection, 'adaptive_assessment_finalize', identity, commit_evidence)
+    witness.atomic_research(connection, 'adaptive_assessment_finalize', campaign, commit_evidence)
     return 'finalist_assessed'
 
 
@@ -464,40 +514,66 @@ def work(site, signers, witness):
     with _locks(witness), engine.store(REGISTRY) as connection:
         _bound(connection, site)
         _open_release(connection, site, signers)
-        witness.recover_committed(connection)
-        job = connection.execute('''SELECT id,dataset,hypothesis_limit,family,implementation FROM campaigns
-            WHERE NOT EXISTS (SELECT 1 FROM stops WHERE campaign=campaigns.id) ORDER BY rowid LIMIT 1''').fetchone()
+        pending = witness.recover_committed(connection)
+        job = connection.execute('''SELECT id,dataset,hypothesis_limit,family,implementation,stops.reason FROM campaigns
+            LEFT JOIN stops ON stops.campaign=campaigns.id
+            WHERE (? IS NULL OR id=?) AND (stops.reason IS NULL OR NOT EXISTS
+                (SELECT 1 FROM learning WHERE learning.campaign=campaigns.id)) ORDER BY stops.reason IS NULL,campaigns.rowid LIMIT 1''',
+                                 (None, None) if pending is None else (pending['identity'], pending['identity'])).fetchone()
         if not job:
+            if pending is not None:
+                raise integrity.Hold('prepared campaign no longer has an authorized replay route')
             return dict(state='idle')
-        campaign, dataset, limit, family, runtime_id = job
-        if digest(integrity.runtime()) != runtime_id:
+        campaign, dataset, limit, family, runtime_id, stopped = job
+        if not stopped and digest(integrity.runtime()) != runtime_id:
             raise integrity.Hold('runtime differs from the owner-authorized evaluator or dependency set')
         body, _, binding = engine._dataset(connection, dataset)
         plan = body['review']['plan']
         _plan(site, plan, connection)
         context, = connection.execute('SELECT body FROM campaign_context WHERE campaign=?', (campaign,)).fetchone()
         splits = inputs.calendar(plan['start'])
+        resume = pending['operation'] if pending else None
 
-        def advance():
-            batch = legacy._reserve(connection, campaign, limit, family, json.loads(context)['priority'])
-            if batch is not None:
-                return engine._screen(connection, campaign, dataset, batch, sum(splits['screen']) // 2)
-            return 'assessment_slate_frozen'
+        def seal(*, analyze=True):
+            _seal_learning(connection, campaign, dataset, splits['screen'][1], plan['stop'], analyze=analyze)
 
-        def preserve_screen_learning():
-            if not connection.execute('SELECT 1 FROM learning WHERE campaign=?', (campaign,)).fetchone():
-                witness.atomic_research(connection, 'adaptive_screen_learning', campaign,
-                                        lambda: _seal_learning(connection, campaign, dataset,
-                                                               splits['screen'][1], plan['stop']))
+        def plan_screen():
+            batch = legacy._reserve(connection, campaign, limit, family, json.loads(context)['priority'], prepared=True)
+            if connection.execute('SELECT 1 FROM stops WHERE campaign=?', (campaign,)).fetchone():
+                seal()
+            return batch
+
+        def screen():
+            waiting = connection.execute('''SELECT batch FROM hypotheses h WHERE campaign=? AND NOT EXISTS
+                (SELECT 1 FROM screens WHERE hypothesis=h.id) ORDER BY slot LIMIT 1''', (campaign,)).fetchone()
+            batch = (waiting[0] if waiting else
+                     witness.atomic_research(connection, 'campaign_plan', campaign, plan_screen))
+            if batch is None:
+                return 'assessment_slate_frozen'
+            attempts = engine._count(connection, 'SELECT count(*) FROM screen_attempts WHERE campaign=? AND batch=?',
+                                     (campaign, batch))
+
+            def stop_screen():
+                connection.execute('INSERT INTO stops VALUES(?,?)', (campaign, 'screen_attempt_limit'))
+                seal()
+
+            if resume != 'campaign_screen_commit':
+                if attempts >= engine.MAX_ATTEMPTS:
+                    witness.atomic_research(connection, 'campaign_terminal_learning', campaign, stop_screen)
+                    return 'screen_attempt_limit'
+                witness.atomic_research(connection, 'campaign_screen_reserve', campaign, lambda: connection.execute(
+                    'INSERT INTO screen_attempts VALUES(?,?,?)', (campaign, batch, attempts + 1)))
+            return witness.atomic_research(connection, 'campaign_screen_commit', campaign, lambda: engine._score_screen(
+                connection, campaign, dataset, batch, sum(splits['screen']) // 2))
 
         with _protection(site, plan, binding):
-            if connection.execute('SELECT 1 FROM slates WHERE campaign=?', (campaign,)).fetchone():
-                preserve_screen_learning()
-                state = _assess(connection, witness, campaign, dataset, splits, family)
+            if stopped:
+                witness.atomic_research(connection, 'campaign_terminal_learning', campaign, lambda: seal(analyze=False))
+                state = 'terminal_learning_recovered'
+            elif connection.execute('SELECT 1 FROM slates WHERE campaign=?', (campaign,)).fetchone():
+                state = _assess(connection, witness, campaign, dataset, splits, family, resume)
             else:
-                state = witness.change(connection, 'campaign_step', campaign, advance)
-                if state == 'assessment_slate_frozen':
-                    preserve_screen_learning()
+                state = screen()
         return dict(state=state, campaign=campaign, profile=PROFILE)
 
 
@@ -516,10 +592,9 @@ def _record_recovery(site, signers, witness, document, signature, sources, *, ho
         previous = {(kind, record): pin for body in known.values() for kind, record, pin in body['records']}
         if any(previous.get((kind, record), pin) != pin for kind, record, pin in inventory['records']):
             raise integrity.Hold('original records conflict with canonical exposure recovery')
-        def record():
-            with connection:
-                return recovery.register(connection, inventory, authority)
-        witness.change(connection, 'original_exposure_recovery', identity, record)
+        witness.recover_committed(connection)
+        witness.atomic_research(connection, 'original_exposure_recovery', identity,
+                                lambda: recovery.register(connection, inventory, authority))
     return dict(state='HOLD', inventory=identity, coverage=inventory['coverage'], unknown=inventory['unknown'])
 
 
@@ -579,10 +654,12 @@ def report(site, witness, campaign):
         if row is None:
             raise integrity.Hold('unregistered canonical owner research campaign')
         results = engine.report(REGISTRY, campaign)
+        terminal = connection.execute('SELECT body FROM learning WHERE campaign=?', (campaign,)).fetchone()
         family = results['preregistered_family'] * len(CONTROLS)
         return dict(results, profile=PROFILE, checkpoint=digest(head), approval='owner_authorized',
                     per_test_limit=results['family_alpha'] / family, comparison_family=family,
-                    planning_context=json.loads(row[0]), runtime=json.loads(row[1]))
+                    planning_context=json.loads(row[0]), runtime=json.loads(row[1]),
+                    terminal_learning=json.loads(terminal[0]) if terminal else None)
 
 
 def main():

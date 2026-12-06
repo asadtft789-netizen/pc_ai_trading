@@ -10,6 +10,7 @@ import re
 import sqlite3
 import stat
 import sys
+from tempfile import NamedTemporaryFile
 
 import history_discovery as engine
 from history_discovery_inputs import parse
@@ -37,7 +38,13 @@ KEYS = {
     'receipts': [('acquisition',), ('dataset_packet',)],
 }
 RECORD = re.compile(r'([0-9]{12})\.(intent|head)\.json')
-PREPARED_RESEARCH_OPERATIONS = {'adaptive_screen_learning', 'adaptive_assessment_reserve', 'adaptive_assessment_finalize'}
+PREPARED_RESEARCH_OPERATIONS = {
+    'campaign_plan', 'campaign_screen_reserve', 'campaign_screen_commit', 'campaign_terminal_learning',
+    'adaptive_screen_learning', 'adaptive_assessment_reserve', 'adaptive_assessment_finalize',
+    'adaptive_assessment_exhausted', 'acquisition_reserved_before_network',
+    'authenticated_receipt_and_campaign', 'original_exposure_recovery',
+}
+TEMP_RECORD = re.compile(r'\.publish-[A-Za-z0-9_\-]+')
 
 
 class Hold(ValueError):
@@ -105,7 +112,8 @@ def runtime():
     base = Path(__file__).resolve().parent
     evaluator = [[name, sha256((base / name).read_bytes()).hexdigest()] for name in
                  ('history_owner_integrity.py', 'history_owner_recovery.py', 'history_owner_research.py',
-                  'history_owner_baselines.py', 'history_owner_risk.py', 'history_archive.py', 'history_archive_campaign.py')]
+                  'history_owner_baselines.py', 'history_owner_risk.py', 'history_owner_verdict.py',
+                  'history_archive.py', 'history_archive_campaign.py')]
     with sqlite3.connect(':memory:') as connection:
         options = sorted(row[0] for row in connection.execute('PRAGMA compile_options'))
     return dict(profile=PROFILE, python=sys.version, executable_sha256=python_sha, platform=platform.platform(),
@@ -125,20 +133,35 @@ def _mac(key, body):
 class Witness:
     """Append-only intent and committed projection, on external retained storage."""
 
-    def __init__(self, directory, registry, key):
+    def __init__(self, directory, registry, key, *, retained=None):
         self.directory, self.registry, self.key = directory, registry, key
         if directory.is_symlink() or not directory.is_dir() or len(key) != 32:
             raise Hold('external checkpoint witness is unavailable')
+        if retained is not None:
+            primary, independent = directory.resolve(), retained.resolve()
+            if independent.is_relative_to(primary) or primary.is_relative_to(independent):
+                raise Hold('independently retained checkpoints must be outside the local witness tree')
+        self.retained = retained
+        self.journal = retained if retained is not None else directory
+        if self.journal.is_symlink() or not self.journal.is_dir():
+            raise Hold('independently retained checkpoint journal is unavailable')
+        info = self.journal.stat()
+        self.journal_identity = info.st_dev, info.st_ino
+
+    def _check_journal(self):
+        info = self.journal.lstat()
+        if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != self.journal_identity:
+            raise Hold('independently retained checkpoint journal changed')
 
     def _path(self, sequence, kind):
-        return self.directory / f'{sequence:012}.{kind}.json'
+        return self.journal / f'{sequence:012}.{kind}.json'
 
     def _record(self, sequence, kind):
         path = self._path(sequence, kind)
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
             metadata = os.fstat(handle.fileno())
-            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 8192 or metadata.st_nlink != 1:
-                raise Hold('external checkpoint is not a bounded, singly linked file')
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 8192 or metadata.st_nlink > 2:
+                raise Hold('external checkpoint has invalid layout')
             payload = parse(handle.read(8193))
         if (not isinstance(payload, dict) or set(payload) != {'body', 'mac'} or not isinstance(payload['body'], dict)
                 or not isinstance(payload['mac'], str) or not hmac.compare_digest(_mac(self.key, payload['body']), payload['mac'])):
@@ -149,9 +172,10 @@ class Witness:
         return body
 
     def head(self, *, inspect_prepared=False):
+        self._check_journal()
         records = {}
-        for path in self.directory.iterdir():
-            if path.name == '.lock':
+        for path in self.journal.iterdir():
+            if path.name == '.lock' or TEMP_RECORD.fullmatch(path.name):
                 continue
             match = RECORD.fullmatch(path.name)
             if not match:
@@ -186,18 +210,20 @@ class Witness:
         return (previous, None) if inspect_prepared else previous
 
     def _append(self, sequence, kind, **payload):
+        self._check_journal()
         body = dict(payload, registry=self.registry, sequence=sequence, kind=kind)
         raw = (encode(dict(body=body, mac=_mac(self.key, body))) + '\n').encode()
-        fd = os.open(self._path(sequence, kind), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'wb') as handle:
+        # A failed write is only a temporary file. The terminal name is published without replacement.
+        with NamedTemporaryFile(dir=self.journal, prefix='.publish-') as handle:
             handle.write(raw)
             handle.flush()
             os.fsync(handle.fileno())
-        directory = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+            os.link(handle.name, self._path(sequence, kind), follow_symlinks=False)
+            directory = os.open(self.journal, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         return body
 
     def genesis(self, state):
@@ -211,16 +237,24 @@ class Witness:
             raise Hold('registry differs from externally retained authenticated checkpoint')
         return head
 
-    def recover_committed(self, connection):
+    def recover_committed(self, connection, *, retained_head=None):
         prior, pending = self.head(inspect_prepared=True)
+        if not prior or (self.retained is None and retained_head is None):
+            raise Hold('startup recovery requires the independently retained latest checkpoint head')
+        if retained_head is not None and digest(prior) != retained_head:
+            raise Hold('checkpoint differs from the independently retained latest head')
         if pending is None:
-            if not prior or prior['state'] != projection(connection):
+            if prior['state'] != projection(connection):
                 raise Hold('registry differs from externally retained authenticated checkpoint')
             return
         connection.execute('PRAGMA locking_mode=EXCLUSIVE')
         with connection:
             connection.execute('BEGIN EXCLUSIVE')
-            if projection(connection, check=True) != pending['expected_state']:
+            state = projection(connection, check=True)
+            if state == prior['state']:
+                # Replay still has to reproduce the exact authenticated prepared projection.
+                return pending
+            if state != pending['expected_state']:
                 raise Hold('prepared research commit cannot be proven; restore or rollback requires review')
             self._append(pending['sequence'], 'head', previous=digest(prior), intent=digest(pending),
                          state=pending['expected_state'])
@@ -232,17 +266,26 @@ class Witness:
         connection.execute('PRAGMA locking_mode=EXCLUSIVE')
         with connection:
             connection.execute('BEGIN EXCLUSIVE')
-            current = self.verify(projection(connection))
+            current, pending = self.head(inspect_prepared=True)
+            if not current or projection(connection) != current['state']:
+                raise Hold('prepared research transaction does not start at the retained state')
             sequence = current['sequence'] + 1
             if sequence >= 100_000:
                 raise Hold('external witness capacity needs owner maintenance')
             result = callback()
+            if not connection.in_transaction:
+                raise Hold('prepared research callback unexpectedly closed its transaction')
             expected = projection(connection)
             if expected == current['state']:
                 raise Hold('research callback did not produce a distinct checkpoint')
             previous = digest(current)
-            intent = self._append(sequence, 'intent', previous=previous, operation=operation, identity=identity,
-                                  expected_state=expected)
+            if pending is not None:
+                if (pending['operation'], pending['identity'], pending['expected_state']) != (operation, identity, expected):
+                    raise Hold('replayed transaction differs from the prepared research checkpoint')
+                intent = pending
+            else:
+                intent = self._append(sequence, 'intent', previous=previous, operation=operation, identity=identity,
+                                      expected_state=expected)
         self._append(sequence, 'head', previous=previous, intent=digest(intent), state=expected)
         return result
 
