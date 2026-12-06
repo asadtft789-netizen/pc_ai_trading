@@ -52,6 +52,8 @@ def proposed(start, registry, exclusions, reviewer, basis, rights_digest, terms_
 
 
 def validate_plan(plan, *, now=None):
+    from history_owner_recovery import reject_report_overlap
+
     if (not isinstance(plan, dict) or set(plan) != PLAN_FIELDS or plan['version'] != PLAN
             or plan['source'] != SOURCE or plan['scope'] != 'development_only'
             or plan['rights_basis'] not in ('personal_noncommercial_nonproduction', 'written_data_grant')
@@ -77,6 +79,7 @@ def validate_plan(plan, *, now=None):
     if any(start < right and stop > left
            for left, right in (*EXCLUDED, *((window['start'], window['stop']) for window in protected))):
         raise ValueError('archive window overlaps frozen or protected data')
+    reject_report_overlap(start, stop)
 
 
 def _bytes(path, limit=MAX_DOC):
@@ -110,9 +113,12 @@ def allowed_signers():
 
 def verify_signature(body, signature, principal, namespace):
     """Accept only an independent SSH signature rooted in the installed allowlist."""
+    return verify_with_signers(body, signature, principal, namespace, allowed_signers())
+
+
+def verify_with_signers(body, signature, principal, namespace, signers):
     if not development._name(principal):
         raise ValueError('unsafe historical review principal')
-    signers = allowed_signers()
     with TemporaryDirectory(prefix='phoenix-archive-sign-') as directory:
         allowed, signed = (Path(directory) / file for file in ('allowed', 'review.sig'))
         allowed.write_bytes(signers)
@@ -179,9 +185,14 @@ def _checksum(raw, name):
 
 def acquire(plan, signature, rights_evidence, destination):
     approve_plan(plan, signature)
+    download_authorized(plan, rights_evidence, destination)
+
+
+def download_authorized(plan, rights_evidence, destination, *, binding=None):
+    validate_plan(plan)
     if sha256(_bytes(rights_evidence, 1 << 20)).hexdigest() != plan['rights_evidence_sha256']:
         raise ValueError('retained rights evidence differs from the signed acquisition plan')
-    with development.protection(plan, plan['stop']):
+    with development.protection(plan, plan['stop'], binding):
         # Publish only a complete custody directory. No model scoring has happened.
         if destination.exists() or destination.is_symlink():
             raise ValueError('choose a fresh private archive destination')
@@ -190,7 +201,7 @@ def acquire(plan, signature, rights_evidence, destination):
             stage.mkdir(mode=0o700)
             terms, _ = fetch(TERMS_URL, stage / 'TERMS_AND_CONDITIONS.md', MAX_DOC)
             if terms != plan['terms_sha256']:
-                raise ValueError('publisher terms changed since the independent rights review')
+                raise ValueError('publisher terms changed since the signed rights authorization')
             catalog = []
             for item in objects(plan):
                 name = item['name']
@@ -285,9 +296,14 @@ BAR_TABLE = '''CREATE TEMP TABLE bars(symbol TEXT, stamp INTEGER, o REAL, h REAL
 
 def normalize(plan, signature, archives, destination, reviewer):
     approve_plan(plan, signature)
+    return normalize_authorized(plan, archives, destination, reviewer)
+
+
+def normalize_authorized(plan, archives, destination, reviewer, *, binding=None):
+    validate_plan(plan)
     if not development._name(reviewer):
-        raise ValueError('identify the designated independent receipt reviewer')
-    with development.protection(plan, plan['stop']):
+        raise ValueError('identify the designated receipt signer')
+    with development.protection(plan, plan['stop'], binding):
         catalog = read(archives / 'catalog.json')
         items = _catalog(catalog, plan)
         if sha256(_bytes(archives / 'TERMS_AND_CONDITIONS.md')).hexdigest() != plan['terms_sha256']:
@@ -345,18 +361,8 @@ def main():
                             sha256(_bytes(args.terms_snapshot)).hexdigest())
             validate_plan(plan)
             print(encode(plan))
-        elif args.action == 'acquire':
-            acquire(read(args.plan), _bytes(args.signature, 8192), args.evidence, args.destination)
         else:
-            from history_archive_campaign import locked
-
-            review = locked(args.historical_ledger, normalize, read(args.plan), _bytes(args.signature, 8192),
-                            args.evidence, args.destination, args.receipt_reviewer)
-            if review.get('state') == 'worker_busy':
-                print(encode(review))
-                return
-            print(encode(dict(state='awaiting_independent_receipt_review', packet=review['packet_sha256'],
-                              coverage=review['coverage'])))
+            raise ValueError('legacy historical acquisition and normalization are on HOLD; use the owner profile status')
     except (OSError, ValueError, csv.Error, sqlite3.Error, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
         parser.exit(2, f'Historical archive blocked: {error}\n')
 

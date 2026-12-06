@@ -372,8 +372,6 @@ def report(path, campaign):
 
 
 def main():
-    from history_discovery_inputs import read_review
-
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     options = commands.add_parser('register')
@@ -398,16 +396,9 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.command == 'register':
-            body = dict(dataset=register(args.registry, read_review(args.review), args.independent_sha256))
-        elif args.command == 'ingest':
-            body = dict(settled=ingest(args.registry, args.dataset, args.packet))
-        elif args.command == 'start':
-            body = dict(campaign=start(args.registry, args.dataset, args.hypotheses, args.family))
-        elif args.command == 'tick':
-            body = tick(args.registry, args.historical_ledger)
-        else:
-            body = report(args.registry, args.campaign)
+        if args.command != 'report':
+            raise ValueError('legacy discovery intake and execution are on HOLD under the owner research profile')
+        body = report(args.registry, args.campaign)
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f'Development discovery blocked: {error}\n')
     print(encode(body))

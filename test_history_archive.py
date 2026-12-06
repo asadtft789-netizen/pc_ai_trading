@@ -17,7 +17,7 @@ import history_discovery as engine
 import history_discovery_inputs as inputs
 from history_inputs import SPAN, digest, encode
 
-START = archive._day('2024-01-01')
+START = archive._day('2018-07-01')
 TERMS = b'synthetic fixture terms'
 GRANT = b'synthetic fixture rights decision'
 
@@ -91,8 +91,8 @@ class HistoricalArchiveTests(unittest.TestCase):
         signature = self.sign(self.plan, archive.ACQUIRE_NAMESPACE)
         items = list(archive.objects(self.plan))
         self.assertEqual(len(items), 28)
-        self.assertEqual(items[-1]['name'], 'ETHUSDT-5m-2024-12-03.zip')
-        self.assertEqual(items[-1]['stop'], archive._day('2024-12-04'))
+        self.assertEqual(items[-1]['name'], 'ETHUSDT-5m-2019-06-03.zip')
+        self.assertEqual(items[-1]['stop'], archive._day('2019-06-04'))
         old = archive.proposed(archive._day('2024-08-01'), self.validation, [], 'test-legal',
                                'written_data_grant', sha256(GRANT).hexdigest(), sha256(TERMS).hexdigest())
         with self.assertRaisesRegex(ValueError, 'overlaps frozen'):
