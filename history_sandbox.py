@@ -10,6 +10,7 @@ import sqlite3
 
 import history_evaluation as evaluator
 import history_inputs as source
+import history_quality as quality
 
 
 APP_ID = 0x50485331
@@ -28,10 +29,15 @@ HYPOTHESES = {
         'Does restricting the same signal to half the scheduled entries reduce cost erosion on the same paths?'),
     'regime_match': ('A completed paired diagnostic measured temporal or regime disagreement.',
         'Does a fixed causal trend gate change the earlier/later comparison relative to that same signal?'),
+    'abstention': ('The reported turnover run retained $1.51 after costs on $10,000 of simulated capital.',
+        'How much capital does cash preserve compared with the same half-frequency opportunity set?'),
+    'selective': ('Cash is the default when the turnover experiment establishes no economic edge.',
+        'Does a predeclared momentum buffer and causal trend gate produce absolute net gains after costs?'),
 }
 SEED = dict(origin='operator_reported_previous_exploration', unique_bars=210_240, monthly_evaluations=1452,
             validated_strategies=0, short='failed_after_costs',
             longer='exploratory_improvement_failed_fixed_rule_temporal_extension')
+TURNOVER_REPORT_ID = source.digest(quality.REPORTED_TURNOVER)
 SCHEMA = """
 CREATE TABLE meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
 CREATE TABLE artifacts(id TEXT PRIMARY KEY,lab TEXT NOT NULL,path TEXT NOT NULL,sha TEXT,state TEXT NOT NULL,
@@ -63,6 +69,20 @@ def set_metadata(c, key, body):
 def metadata(c, key):
     row = c.execute('SELECT v FROM meta WHERE k=?', (key,)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def _turnover_report(c):
+    row = c.execute('SELECT body FROM prior WHERE id=?', (TURNOVER_REPORT_ID,)).fetchone()
+    if row is None:
+        return None
+    if row[0] != source.encode(quality.REPORTED_TURNOVER):
+        raise ValueError('reported turnover memory does not match its identity')
+    return json.loads(row[0])
+
+
+def _record_turnover_report(c):
+    if _turnover_report(c) is None:
+        c.execute('INSERT INTO prior VALUES(?,?)', (TURNOVER_REPORT_ID, source.encode(quality.REPORTED_TURNOVER)))
 
 
 @contextmanager
@@ -197,6 +217,7 @@ def initialize(path, roots):
                                         scope='already_examined_exploratory', sealed_at=utc()))
         set_metadata(c, 'operator_report', SEED)
         set_metadata(c, 'archived_findings', _archived_findings(c, documents))
+        _record_turnover_report(c)
         set_metadata(c, 'state', 'ready' if window else 'waiting_for_compatible_chronological_data')
         return _status(c)
 
@@ -247,6 +268,19 @@ def _archived_findings(c, documents):
 
 
 def _select(c, history):
+    if _turnover_report(c) is not None:
+        abstention = evaluator.plan('abstention', history['fingerprint'], history['window'])
+        baseline_id = source.digest(abstention)
+        baseline = c.execute('SELECT status FROM jobs WHERE id=?', (baseline_id,)).fetchone()
+        if baseline is None:
+            yield 'abstention', abstention, TURNOVER_REPORT_ID, ['cash_hurdle_not_met']
+        elif baseline[0] == 'completed':
+            retained = c.execute('SELECT body FROM lessons WHERE id=?', (baseline_id,)).fetchone()
+            if retained and json.loads(retained[0])['status'] == 'cash_preserved':
+                selective = evaluator.plan('selective', history['fingerprint'], history['window'])
+                if not c.execute('SELECT 1 FROM jobs WHERE id=?', (source.digest(selective),)).fetchone():
+                    yield 'selective', selective, baseline_id, ['cash_preserved']
+        return
     archived = metadata(c, 'archived_findings') or {}
     options = []
     for name, cause in (('temporal_regimes', 'temporal_reversal'), ('short_cost', 'cost_erosion')):
@@ -281,7 +315,8 @@ def _reserve(c, history, now):
         return None
     selected = next(_select(c, history), None)
     if selected is None:
-        set_metadata(c, 'state', 'examined_hypotheses_exhausted')
+        set_metadata(c, 'state', 'decision_quality_tests_exhausted' if _turnover_report(c)
+                     else 'examined_hypotheses_exhausted')
         return None
     name, request, evidence, triggers = selected
     identity = source.digest(request)
@@ -310,9 +345,10 @@ def tick(path):
             return {'state': 'worker_busy'}
         with storage(path, write=True) as c:
             history = metadata(c, 'history')
-            if not history or not history['window']:
-                return _status(c)
             with c:
+                _record_turnover_report(c)
+                if not history or not history['window']:
+                    return _status(c)
                 job = _reserve(c, history, utc())
                 if not job:
                     return _status(c)
@@ -347,12 +383,15 @@ def _status(c):
     for identity, raw in c.execute('SELECT id,body FROM lessons ORDER BY rowid'):
         lesson = json.loads(raw)
         outcomes[identity] = {k: lesson[k] for k in ('action', 'status', 'causes')}
+        grade = lesson.get('decision_quality')
+        outcomes[identity]['economic_gate_passed'] = bool(grade and grade['passed'])
     following = next(_select(c, history), None) if history and history['window'] else None
     pending = c.execute("SELECT json_extract(request,'$.action') FROM jobs WHERE status='queued'").fetchone()
     return dict(state=metadata(c, 'state'), history=history, operator_report=metadata(c, 'operator_report'),
                 imported_prior=_prior_digest(c), jobs=counts, learning_receipts=len(outcomes),
                 outcomes=outcomes, inputs=sources, validated_strategies=0,
                 next_experiment=pending[0] if pending else following[0] if following else None,
+                reported_turnover_failure=_turnover_report(c), capital_default='cash',
                 evidence='already_examined_exploratory')
 
 

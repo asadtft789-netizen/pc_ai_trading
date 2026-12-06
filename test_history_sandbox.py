@@ -77,6 +77,8 @@ class HistoricalSandboxTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.root / 'sandbox.sqlite'
+        # This suite exercises the original archived inputs without the later operator report.
+        self.enterContext(patch('history_sandbox._record_turnover_report'))
 
     def test_import_retains_every_outcome_and_informs_the_next_experiment(self):
         roots = make_exports(self.root)
