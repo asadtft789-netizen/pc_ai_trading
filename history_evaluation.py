@@ -2,9 +2,10 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from hashlib import sha256
-from math import fsum, log, sqrt
+from math import expm1, fsum, log, sqrt
 
 from history_inputs import encode
+import history_quality as quality
 
 
 VERSION = 'history-paired-fixed-v1'
@@ -18,6 +19,8 @@ DESIGNS = {
     'short_cost': dict(horizon_bars=6, comparison='same_fixed_momentum_vs_cash', stratification='cost_attribution'),
     'turnover': dict(horizon_bars=6, comparison='half_frequency_vs_same_fixed_momentum', stratification='causal_regime'),
     'regime_match': dict(horizon_bars=24, comparison='trend_gated_vs_same_fixed_momentum', stratification='causal_regime'),
+    'abstention': dict(horizon_bars=6, comparison='cash_vs_half_frequency_fixed_momentum', stratification='causal_regime'),
+    'selective': dict(horizon_bars=6, comparison='cost_buffered_trend_signal_vs_cash', stratification='causal_regime'),
 }
 
 
@@ -25,11 +28,15 @@ def month(stamp):
     return datetime.fromtimestamp(stamp, timezone.utc).strftime('%Y-%m')
 
 
-def plan(name, fingerprint, window):
-    return dict(version=VERSION, data=fingerprint, window=window, **DESIGNS[name], action=name,
-                entry='one_full_bar_after_completed_signal', cadence='dominant_regular_interval_gap_rejecting',
-                warmup_bars=WARMUP, costs_bps=[0, BASE_BPS, STRESS_BPS], minimum_episodes=MIN_EPISODES,
-                evidence='previously_examined_exploratory')
+def plan(name, fingerprint, window, *, legacy=False):
+    request = dict(version=VERSION if legacy else quality.VERSION, data=fingerprint, window=window,
+                   **DESIGNS[name], action=name,
+                   entry='one_full_bar_after_completed_signal', cadence='dominant_regular_interval_gap_rejecting',
+                   warmup_bars=WARMUP, costs_bps=[0, BASE_BPS, STRESS_BPS], minimum_episodes=MIN_EPISODES,
+                   evidence='previously_examined_exploratory')
+    if not legacy:
+        request['decision_quality'] = quality.policy()
+    return request
 
 
 def _regime(values, index, changes, squares):
@@ -68,6 +75,7 @@ def _episodes(rows, request, boundary):
         squares.append(squares[-1] + diff * diff)
         breaks.append(breaks[-1] + (timestamps[i] - timestamps[i - 1] != step))
     horizon = request['horizon_bars']
+    economic = request.get('decision_quality')
     # The decision sees the close at index i; entry uses the open at i+2.
     # Anchoring to UTC epoch makes the lattice unchanged on restarts or missing bars.
     discontinuity = 0
@@ -95,8 +103,14 @@ def _episodes(rows, request, boundary):
             candidate, control = active and (timestamps[entry] // (step * horizon)) % 2 == 0, active
         elif action == 'regime_match':
             candidate, control = active and regime == 'trend_up', active
+        elif action == 'abstention':
+            candidate, control = False, active and (timestamps[entry] // (step * horizon)) % 2 == 0
+        elif action == 'selective':
+            momentum_bps = expm1(values[index] - values[index - 12]) * 10_000
+            candidate = regime == economic['selective_regime'] and momentum_bps >= economic['selective_prior_return_bps']
         gross_bps = (rows[end][2] / rows[entry][1] - 1) * 10_000
-        yield timestamps[entry], months[entry], ('earlier' if end_of_target < boundary else 'later'), regime, candidate, control, gross_bps
+        episode = timestamps[entry], months[entry], ('earlier' if end_of_target < boundary else 'later'), regime, candidate, control, gross_bps
+        yield (*episode, tuple(rows[entry:end + 1]), step) if economic else episode
 
 
 def _metrics(episodes):
@@ -114,9 +128,15 @@ def _metrics(episodes):
 
 def evaluate(connection, request):
     """Use all complete exact-clock paths. Report costs and later behavior, even on failure."""
+    if request['version'] == quality.VERSION and request != plan(request['action'], request['data'], request['window']):
+        raise ValueError('invalid frozen historical decision-quality policy')
+    if request['version'] not in (VERSION, quality.VERSION):
+        raise ValueError('unsupported historical evaluator version')
+    economic = request.get('decision_quality') if request['version'] == quality.VERSION else None
     window = request['window']
     boundary = window['boundary']
     episodes = defaultdict(list)
+    market = defaultdict(list)
     alignment = sha256()
     skipped = []
     symbols = [symbol for symbol, in connection.execute('SELECT DISTINCT symbol FROM bars ORDER BY symbol')]
@@ -127,8 +147,10 @@ def evaluate(connection, request):
         count = 0
         for item in _episodes(rows, request, boundary):
             count += 1
-            stamp, period, half, regime, candidate, control, gross = item
+            stamp, period, half, regime, candidate, control, gross = item[:7]
             episodes[half].append(item)
+            if economic:
+                market[symbol].append(item)
             alignment.update(encode([symbol, stamp, candidate, control]).encode())
         if not count:
             skipped.append(symbol)
@@ -158,10 +180,15 @@ def evaluate(connection, request):
         causes.append('nonpositive_extension')
     status = ('inconclusive' if not sufficient else 'challenged_on_examined_extension'
               if new[str(BASE_BPS)] <= 0 or old[str(BASE_BPS)] <= 0 else 'exploratory_only')
-    return dict(status=status, causes=causes, by_half=summary,
+    result = dict(status=status, causes=causes, by_half=summary,
                 by_month={key: _metrics(values) for key, values in sorted(monthly.items())},
                 by_regime={f'{key[0]}/{key[1]}': _metrics(values) for key, values in sorted(regimes.items())},
                 symbols_without_complete_paths=skipped, decision_signature=alignment.hexdigest(),
                 uncertainty='Previously examined. Paths at each instrument are non-overlapping within a test, '
                             'but months, instruments and experiments can be dependent. Costs are fixed proxy scenarios.',
                 next_evidence='Fresh independent and explicitly registered data are needed for validation.')
+    if economic:
+        gate = quality.assess(market, economic, request['action'])
+        result.update(status=gate['status'], causes=sorted(set(causes) | set(gate['reasons'])), decision_quality=gate,
+                      paired_status=status)
+    return result

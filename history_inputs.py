@@ -41,6 +41,11 @@ def digest(value):
     return sha256(encode(value).encode()).hexdigest()
 
 
+def valid_rule(values):
+    return isinstance(values, list) and bool(values) and all(
+        type(value) in (int, str) or (type(value) is float and isfinite(value)) for value in values)
+
+
 def _require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -90,7 +95,8 @@ def layout(roots):
         archives[version] = pins
     _require(plan.get('archives') == early, 'V2 plan disagrees with the V1 archive pins')
     _require(fixed.get('months') == list(MONTHS[6:]) and
-             isinstance(fixed.get('rules'), dict) and set(fixed['rules']) == set(SYMBOLS),
+             isinstance(fixed.get('rules'), dict) and set(fixed['rules']) == set(SYMBOLS)
+             and all(valid_rule(rule) for rule in fixed['rules'].values()),
              'V3 plan does not identify both fixed rules on the July–December extension')
     for version, name, field, target_version, target_name in (
         ('V2', 'plan.json', 'prior_manifest_sha256', 'V1', 'manifest.json'),
@@ -174,8 +180,7 @@ def monthly(path, version):
             _require(len(text) <= 32 * 1024, f'trial row exceeds its byte limit at {version}/{number}')
             row = json.loads(text)
             _require(isinstance(row, dict) and row.get('symbol') in SYMBOLS and row.get('month') in allowed
-                     and isinstance(row.get('rule'), list) and bool(row['rule'])
-                     and all(type(value) is int for value in row['rule'])
+                     and valid_rule(row.get('rule'))
                      and all(key in row and (row[key] is None or (type(row[key]) in (int, float) and isfinite(row[key])))
                              for key in ('gross_sum', 'net_sum', 'stressed_sum')),
                      f'invalid monthly trial at {version}/{number}')
@@ -184,7 +189,7 @@ def monthly(path, version):
 
 def summaries(path):
     rows, _ = _document(path)
-    _require(isinstance(rows, list) and all(isinstance(row, dict) and isinstance(row.get('rule'), list)
+    _require(isinstance(rows, list) and all(isinstance(row, dict) and valid_rule(row.get('rule'))
                                             for row in rows), f'invalid aggregate rule export {path.name}')
     yield from rows
 

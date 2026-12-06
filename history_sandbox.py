@@ -5,11 +5,14 @@ from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 
 import history_evaluation as evaluator
 import history_inputs as source
+import history_quality as quality
 
 
 APP_ID = 0x50485331
@@ -28,10 +31,16 @@ HYPOTHESES = {
         'Does restricting the same signal to half the scheduled entries reduce cost erosion on the same paths?'),
     'regime_match': ('A completed paired diagnostic measured temporal or regime disagreement.',
         'Does a fixed causal trend gate change the earlier/later comparison relative to that same signal?'),
+    'abstention': ('The turnover run ended at $1.51 on $10,000 after 20 bps costs, a loss of $9,998.49.',
+        'How much capital does cash preserve compared with the same half-frequency opportunity set?'),
+    'selective': ('Cash is the default when the turnover experiment establishes no economic edge.',
+        'Does a predeclared momentum buffer and causal trend gate produce absolute net gains after costs?'),
 }
 SEED = dict(origin='operator_reported_previous_exploration', unique_bars=210_240, monthly_evaluations=1452,
             validated_strategies=0, short='failed_after_costs',
             longer='exploratory_improvement_failed_fixed_rule_temporal_extension')
+TURNOVER_REPORT_ID = source.digest(quality.REPORTED_TURNOVER)
+SUPERSEDED_TURNOVER_REPORT_ID = quality.REPORTED_TURNOVER['supersedes']
 SCHEMA = """
 CREATE TABLE meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
 CREATE TABLE artifacts(id TEXT PRIMARY KEY,lab TEXT NOT NULL,path TEXT NOT NULL,sha TEXT,state TEXT NOT NULL,
@@ -65,6 +74,20 @@ def metadata(c, key):
     return json.loads(row[0]) if row else None
 
 
+def _turnover_report(c):
+    row = c.execute('SELECT body FROM prior WHERE id=?', (TURNOVER_REPORT_ID,)).fetchone()
+    if row is None:
+        return None
+    if row[0] != source.encode(quality.REPORTED_TURNOVER):
+        raise ValueError('reported turnover memory does not match its identity')
+    return json.loads(row[0])
+
+
+def _record_turnover_report(c):
+    c.execute('INSERT OR IGNORE INTO prior VALUES(?,?)', (TURNOVER_REPORT_ID, source.encode(quality.REPORTED_TURNOVER)))
+    return _turnover_report(c)
+
+
 @contextmanager
 def storage(path, *, write=False, create=False):
     path = path.absolute()
@@ -91,6 +114,29 @@ def storage(path, *, write=False, create=False):
         if not write and not create:
             c.execute('PRAGMA query_only=ON')
         yield c
+
+
+def backup(path, destination):
+    """Publish a checked SQLite snapshot to a vacant path before an upgrade."""
+    destination = destination.absolute()
+    if destination.exists() or destination.is_symlink():
+        raise ValueError('sandbox backups need a vacant path')
+    with storage(path) as c, TemporaryDirectory(dir=destination.parent) as work:
+        staged = Path(work) / 'backup.sqlite'
+        with closing(sqlite3.connect(staged)) as copy:
+            c.backup(copy, pages=256)
+            if copy.execute('PRAGMA application_id').fetchone()[0] != APP_ID or copy.execute('PRAGMA quick_check').fetchone() != ('ok',):
+                raise ValueError('sandbox backup verification failed')
+        staged.chmod(0o600)
+        with staged.open('rb') as snapshot:
+            os.fsync(snapshot.fileno())
+        os.link(staged, destination)
+        fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return {'backup': str(destination)}
 
 
 def _artifact(c, version, name, checksum, state, bars=0, trials=0):
@@ -148,7 +194,7 @@ def _ingest(c, roots):
         artifact = source.digest([version, path.name, checksum])
         count = 0
         for count, row in enumerate(source.monthly(path, version), start=1):
-            if version == 'V3' and row['rule'] != fixed[row['symbol']]:
+            if version == 'V3' and source.encode(row['rule']) != source.encode(fixed[row['symbol']]):
                 raise ValueError('V3 trial differs from its frozen symbol rule')
             _record(c, row, artifact, count, 'monthly_trial')
         if not count or source.hash_file(path) != checksum:
@@ -197,6 +243,7 @@ def initialize(path, roots):
                                         scope='already_examined_exploratory', sealed_at=utc()))
         set_metadata(c, 'operator_report', SEED)
         set_metadata(c, 'archived_findings', _archived_findings(c, documents))
+        _record_turnover_report(c)
         set_metadata(c, 'state', 'ready' if window else 'waiting_for_compatible_chronological_data')
         return _status(c)
 
@@ -228,7 +275,7 @@ def _archived_findings(c, documents):
         if gross is not None and net is not None and gross > 0 >= net:
             cost.add(identity)
         symbol = row['symbol']
-        if version in ('V2', 'V3') and row['rule'] == fixed['rules'][symbol] and net is not None:
+        if version in ('V2', 'V3') and source.encode(row['rule']) == source.encode(fixed['rules'][symbol]) and net is not None:
             series.setdefault((symbol, version), {}).setdefault(row['month'], []).append((identity, net))
 
     if matched_costs:
@@ -247,6 +294,19 @@ def _archived_findings(c, documents):
 
 
 def _select(c, history):
+    if _turnover_report(c) is not None:
+        abstention = evaluator.plan('abstention', history['fingerprint'], history['window'])
+        baseline_id = source.digest(abstention)
+        baseline = c.execute('SELECT status FROM jobs WHERE id=?', (baseline_id,)).fetchone()
+        if baseline is None:
+            yield 'abstention', abstention, TURNOVER_REPORT_ID, ['cash_hurdle_not_met', 'capital_floor_breached']
+        elif baseline[0] == 'completed':
+            retained = c.execute('SELECT body FROM lessons WHERE id=?', (baseline_id,)).fetchone()
+            if retained and json.loads(retained[0])['status'] == 'cash_preserved':
+                selective = evaluator.plan('selective', history['fingerprint'], history['window'])
+                if not c.execute('SELECT 1 FROM jobs WHERE id=?', (source.digest(selective),)).fetchone():
+                    yield 'selective', selective, baseline_id, ['cash_preserved']
+        return
     archived = metadata(c, 'archived_findings') or {}
     options = []
     for name, cause in (('temporal_regimes', 'temporal_reversal'), ('short_cost', 'cost_erosion')):
@@ -281,7 +341,8 @@ def _reserve(c, history, now):
         return None
     selected = next(_select(c, history), None)
     if selected is None:
-        set_metadata(c, 'state', 'examined_hypotheses_exhausted')
+        set_metadata(c, 'state', 'decision_quality_tests_exhausted' if _turnover_report(c)
+                     else 'examined_hypotheses_exhausted')
         return None
     name, request, evidence, triggers = selected
     identity = source.digest(request)
@@ -310,9 +371,10 @@ def tick(path):
             return {'state': 'worker_busy'}
         with storage(path, write=True) as c:
             history = metadata(c, 'history')
-            if not history or not history['window']:
-                return _status(c)
             with c:
+                _record_turnover_report(c)
+                if not history or not history['window']:
+                    return _status(c)
                 job = _reserve(c, history, utc())
                 if not job:
                     return _status(c)
@@ -347,19 +409,29 @@ def _status(c):
     for identity, raw in c.execute('SELECT id,body FROM lessons ORDER BY rowid'):
         lesson = json.loads(raw)
         outcomes[identity] = {k: lesson[k] for k in ('action', 'status', 'causes')}
+        grade = lesson.get('decision_quality')
+        outcomes[identity]['economic_gate_passed'] = bool(grade and grade['passed'])
     following = next(_select(c, history), None) if history and history['window'] else None
     pending = c.execute("SELECT json_extract(request,'$.action') FROM jobs WHERE status='queued'").fetchone()
+    report = _turnover_report(c)
+    previous = c.execute('SELECT 1 FROM prior WHERE id=?', (SUPERSEDED_TURNOVER_REPORT_ID,)).fetchone()
+    correction = dict(status='corrected' if report else 'correction_pending',
+                      current_evidence_id=TURNOVER_REPORT_ID if report else None,
+                      superseded_evidence_id=SUPERSEDED_TURNOVER_REPORT_ID,
+                      superseded_record_retained=previous is not None)
     return dict(state=metadata(c, 'state'), history=history, operator_report=metadata(c, 'operator_report'),
                 imported_prior=_prior_digest(c), jobs=counts, learning_receipts=len(outcomes),
                 outcomes=outcomes, inputs=sources, validated_strategies=0,
                 next_experiment=pending[0] if pending else following[0] if following else None,
+                reported_turnover_failure=report, turnover_correction=correction, capital_default='cash',
                 evidence='already_examined_exploratory')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('init', 'tick', 'status', 'report', 'inventory'))
+    parser.add_argument('operation', choices=('init', 'tick', 'status', 'report', 'inventory', 'correct-turnover', 'backup'))
     parser.add_argument('ledger', type=Path, nargs='?')
+    parser.add_argument('--destination', type=Path, help='vacant destination for backup')
     args = parser.parse_args()
     roots = {version: Path(path) for version, path in source.LABS.items()}
     try:
@@ -371,6 +443,13 @@ def main():
             result = initialize(args.ledger, roots)
         elif args.operation == 'tick':
             result = tick(args.ledger)
+        elif args.operation == 'backup':
+            if args.destination is None:
+                parser.error('backup needs --destination')
+            result = backup(args.ledger, args.destination)
+        elif args.operation == 'correct-turnover':
+            with storage(args.ledger, write=True) as c, c:
+                result = _record_turnover_report(c)
         else:
             with storage(args.ledger) as c:
                 result = _status(c)
