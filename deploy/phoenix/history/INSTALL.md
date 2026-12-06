@@ -1,6 +1,6 @@
 # Historical research sandbox
 
-This service uses the completed V1, V2 and V3 lab directories on Server 2. It runs as `phoenix-history` with a private ledger under `/var/lib/phoenix-history-sandbox`. The systemd service has a private network namespace, a 192 MiB memory ceiling, 25% of one CPU and one worker at a time. Its timer can finish at most four uniquely registered diagnostics per day. The signed December 14–16 campaign, broker and collector stores are outside its authority. The importer rejects bars at or after December 14, 2026 UTC.
+This service uses the completed V1, V2 and V3 lab directories on Server 2. It runs as `phoenix-history` with a private ledger under `/var/lib/phoenix-history-sandbox`. The systemd service has a private network namespace, a 192 MiB memory ceiling, 25% of one CPU and one worker at a time. The examined archive remains frozen. The original historical importer rejects bars at or after December 14, 2026 UTC. The signed December 14–16 campaign, broker and collector stores are outside the service's authority.
 
 ## Termux
 
@@ -11,6 +11,8 @@ Use the corrected pinned Termux command once the deployment hold is lifted. The 
 On an existing installation the upgrade waits for any active sandbox job to finish and saves a verified SQLite backup under `/var/lib/phoenix-history-sandbox/backups`. V2.4 appends the operator-reported benchmark and freezes the examined 2025 queue. The sandbox keeps existing requests, predictions, results and lessons. The new launcher is applied through a service drop-in. The installer resumes the timer only if it was active before the upgrade. A paused timer stays paused. Research uses NumPy already in the pinned Python environment.
 
 V2.4 reads any surviving V2.3 forecasts for diagnostics and has a separate prospective registration for event-based research. See [Alpha research](ALPHA_RESEARCH.md) for the benchmark, source approval, packet contract and bounded evaluation.
+
+V2.4.1 stages a separate worker for up to 10,000 registered development hypotheses per campaign. The existing timer drives it only after a reviewed development packet and campaign are registered. See [Alpha discovery](ALPHA_DISCOVERY.md) for its evidence contract and limits.
 
 ## Evidence and scheduling
 
