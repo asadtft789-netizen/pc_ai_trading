@@ -8,7 +8,9 @@ Use the existing verified Server 2 SSH host key and operator login. The Termux d
 
 Use the corrected pinned Termux command once the deployment hold is lifted. The bootstrap script and Git archive have separate SHA-256 pins. The previous release at `2cd5cf7cf6876183e0323eca94b3ad22e88fec7f` is withdrawn. A new installation verifies the lab files and custody links and stages the timer paused.
 
-On an existing installation the upgrade waits for any active sandbox job to finish, saves a verified SQLite backup under `/var/lib/phoenix-history-sandbox/backups`, and pins the retained 2025 archive for V2.3. It keeps the existing scheduler, registrations, results and lessons. The upgrade can record the turnover correction and create the forecast tables without evaluating any model. The new launcher is applied through a service drop-in. The installer resumes the timer only if it was active before the upgrade. A paused timer stays paused. V2.3 uses NumPy already in the pinned Python environment.
+On an existing installation the upgrade waits for any active sandbox job to finish and saves a verified SQLite backup under `/var/lib/phoenix-history-sandbox/backups`. V2.4 appends the operator-reported benchmark and freezes the examined 2025 queue. The sandbox keeps existing requests, predictions, results and lessons. The new launcher is applied through a service drop-in. The installer resumes the timer only if it was active before the upgrade. A paused timer stays paused. Research uses NumPy already in the pinned Python environment.
+
+V2.4 reads any surviving V2.3 forecasts for diagnostics and has a separate prospective registration for event-based research. See [Alpha research](ALPHA_RESEARCH.md) for the benchmark, source approval, packet contract and bounded evaluation.
 
 ## Evidence and scheduling
 

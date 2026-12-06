@@ -107,7 +107,7 @@ if [[ $preexisting == 1 ]]; then
     fi
 fi
 runuser -u "$user" -- /usr/bin/env "$py" -B "$app/history_sandbox.py" correct-turnover "$ledger"
-runuser -u "$user" -- /usr/bin/env "$py" -B "$app/history_sandbox.py" enable-opportunities "$ledger"
+runuser -u "$user" -- /usr/bin/env "$py" -B "$app/history_sandbox.py" record-v23-benchmark "$ledger"
 
 if [[ -f $service ]]; then
     install -d -o root -g root -m 0755 "$dropins"
