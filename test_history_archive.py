@@ -1,5 +1,6 @@
 """Development archive workflow with synthetic bars and real detached test signatures."""
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -97,7 +98,7 @@ class HistoricalArchiveTests(unittest.TestCase):
                                'written_data_grant', sha256(GRANT).hexdigest(), sha256(TERMS).hexdigest())
         with self.assertRaisesRegex(ValueError, 'overlaps frozen'):
             archive.validate_plan(old)
-        with patch('history_archive.fetch') as fetch:
+        with patch('history_archive.request.build_opener') as fetch:
             grant = self.root / 'grant'
             grant.write_bytes(GRANT)
             with self.assertRaisesRegex(ValueError, 'signature'):
@@ -114,7 +115,7 @@ class HistoricalArchiveTests(unittest.TestCase):
             with prospective.store(self.validation) as connection, connection:
                 connection.execute('INSERT INTO registrations VALUES(?,?,?,?,?)',
                                    ('protected-fixture', START + archive.DAY, START + 2 * archive.DAY, 0, '{}'))
-            with self.assertRaisesRegex(ValueError, 'prospective reservation'):
+            with self.assertRaisesRegex(ValueError, 'on HOLD without a canonical'):
                 archive.acquire(self.plan, signature, grant, self.root / 'reserved')
             fetch.assert_not_called()
 
@@ -126,14 +127,17 @@ class HistoricalArchiveTests(unittest.TestCase):
         grant = self.root / 'grant'
         grant.write_bytes(GRANT)
 
-        def fetch(url, path, limit):
+        def fetch(url, timeout):
             content = TERMS if url == archive.TERMS_URL else (fixture / url.rsplit('/', 1)[1]).read_bytes()
-            self.assertLessEqual(len(content), limit)
-            path.write_bytes(content)
-            return sha256(content).hexdigest(), len(content)
+            response = BytesIO(content)
+            response.status = 200
+            return response
 
-        with patch('history_archive.fetch', side_effect=fetch):
-            archive.acquire(self.plan, signature, grant, source)
+        with patch('history_archive.request.build_opener') as opener, patch(
+                'history_owner_research.download_admission', side_effect=lambda plan, path, identity:
+                inputs.protection(plan, plan['stop'])):
+            opener.return_value.open.side_effect = fetch
+            archive.download_authorized(self.plan, grant, source, acquisition='a' * 64)
         review = archive.normalize(self.plan, signature, source, output, 'test-review')
         self.assertEqual(review['coverage']['all']['BTCUSDT'], {'expected': 97344, 'present': 97343})
         self.assertEqual(review['coverage']['all']['ETHUSDT'], {'expected': 97344, 'present': 97344})

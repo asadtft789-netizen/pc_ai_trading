@@ -5,6 +5,7 @@ import json
 import history_discovery_search as search
 import history_forecast as stats
 import history_owner_risk as protection
+import history_owner_verdict as adaptive
 import history_quality as quality
 from history_features import DAY, SPAN, np
 from history_inputs import SYMBOLS, digest
@@ -146,10 +147,10 @@ def assess(connection, dataset, terms, fit, future, cutoff, calendar, family):
                 decision_signature=digest([[row[0], row[1]] for row in records if row[5]]),
                 fixed_exposure_proxy=True, authority='none', scope='owner_supervised_development_exploratory')
     overlay, receipts = protection.replay((row[:5] for row in rows), set(chosen.values()), stop)
+    verdict = adaptive.assess(rows, receipts, overlay, simple, baseline, estimate, calendar, covered,
+                              family, comparisons_per_slot)
     for clock, symbol, receipt in comparisons:
         if (clock, symbol) in receipts:
             receipt['risk_replay'] = receipts[clock, symbol]
-    body.update(fixed_gate_status=status, risk_replay=overlay)
-    if status == 'development_candidate' and overlay['state'] == 'halted':
-        body['status'] = 'inconclusive' if overlay['fixed_unresolved'] else 'rejected'
+    body.update(fixed_gate_status=status, risk_replay=overlay, adaptive_verdict=verdict)
     return body, records, comparisons

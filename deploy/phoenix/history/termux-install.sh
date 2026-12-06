@@ -34,16 +34,32 @@ work=$(mktemp -d "$root/.release.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cat > "$work/release.tar.gz"
 printf '%s  %s\n' "$pin" "$work/release.tar.gz" | sha256sum -c -
+mkdir "$work/tree" "$work/stage"
+tar -xzf "$work/release.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$work/tree"
+install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines,owner_risk,owner_verdict}.py "$work/stage/"
+install -m 0644 "$work/tree"/deploy/phoenix/history/{server-install.sh,phoenix-history-sandbox.service,phoenix-history-sandbox.timer} \
+    "$work/stage/"
+printf '%s\n' "$pin" > "$work/stage/archive.sha256"
+expected=("$work/stage/"*)
 if [[ ! -e $app && ! -L $app ]]; then
-    mkdir "$work/tree" "$work/stage"
-    tar -xzf "$work/release.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$work/tree"
-    install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines,owner_risk}.py "$work/stage/"
-    install -m 0644 "$work/tree"/deploy/phoenix/history/{server-install.sh,phoenix-history-sandbox.service,phoenix-history-sandbox.timer} \
-        "$work/stage/"
-    printf '%s\n' "$pin" > "$work/stage/archive.sha256"
     mv -T "$work/stage" "$app"
+else
+    [[ ! -L $app && -d $app && $(stat -c '%u:%g:%a' "$app") == 0:0:755 ]]
+    shopt -s dotglob nullglob
+    observed=("$app/"*)
+    if [[ ${#observed[@]} != ${#expected[@]} ]]; then
+        printf '%s\n' 'Existing release has a different file inventory. Installer was not run.' >&2
+        exit 2
+    fi
+    for reference in "${expected[@]}"; do
+        installed=$app/${reference##*/}
+        if [[ -L $installed || ! -f $installed || $(stat -c '%u:%g:%a:%h' "$installed") != 0:0:644:1 ]] ||
+            ! cmp -s -- "$reference" "$installed"; then
+            printf 'Existing release file failed verification %s\n' "${installed##*/}" >&2
+            exit 2
+        fi
+    done
 fi
-[[ ! -L $app && $(stat -c '%u:%g:%a' "$app") == 0:0:755 && $(cat "$app/archive.sha256") == "$pin" ]]
 bash "$app/server-install.sh" "$app" "$py"
 REMOTE
 )

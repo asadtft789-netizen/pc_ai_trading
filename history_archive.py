@@ -159,23 +159,6 @@ class _NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def fetch(url, path, limit):
-    opener = request.build_opener(_NoRedirect)
-    hasher, length = sha256(), 0
-    with opener.open(url, timeout=20) as response, path.open('xb') as output:
-        if response.status != 200:
-            raise ValueError('unexpected archive response')
-        while chunk := response.read(64 * 1024):
-            length += len(chunk)
-            if length > limit:
-                raise ValueError('archive download exceeds its bound')
-            hasher.update(chunk)
-            output.write(chunk)
-    if not length:
-        raise ValueError('empty archive response')
-    return hasher.hexdigest(), length
-
-
 def _checksum(raw, name):
     fields = raw.decode('ascii').split()
     if len(fields) != 2 or fields[1].lstrip('*') != name or not development._pin(fields[0]):
@@ -188,11 +171,30 @@ def acquire(plan, signature, rights_evidence, destination):
     download_authorized(plan, rights_evidence, destination)
 
 
-def download_authorized(plan, rights_evidence, destination, *, binding=None):
+def download_authorized(plan, rights_evidence, destination, *, acquisition=None):
+    from history_owner_research import download_admission
+
     validate_plan(plan)
     if sha256(_bytes(rights_evidence, 1 << 20)).hexdigest() != plan['rights_evidence_sha256']:
         raise ValueError('retained rights evidence differs from the signed acquisition plan')
-    with development.protection(plan, plan['stop'], binding):
+    with download_admission(plan, destination, acquisition):
+        opener = request.build_opener(_NoRedirect)
+
+        def fetch(url, path, limit):
+            hasher, length = sha256(), 0
+            with opener.open(url, timeout=20) as response, path.open('xb') as output:
+                if response.status != 200:
+                    raise ValueError('unexpected archive response')
+                while chunk := response.read(64 * 1024):
+                    length += len(chunk)
+                    if length > limit:
+                        raise ValueError('archive download exceeds its bound')
+                    hasher.update(chunk)
+                    output.write(chunk)
+            if not length:
+                raise ValueError('empty archive response')
+            return hasher.hexdigest(), length
+
         # Publish only a complete custody directory. No model scoring has happened.
         if destination.exists() or destination.is_symlink():
             raise ValueError('choose a fresh private archive destination')
