@@ -37,6 +37,7 @@ KEYS = {
     'receipts': [('acquisition',), ('dataset_packet',)],
 }
 RECORD = re.compile(r'([0-9]{12})\.(intent|head)\.json')
+PREPARED_RESEARCH_OPERATIONS = {'adaptive_screen_learning', 'adaptive_assessment_reserve', 'adaptive_assessment_finalize'}
 
 
 class Hold(ValueError):
@@ -104,7 +105,7 @@ def runtime():
     base = Path(__file__).resolve().parent
     evaluator = [[name, sha256((base / name).read_bytes()).hexdigest()] for name in
                  ('history_owner_integrity.py', 'history_owner_recovery.py', 'history_owner_research.py',
-                  'history_owner_baselines.py', 'history_archive.py', 'history_archive_campaign.py')]
+                  'history_owner_baselines.py', 'history_owner_risk.py', 'history_archive.py', 'history_archive_campaign.py')]
     with sqlite3.connect(':memory:') as connection:
         options = sorted(row[0] for row in connection.execute('PRAGMA compile_options'))
     return dict(profile=PROFILE, python=sys.version, executable_sha256=python_sha, platform=platform.platform(),
@@ -147,7 +148,7 @@ class Witness:
             raise Hold('external checkpoint is bound to a different registry or position')
         return body
 
-    def head(self):
+    def head(self, *, inspect_prepared=False):
         records = {}
         for path in self.directory.iterdir():
             if path.name == '.lock':
@@ -158,12 +159,18 @@ class Witness:
             seq, kind = int(match[1]), match[2]
             records.setdefault(seq, set()).add(kind)
         if not records:
-            return None
+            return (None, None) if inspect_prepared else None
         if max(records) >= 100_000 or sorted(records) != list(range(len(records))):
             raise Hold('external checkpoint sequence is incomplete')
         previous = None
         for seq in range(len(records)):
             kinds = records[seq]
+            if inspect_prepared and seq and seq == len(records) - 1 and kinds == {'intent'}:
+                intent = self._record(seq, 'intent')
+                if (intent.get('operation') in PREPARED_RESEARCH_OPERATIONS and intent.get('previous') == digest(previous)
+                        and re.fullmatch('[a-f0-9]{64}', str(intent.get('expected_state', '')))
+                        and intent['expected_state'] != previous['state']):
+                    return previous, intent
             if kinds != ({'head'} if seq == 0 else {'head', 'intent'}):
                 raise Hold('external checkpoint has an unresolved transaction intent')
             body = self._record(seq, 'head')
@@ -173,8 +180,10 @@ class Witness:
                 intent = self._record(seq, 'intent')
                 if intent.get('previous') != body['previous'] or body.get('intent') != digest(intent):
                     raise Hold('external commit does not match its retained intent')
+                if 'expected_state' in intent and body.get('state') != intent['expected_state']:
+                    raise Hold('external commit differs from the prepared projection')
             previous = body
-        return previous
+        return (previous, None) if inspect_prepared else previous
 
     def _append(self, sequence, kind, **payload):
         body = dict(payload, registry=self.registry, sequence=sequence, kind=kind)
@@ -201,6 +210,41 @@ class Witness:
         if not head or head.get('state') != state:
             raise Hold('registry differs from externally retained authenticated checkpoint')
         return head
+
+    def recover_committed(self, connection):
+        prior, pending = self.head(inspect_prepared=True)
+        if pending is None:
+            if not prior or prior['state'] != projection(connection):
+                raise Hold('registry differs from externally retained authenticated checkpoint')
+            return
+        connection.execute('PRAGMA locking_mode=EXCLUSIVE')
+        with connection:
+            connection.execute('BEGIN EXCLUSIVE')
+            if projection(connection, check=True) != pending['expected_state']:
+                raise Hold('prepared research commit cannot be proven; restore or rollback requires review')
+            self._append(pending['sequence'], 'head', previous=digest(prior), intent=digest(pending),
+                         state=pending['expected_state'])
+
+    def atomic_research(self, connection, operation, identity, callback):
+        """Publish the exact prospective projection before committing one research transaction."""
+        if operation not in PREPARED_RESEARCH_OPERATIONS:
+            raise Hold('unsupported prepared research operation')
+        connection.execute('PRAGMA locking_mode=EXCLUSIVE')
+        with connection:
+            connection.execute('BEGIN EXCLUSIVE')
+            current = self.verify(projection(connection))
+            sequence = current['sequence'] + 1
+            if sequence >= 100_000:
+                raise Hold('external witness capacity needs owner maintenance')
+            result = callback()
+            expected = projection(connection)
+            if expected == current['state']:
+                raise Hold('research callback did not produce a distinct checkpoint')
+            previous = digest(current)
+            intent = self._append(sequence, 'intent', previous=previous, operation=operation, identity=identity,
+                                  expected_state=expected)
+        self._append(sequence, 'head', previous=previous, intent=digest(intent), state=expected)
+        return result
 
     def change(self, connection, operation, identity, callback):
         # Retain SQLite's exclusive lock across the callback's transactions and

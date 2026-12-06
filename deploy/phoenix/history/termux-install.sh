@@ -37,7 +37,7 @@ printf '%s  %s\n' "$pin" "$work/release.tar.gz" | sha256sum -c -
 if [[ ! -e $app && ! -L $app ]]; then
     mkdir "$work/tree" "$work/stage"
     tar -xzf "$work/release.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$work/tree"
-    install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines}.py "$work/stage/"
+    install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines,owner_risk}.py "$work/stage/"
     install -m 0644 "$work/tree"/deploy/phoenix/history/{server-install.sh,phoenix-history-sandbox.service,phoenix-history-sandbox.timer} \
         "$work/stage/"
     printf '%s\n' "$pin" > "$work/stage/archive.sha256"

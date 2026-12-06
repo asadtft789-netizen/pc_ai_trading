@@ -358,7 +358,7 @@ def _learning_for(connection, first):
             combined[name].update(counts)
             promoted = counts.get('screen_pass', 0) + counts.get('predictive_support', 0)
             weak = sum(counts.get(status, 0) for status in
-                       ('weak', 'unstable', 'cost_erosion', 'predictive_weakness', 'sparse'))
+                       ('weak', 'unstable', 'cost_erosion', 'predictive_weakness', 'sparse', 'risk_deterioration'))
             # A large search contributes at most one vote per mechanism and cohort.
             direction[name].append((promoted - weak) / (promoted + weak + 12))
 
@@ -368,10 +368,11 @@ def _learning_for(connection, first):
                 mechanisms={name: dict(counts) for name, counts in sorted(combined.items())})
 
 
-def _seal_learning(connection, campaign, dataset, stop):
+def _seal_learning(connection, campaign, dataset, screen_stop, stop):
     import history_discovery_search as search
+    import history_owner_risk as risk
     from history_features import np
-    from history_owner_baselines import priors
+    from history_owner_baselines import choices, priors
 
     outcomes = defaultdict(Counter)
     for terms, status in connection.execute('''SELECT h.terms,s.status FROM hypotheses h JOIN screens s ON s.hypothesis=h.id
@@ -380,23 +381,37 @@ def _seal_learning(connection, campaign, dataset, stop):
             outcomes[tag][status] += 1
     fit, screen = (search.panel(connection, dataset, phase) for phase in ('fit', 'screen'))
     cutoff, unconditional = search.thresholds(fit), priors(fit)
+    screen_rows = connection.execute('''SELECT decision,symbol,entry,settled,actual FROM observations
+        WHERE dataset=? AND phase='screen' ORDER BY decision,symbol''', (dataset,)).fetchall()
+    interventions = {}
     # Assessment rows and experiment results are deliberately outside this projection.
     for row in engine._rank(connection, campaign, 'screen_pass', limit=32):
-        mask = search.select(row['terms'], screen, cutoff) & np.isfinite(screen.actual)
+        active = search.select(row['terms'], screen, cutoff)
+        mask = active & np.isfinite(screen.actual)
         if mask.any():
-            predicted, _, _ = search._fit_signal(fit, search.select(row['terms'], fit, cutoff))
+            predicted, _, stress_probability = search._fit_signal(fit, search.select(row['terms'], fit, cutoff))
             actual = screen.actual[mask]
             control = np.asarray([unconditional[symbol]['gross'] for symbol, keep in zip(screen.symbols, mask, strict=True) if keep])
             improves = bool(((actual - predicted)**2).mean() < ((actual - control)**2).mean())
+            eligible = set(choices(active, screen, predicted, stress_probability).values())
+            overlay, _ = risk.replay(screen_rows, eligible, screen_stop)
+            interventions[row['id']] = overlay
+            transitions = {event['transition'] for event in overlay['events']}
             for tag in {inputs.MECHANISMS[term[0]] for term in row['terms']}:
                 outcomes[tag]['predictive_support' if improves else 'predictive_weakness'] += 1
-    with connection:
-        connection.execute('INSERT INTO learning VALUES(?,?,?)',
-                           (campaign, stop, encode(dict(scope='fit_and_screen_only',
-                            mechanisms={key: dict(value) for key, value in outcomes.items()}))))
+                if transitions & {'pause', 'hold_settled_capital'}:
+                    outcomes[tag]['risk_deterioration'] += 1
+                if 'hold_missing_settlement' in transitions:
+                    outcomes[tag]['risk_data_gap'] += 1
+                if 'resume' in transitions:
+                    outcomes[tag]['risk_recovery_observed'] += 1
+    connection.execute('INSERT INTO learning VALUES(?,?,?)',
+                       (campaign, stop, encode(dict(scope='fit_and_screen_only',
+                        mechanisms={key: dict(value) for key, value in outcomes.items()},
+                        screen_risk=interventions))))
 
 
-def _assess(connection, campaign, dataset, splits, family):
+def _assess(connection, witness, campaign, dataset, splits, family):
     import history_discovery_search as search
     import history_owner_baselines as benchmarks
 
@@ -404,21 +419,28 @@ def _assess(connection, campaign, dataset, splits, family):
         WHERE f.campaign=? AND NOT EXISTS (SELECT 1 FROM experiments WHERE hypothesis=f.hypothesis)
         ORDER BY f.slot LIMIT 1''', (campaign,)).fetchone()
     if waiting is None:
-        with connection:
+        def finish_campaign():
             connection.execute('INSERT INTO stops VALUES(?,?)', (campaign, 'frozen_assessment_complete'))
+        witness.atomic_research(connection, 'adaptive_assessment_finalize', campaign, finish_campaign)
         return 'frozen_assessment_complete'
     identity, terms = waiting
-    with connection:
-        attempts = engine._count(connection, 'SELECT count(*) FROM assessment_attempts WHERE hypothesis=?', (identity,))
-        if attempts >= engine.MAX_ATTEMPTS:
+    attempts = engine._count(connection, 'SELECT count(*) FROM assessment_attempts WHERE hypothesis=?', (identity,))
+    if attempts >= engine.MAX_ATTEMPTS:
+        def exhaust_attempts():
             body = dict(status='attempt_limit', authority='none')
             connection.execute('INSERT INTO experiments VALUES(?,?,?,?,?)',
                                (identity, campaign, body['status'], None, encode(body)))
-            return 'assessment_attempt_limit'
+        witness.atomic_research(connection, 'adaptive_assessment_finalize', identity, exhaust_attempts)
+        return 'assessment_attempt_limit'
+
+    def reserve_attempt():
         connection.execute('INSERT INTO assessment_attempts VALUES(?,?)', (identity, attempts + 1))
         if not connection.execute("SELECT 1 FROM exposures WHERE role='development_assessment_consumed' AND source=?",
                                   (campaign,)).fetchone():
             _mark_exposure(connection, *splits['assessment'], 'development_assessment_consumed', campaign)
+
+    # Charge the attempt and reserve the assessment before reading any outcome.
+    witness.atomic_research(connection, 'adaptive_assessment_reserve', identity, reserve_attempt)
     fit, later = (search.panel(connection, dataset, phase) for phase in ('fit', 'assessment'))
     body, predictions, comparisons = benchmarks.assess(connection, dataset, json.loads(terms), fit, later,
                                                         search.thresholds(fit), splits['assessment'], family)
@@ -427,13 +449,14 @@ def _assess(connection, campaign, dataset, splits, family):
                                   (campaign, signature)).fetchone()
     if duplicate:
         body.update(status='duplicate_decisions', duplicate_of=duplicate[0])
-    with connection:
+    def commit_evidence():
         connection.execute('INSERT INTO experiments VALUES(?,?,?,?,?)',
                            (identity, campaign, body['status'], signature, encode(body)))
         connection.executemany('INSERT INTO predictions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                ((identity, *row) for row in predictions))
         connection.executemany('INSERT INTO comparisons VALUES(?,?,?,?)',
                                ((identity, clock, symbol, encode(value)) for clock, symbol, value in comparisons))
+    witness.atomic_research(connection, 'adaptive_assessment_finalize', identity, commit_evidence)
     return 'finalist_assessed'
 
 
@@ -441,7 +464,7 @@ def work(site, signers, witness):
     with _locks(witness), engine.store(REGISTRY) as connection:
         _bound(connection, site)
         _open_release(connection, site, signers)
-        witness.verify(integrity.projection(connection))
+        witness.recover_committed(connection)
         job = connection.execute('''SELECT id,dataset,hypothesis_limit,family,implementation FROM campaigns
             WHERE NOT EXISTS (SELECT 1 FROM stops WHERE campaign=campaigns.id) ORDER BY rowid LIMIT 1''').fetchone()
         if not job:
@@ -456,16 +479,25 @@ def work(site, signers, witness):
         splits = inputs.calendar(plan['start'])
 
         def advance():
-            if connection.execute('SELECT 1 FROM slates WHERE campaign=?', (campaign,)).fetchone():
-                return _assess(connection, campaign, dataset, splits, family)
             batch = legacy._reserve(connection, campaign, limit, family, json.loads(context)['priority'])
             if batch is not None:
                 return engine._screen(connection, campaign, dataset, batch, sum(splits['screen']) // 2)
-            _seal_learning(connection, campaign, dataset, plan['stop'])
             return 'assessment_slate_frozen'
 
+        def preserve_screen_learning():
+            if not connection.execute('SELECT 1 FROM learning WHERE campaign=?', (campaign,)).fetchone():
+                witness.atomic_research(connection, 'adaptive_screen_learning', campaign,
+                                        lambda: _seal_learning(connection, campaign, dataset,
+                                                               splits['screen'][1], plan['stop']))
+
         with _protection(site, plan, binding):
-            state = witness.change(connection, 'campaign_step', campaign, advance)
+            if connection.execute('SELECT 1 FROM slates WHERE campaign=?', (campaign,)).fetchone():
+                preserve_screen_learning()
+                state = _assess(connection, witness, campaign, dataset, splits, family)
+            else:
+                state = witness.change(connection, 'campaign_step', campaign, advance)
+                if state == 'assessment_slate_frozen':
+                    preserve_screen_learning()
         return dict(state=state, campaign=campaign, profile=PROFILE)
 
 
