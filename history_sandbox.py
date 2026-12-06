@@ -20,6 +20,8 @@ CAMPAIGN_FENCE = int(datetime(2026, 12, 14, tzinfo=timezone.utc).timestamp())
 RECORD_LIMIT = 800_000
 DAILY_LIMIT = 4
 MAX_ATTEMPTS = 3
+OPPORTUNITY_KEY = 'opportunity_archive_v1'
+OPPORTUNITY_VERSION = 'history-opportunity-v1'
 PROTECTED_PATHS = ('/srv', '/var/lib/phoenix', '/var/lib/phoenix-future', '/var/lib/phoenix-paper-supervisor',
                    '/var/lib/phoenix-dist-fetch', *source.LABS.values())
 HYPOTHESES = {
@@ -293,7 +295,7 @@ def _archived_findings(c, documents):
                 fixed_monthly_costs_match=matched_costs)
 
 
-def _select(c, history):
+def _select_existing(c, history):
     if _turnover_report(c) is not None:
         abstention = evaluator.plan('abstention', history['fingerprint'], history['window'])
         baseline_id = source.digest(abstention)
@@ -332,6 +334,37 @@ def _select(c, history):
         yield option
 
 
+def _select(c, history):
+    yield from _select_existing(c, history)
+    archive = metadata(c, OPPORTUNITY_KEY)
+    if archive:
+        import history_opportunity as discovery
+
+        ranked = discovery.select(c, history, archive, metadata(c, 'archived_findings') or {})
+        for _, request, question in ranked:
+            yield 'opportunity', request, question, None
+
+
+def enable_opportunities(path):
+    import history_opportunity as discovery
+
+    with storage(path, write=True) as c, c:
+        c.execute('BEGIN IMMEDIATE')
+        history = metadata(c, 'history')
+        if not history or not history['window'] or history['scope'] != 'already_examined_exploratory':
+            raise ValueError('opportunities require an initialized examined archive')
+        archive, _ = discovery.features.load(c, prices=False)
+        if sum(archive['counts'].values()) != history['unique_bars']:
+            raise ValueError('opportunity archive disagrees with the sealed historical bar count')
+        prior = metadata(c, OPPORTUNITY_KEY)
+        if prior is not None and prior != archive:
+            raise ValueError('opportunity archive identity changed')
+        discovery.install(c)
+        if prior is None:
+            set_metadata(c, OPPORTUNITY_KEY, archive)
+    return dict(scope=discovery.SCOPE, archive=archive, state='registered_exploratory')
+
+
 def _reserve(c, history, now):
     waiting = c.execute("SELECT id,request,attempts FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
     if waiting:
@@ -341,18 +374,22 @@ def _reserve(c, history, now):
         return None
     selected = next(_select(c, history), None)
     if selected is None:
-        set_metadata(c, 'state', 'decision_quality_tests_exhausted' if _turnover_report(c)
-                     else 'examined_hypotheses_exhausted')
+        exhausted = ('opportunity_questions_exhausted' if metadata(c, OPPORTUNITY_KEY) else
+                     'decision_quality_tests_exhausted' if _turnover_report(c) else 'examined_hypotheses_exhausted')
+        set_metadata(c, 'state', exhausted)
         return None
     name, request, evidence, triggers = selected
     identity = source.digest(request)
-    motivation, claim = HYPOTHESES[name]
-    question = dict(motivation=motivation, claim=claim, support=evidence,
-                    triggers=[] if evidence == 'operator_report' else triggers or [],
-                    archived_citations=triggers or [] if evidence == 'operator_report' else [],
-                    prior=_prior_digest(c) if evidence == 'operator_report' else None,
-                    counterexample='A negative later contrast or an inadequate matched sample leaves the idea unresolved.',
-                    scope='previously_examined', retest='Register a genuinely fresh independent sample before validation.')
+    if name == 'opportunity':
+        question = evidence
+    else:
+        motivation, claim = HYPOTHESES[name]
+        question = dict(motivation=motivation, claim=claim, support=evidence,
+                        triggers=[] if evidence == 'operator_report' else triggers or [],
+                        archived_citations=triggers or [] if evidence == 'operator_report' else [],
+                        prior=_prior_digest(c) if evidence == 'operator_report' else None,
+                        counterexample='A negative later contrast or an inadequate matched sample leaves the idea unresolved.',
+                        scope='previously_examined', retest='Register a genuinely fresh independent sample before validation.')
     question_id = source.digest([identity, question])
     c.execute('INSERT INTO hypotheses VALUES(?,?)', (question_id, source.encode(question)))
     c.execute("""INSERT INTO jobs(id,question,request,status,attempts,created)
@@ -391,9 +428,19 @@ def tick(path):
                     return _status(c)
                 c.execute('UPDATE jobs SET attempts=attempts+1 WHERE id=?', (identity,))
                 set_metadata(c, 'state', 'queued')
-            result = evaluator.evaluate(c, request)
+            predictions = None
+            if request['version'] == OPPORTUNITY_VERSION:
+                import history_opportunity as discovery
+
+                if request['archive'] != metadata(c, OPPORTUNITY_KEY) or request['data'] != history['fingerprint']:
+                    raise ValueError('opportunity request has a different archive binding')
+                result, predictions = discovery.evaluate(c, request, identity)
+            else:
+                result = evaluator.evaluate(c, request)
             result.update(action=request['action'], evidence='already_examined_exploratory')
             with c:
+                if predictions is not None:
+                    c.executemany('INSERT INTO opportunity_predictions VALUES(?,?,?,?,?,?,?,?,?,?)', predictions)
                 c.execute('INSERT INTO lessons VALUES(?,?)', (identity, source.encode(result)))
                 c.execute("UPDATE jobs SET status='completed',finished=? WHERE id=?", (utc(), identity))
                 set_metadata(c, 'state', 'completed')
@@ -411,25 +458,39 @@ def _status(c):
         outcomes[identity] = {k: lesson[k] for k in ('action', 'status', 'causes')}
         grade = lesson.get('decision_quality')
         outcomes[identity]['economic_gate_passed'] = bool(grade and grade['passed'])
+        if 'feature_group' in lesson:
+            outcomes[identity].update(horizon_hours=lesson['horizon_hours'], feature_group=lesson['feature_group'],
+                                      forecasts=lesson['predictions'], settled=lesson['settled'],
+                                      drift=lesson['performance_drift']['status'])
     following = next(_select(c, history), None) if history and history['window'] else None
-    pending = c.execute("SELECT json_extract(request,'$.action') FROM jobs WHERE status='queued'").fetchone()
+    pending = c.execute("SELECT request FROM jobs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+    next_request = json.loads(pending[0]) if pending else following[1] if following else None
     report = _turnover_report(c)
     previous = c.execute('SELECT 1 FROM prior WHERE id=?', (SUPERSEDED_TURNOVER_REPORT_ID,)).fetchone()
     correction = dict(status='corrected' if report else 'correction_pending',
                       current_evidence_id=TURNOVER_REPORT_ID if report else None,
                       superseded_evidence_id=SUPERSEDED_TURNOVER_REPORT_ID,
                       superseded_record_retained=previous is not None)
+    archive = metadata(c, OPPORTUNITY_KEY)
+    opportunity = None
+    if archive:
+        totals = c.execute('SELECT count(*),count(actual_gross) FROM opportunity_predictions').fetchone()
+        next_mode = {key: next_request[key] for key in ('horizon_hours', 'group')} if next_request and (
+            next_request['version'] == OPPORTUNITY_VERSION) else None
+        opportunity = dict(archive=archive, predictions=totals[0], settled=totals[1], next_candidate=next_mode,
+                           fresh_evidence='not_registered', scope='previously_examined_2025_exploratory')
     return dict(state=metadata(c, 'state'), history=history, operator_report=metadata(c, 'operator_report'),
                 imported_prior=_prior_digest(c), jobs=counts, learning_receipts=len(outcomes),
                 outcomes=outcomes, inputs=sources, validated_strategies=0,
-                next_experiment=pending[0] if pending else following[0] if following else None,
+                next_experiment=next_request['action'] if next_request else None, opportunity=opportunity,
                 reported_turnover_failure=report, turnover_correction=correction, capital_default='cash',
                 evidence='already_examined_exploratory')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('init', 'tick', 'status', 'report', 'inventory', 'correct-turnover', 'backup'))
+    parser.add_argument('operation', choices=('init', 'tick', 'status', 'report', 'inventory', 'correct-turnover', 'backup',
+                                              'enable-opportunities'))
     parser.add_argument('ledger', type=Path, nargs='?')
     parser.add_argument('--destination', type=Path, help='vacant destination for backup')
     args = parser.parse_args()
@@ -450,12 +511,20 @@ def main():
         elif args.operation == 'correct-turnover':
             with storage(args.ledger, write=True) as c, c:
                 result = _record_turnover_report(c)
+        elif args.operation == 'enable-opportunities':
+            result = enable_opportunities(args.ledger)
         else:
             with storage(args.ledger) as c:
                 result = _status(c)
                 if args.operation == 'report':
                     result['lessons'] = {k: json.loads(v) for k, v in c.execute('SELECT id,body FROM lessons')}
                     result['questions'] = {k: json.loads(v) for k, v in c.execute('SELECT id,body FROM hypotheses')}
+                    if result['opportunity'] is not None:
+                        result['opportunity']['registered_requests'] = {
+                            job: dict(request=json.loads(request), question=question, status=status)
+                            for job, request, question, status in c.execute('''SELECT id,request,question,status FROM jobs
+                                WHERE json_extract(request,'$.version')=? ORDER BY rowid''', (OPPORTUNITY_VERSION,))
+                        }
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f'Historical sandbox blocked: {error}\n')
     print(source.encode(result), flush=True)

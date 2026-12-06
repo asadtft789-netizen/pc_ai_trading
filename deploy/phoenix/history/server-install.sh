@@ -32,7 +32,7 @@ if [[ $py == auto ]]; then
     fi
 fi
 [[ $py =~ ^/opt/[A-Za-z0-9_./-]+$ && -x $py ]]
-/usr/bin/env "$py" -IB -c 'import sqlite3,sys; assert sys.version_info >= (3, 12)'
+/usr/bin/env "$py" -IB -c 'import importlib.util,sqlite3,sys; assert sys.version_info >= (3, 12) and importlib.util.find_spec("numpy")'
 if ! id "$user" >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --shell /sbin/nologin "$user"
 fi
@@ -107,6 +107,7 @@ if [[ $preexisting == 1 ]]; then
     fi
 fi
 runuser -u "$user" -- /usr/bin/env "$py" -B "$app/history_sandbox.py" correct-turnover "$ledger"
+runuser -u "$user" -- /usr/bin/env "$py" -B "$app/history_sandbox.py" enable-opportunities "$ledger"
 
 if [[ -f $service ]]; then
     install -d -o root -g root -m 0755 "$dropins"
