@@ -517,6 +517,12 @@ def main():
                 import history_discovery
 
                 result['development_discovery'] = history_discovery.tick(registry, args.ledger)
+            archives = args.ledger.with_name('alpha-historical.sqlite')
+            if archives.exists() and result.get('development_discovery', {}).get('state', 'idle') == 'idle':
+                import history_archive_campaign
+
+                result['historical_discovery'] = history_archive_campaign.locked(
+                    args.ledger, history_archive_campaign.work, archives)
         elif args.operation == 'backup':
             if args.destination is None:
                 parser.error('backup needs --destination')

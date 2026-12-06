@@ -1,0 +1,153 @@
+{
+  "checked_date_utc": "2026-12-06",
+  "expected_5m_slots_per_asset": 97344,
+  "objects": [
+    {
+      "published_checksum": "a375f811f672ad70de97af533f6e70181647a9e978838b451ac17d5c17313ad8",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-01.zip",
+      "zip_bytes": 465498
+    },
+    {
+      "published_checksum": "4d7c7993753a610111eaf642595593bc494018c1a6d9c56fd2e4637947b0c706",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-01.zip",
+      "zip_bytes": 441190
+    },
+    {
+      "published_checksum": "4bbed105653be96229f6678b3ce3df7366a6ced5aea32285da2bf62ac5f890ed",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-02.zip",
+      "zip_bytes": 434210
+    },
+    {
+      "published_checksum": "1d8853dad965a879dfbe1337a34b8dd0f5720ea63d08c111baa6fd80b6d8e3e0",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-02.zip",
+      "zip_bytes": 413852
+    },
+    {
+      "published_checksum": "fd3670210b38640ee9562b7761879fae8cfed3beec7d7313b868cf618ca4c72a",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-03.zip",
+      "zip_bytes": 474003
+    },
+    {
+      "published_checksum": "60effd672bfd20e90a660e669ab910a73e1efe15e8da3f03025f886c1311a397",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-03.zip",
+      "zip_bytes": 451368
+    },
+    {
+      "published_checksum": "b41c6d2703ee9e4c8167de082dcd363fac39ed176ebe9eacf7f0109e284a5948",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-04.zip",
+      "zip_bytes": 454656
+    },
+    {
+      "published_checksum": "3a1dbd4846d83c1d2c41ad79959aaba7f3ff2eb955d554ec0160b427ba7c29f0",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-04.zip",
+      "zip_bytes": 431744
+    },
+    {
+      "published_checksum": "3a9c810274f38b18abda912c3446df51cb160c4c0e376655fb7defb1cacf5de2",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-05.zip",
+      "zip_bytes": 462542
+    },
+    {
+      "published_checksum": "96c249da6af9da772b8f46126ee15fa2335e7f8b384b6f0b92ee5e9eaa4fb187",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-05.zip",
+      "zip_bytes": 441438
+    },
+    {
+      "published_checksum": "627dd48125d89759e498d2db2e523166787bda4dd9a64ca56abf9fba235ba71e",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-06.zip",
+      "zip_bytes": 440069
+    },
+    {
+      "published_checksum": "15bfae49e9b625e93e3ca8279990b0328e813ddf2fe2d1bc0fb5b052a9c3e547",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-06.zip",
+      "zip_bytes": 420787
+    },
+    {
+      "published_checksum": "7fcfb7aa22c344f0c6bb0a7d2ae2dbfd1a1e597fc80806daa341068dfdab6586",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-07.zip",
+      "zip_bytes": 461448
+    },
+    {
+      "published_checksum": "d53523ecc2c405137b0f4f5b1ee38d88b27f340d8a47ff3eb55e331aecefea96",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-07.zip",
+      "zip_bytes": 441363
+    },
+    {
+      "published_checksum": "4ead243e5f862df551e12815d8ddc4c67da711fda253325c36f83a1ff3ef36d7",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-08.zip",
+      "zip_bytes": 464434
+    },
+    {
+      "published_checksum": "8a95cb8a0ed49c9ad09c07d51512edd8449473ef04af6018cf389ee085679ba4",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-08.zip",
+      "zip_bytes": 442533
+    },
+    {
+      "published_checksum": "a9989fa72ee8eba72cdd79b0e251652fcd456a31548a3014a8660b65405bc67a",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-09.zip",
+      "zip_bytes": 441999
+    },
+    {
+      "published_checksum": "4a6895e3f5a34f41998487460a6d2aa7aace8985bff0e7acd1cc541d92da9a35",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-09.zip",
+      "zip_bytes": 423376
+    },
+    {
+      "published_checksum": "5cd2d0dcc2dc193fc7b31be69166021fca41b9fce61ab6a0771ce00db864c327",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-10.zip",
+      "zip_bytes": 458990
+    },
+    {
+      "published_checksum": "fdc52e4f80900ae74a000d36ea13cb4b43e30851d33a24de8a261c2ed7eae036",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-10.zip",
+      "zip_bytes": 438566
+    },
+    {
+      "published_checksum": "72851d323b0d43f7c8cdf177ca85ded66ec511ed3b1a53e63cca0d2501c75bc0",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/5m/BTCUSDT-5m-2024-11.zip",
+      "zip_bytes": 458714
+    },
+    {
+      "published_checksum": "f8108737e97a93373c9bf0a4e159222ebf7ba6b6f2d6e04c562563d61a3dcb41",
+      "url": "https://data.binance.vision/data/spot/monthly/klines/ETHUSDT/5m/ETHUSDT-5m-2024-11.zip",
+      "zip_bytes": 439369
+    },
+    {
+      "published_checksum": "d24efac651ad28aaf33c0849e4bd52bdf904c86017af9bdd179e3cc60b09000c",
+      "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/5m/BTCUSDT-5m-2024-12-01.zip",
+      "zip_bytes": 15424
+    },
+    {
+      "published_checksum": "888f685b4ce40e2ab2f8ee6608f081a32e71790dcb4b4251d4829c51bbd9ef93",
+      "url": "https://data.binance.vision/data/spot/daily/klines/ETHUSDT/5m/ETHUSDT-5m-2024-12-01.zip",
+      "zip_bytes": 14906
+    },
+    {
+      "published_checksum": "038b23b0945b4c6f2f341d7f6758f6bea304f8c90fb41598485602e98c54cdf5",
+      "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/5m/BTCUSDT-5m-2024-12-02.zip",
+      "zip_bytes": 15920
+    },
+    {
+      "published_checksum": "00c62a2e0ccebd73b67bee8967a4e28d31d34d381a30b20a4f50c06e0541f962",
+      "url": "https://data.binance.vision/data/spot/daily/klines/ETHUSDT/5m/ETHUSDT-5m-2024-12-02.zip",
+      "zip_bytes": 15270
+    },
+    {
+      "published_checksum": "3903c81bd3a7e11f42f685d61c9d4a46d47e1fafd158bfd4a4e5041e0fc40c0f",
+      "url": "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/5m/BTCUSDT-5m-2024-12-03.zip",
+      "zip_bytes": 15779
+    },
+    {
+      "published_checksum": "6a56626cba80f96e61c33e2fa9e99dd1a1c5ccc201b9000b666c5db95605d62f",
+      "url": "https://data.binance.vision/data/spot/daily/klines/ETHUSDT/5m/ETHUSDT-5m-2024-12-03.zip",
+      "zip_bytes": 15170
+    }
+  ],
+  "observed_row_coverage": null,
+  "rights_reviewed_for_operator": false,
+  "schema": "publisher_object_metadata_only_v1",
+  "source": "binance-vision-spot-5m-v1",
+  "start": "2024-01-01",
+  "stop_exclusive": "2024-12-04",
+  "zip_bodies_acquired": false
+}
