@@ -512,6 +512,11 @@ def main():
             result = initialize(args.ledger, roots)
         elif args.operation == 'tick':
             result = tick(args.ledger, freeze_examined=True)
+            registry = args.ledger.with_name('alpha-discovery.sqlite')
+            if registry.exists():
+                import history_discovery
+
+                result['development_discovery'] = history_discovery.tick(registry, args.ledger)
         elif args.operation == 'backup':
             if args.destination is None:
                 parser.error('backup needs --destination')
