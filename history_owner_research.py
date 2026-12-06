@@ -185,10 +185,15 @@ def _open_release(connection, site, signers):
         raise integrity.Hold('; '.join(blockers))
 
 
-def _plan(site, plan):
+def _plan(site, plan, connection=None):
     archive.validate_plan(plan)
     if plan['validation_registry'] != site['prospective_registry'] or plan['rights_reviewer'] != site['owner']:
         raise integrity.Hold('acquisition differs from the canonical prospective registry or sole owner')
+    if connection is not None:
+        roles = ','.join('?' for _ in recovery.LEGACY_EXPOSURE_ROLES)
+        if connection.execute(f'SELECT 1 FROM exposures WHERE start<? AND stop>? AND role IN ({roles}) LIMIT 1',
+                              (plan['stop'], plan['start'], *recovery.LEGACY_EXPOSURE_ROLES)).fetchone():
+            raise integrity.Hold('candidate calendar overlaps canonical original research exposure')
 
 
 def _protection(site, plan, registered=None):
@@ -212,7 +217,7 @@ def _normalize(site, signers, witness, identity):
         _open_release(connection, site, signers)
         receipt = _acquisition(connection, identity)
         plan = receipt['document']['plan']
-        _plan(site, plan)
+        _plan(site, plan, connection)
         with _protection(site, plan) as binding:
             work = _custody(identity)
             destination = work / 'normalized'
@@ -247,6 +252,7 @@ def acquire(site, signers, witness, document, signature, rights):
     with _locks(witness), engine.store(REGISTRY) as connection:
         _bound(connection, site)
         _open_release(connection, site, signers)
+        _plan(site, plan, connection)
         existing = connection.execute('SELECT body FROM acquisitions WHERE id=?', (identity,)).fetchone()
         with _protection(site, plan) as binding:
             if existing is None:
@@ -284,7 +290,7 @@ def _receipt(site, signers, witness, document, signature):
         _open_release(connection, site, signers)
         receipt = _acquisition(connection, document['acquisition'])
         plan = receipt['document']['plan']
-        _plan(site, plan)
+        _plan(site, plan, connection)
         if review['plan'] != plan:
             raise integrity.Hold('receipt and reserved acquisition differ')
         archive._catalog(review['catalog'], plan)
@@ -445,7 +451,7 @@ def work(site, signers, witness):
             raise integrity.Hold('runtime differs from the owner-authorized evaluator or dependency set')
         body, _, binding = engine._dataset(connection, dataset)
         plan = body['review']['plan']
-        _plan(site, plan)
+        _plan(site, plan, connection)
         context, = connection.execute('SELECT body FROM campaign_context WHERE campaign=?', (campaign,)).fetchone()
         splits = inputs.calendar(plan['start'])
 
@@ -463,9 +469,9 @@ def work(site, signers, witness):
         return dict(state=state, campaign=campaign, profile=PROFILE)
 
 
-def _record_recovery(site, signers, witness, document, signature, sources):
+def _record_recovery(site, signers, witness, document, signature, sources, *, holdout_report=None):
     authority = _authorization(site, signers, document, signature, 'record-exposure', {'inventory'})
-    inventory = recovery.recover(sources)
+    inventory = recovery.recover(sources, holdout_report=holdout_report)
     identity = digest(inventory)
     if document['inventory'] != identity:
         raise integrity.Hold('owner authorization does not match the independently re-read original records')
@@ -506,6 +512,29 @@ def status():
                     'original research coverage and PR #48 audit require verified closeout'])
 
 
+def screen_calendar(first, sources, holdout_report):
+    """An offline rejection screen. A non-overlap never authorizes data access."""
+    from datetime import datetime, timezone
+
+    start = archive._day(first)
+    windows = inputs.calendar(start)
+    stop = windows['assessment'][1]
+    inventory = recovery.recover(sources, holdout_report=holdout_report)
+
+    def iso(value):
+        return datetime.fromtimestamp(value, timezone.utc).date().isoformat()
+
+    conflicts = [dict(instrument=symbol, start=iso(left), stop_exclusive=iso(right), role=role, source=source)
+                 for symbol, left, right, role, source in inventory['exposures'] if left < stop and start < right]
+    frozen = [dict(start=iso(left), stop_exclusive=iso(right), role='frozen_release_partition')
+              for left, right in archive.EXCLUDED if left < stop and start < right]
+    outside = start < archive._day('2018-01-01') or stop > inputs.EARLIEST or stop + archive.DAY > time.time()
+    return dict(state='REJECTED' if conflicts or frozen or outside else 'HOLD', start=first, stop_exclusive=iso(stop),
+                phases={phase: [iso(left), iso(right)] for phase, (left, right) in windows.items()},
+                conflicts=conflicts + frozen, outside_settled_archive_bounds=outside,
+                original_coverage=inventory['coverage'], unknown=inventory['unknown'], authority='none')
+
+
 def report(site, witness, campaign):
     from history_owner_baselines import CONTROLS
 
@@ -531,6 +560,11 @@ def main():
         commands.add_parser(action)
     inventory = commands.add_parser('inventory')
     inventory.add_argument('sources', type=Path, nargs='*')
+    inventory.add_argument('--holdout-report', type=Path)
+    calendar = commands.add_parser('screen-calendar')
+    calendar.add_argument('start')
+    calendar.add_argument('sources', type=Path, nargs='*')
+    calendar.add_argument('--holdout-report', type=Path)
     restore = commands.add_parser('verify-restore')
     restore.add_argument('candidate', type=Path)
     restore.add_argument('retained_head')
@@ -545,14 +579,17 @@ def main():
         if action == 'acquire':
             command.add_argument('rights', type=Path)
         elif action == 'record-exposure':
-            command.add_argument('sources', type=Path, nargs='+')
+            command.add_argument('sources', type=Path, nargs='*')
+            command.add_argument('--holdout-report', type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     try:
         if args.action == 'status':
             result = status()
         elif args.action == 'inventory':
-            result = recovery.recover(args.sources)
+            result = recovery.recover(args.sources, holdout_report=args.holdout_report)
+        elif args.action == 'screen-calendar':
+            result = screen_calendar(args.start, args.sources, args.holdout_report)
         else:
             site, signers, witness = _site()
             if args.action == 'provision':
@@ -572,7 +609,8 @@ def main():
                 elif args.action == 'register':
                     result = _receipt(site, signers, witness, document, signature)
                 else:
-                    result = _record_recovery(site, signers, witness, document, signature, args.sources)
+                    result = _record_recovery(site, signers, witness, document, signature, args.sources,
+                                              holdout_report=args.holdout_report)
     except (OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired) as error:
         parser.exit(2, f'Owner research HOLD: {error}\n')
     print(encode(result))

@@ -17,7 +17,7 @@ import history_discovery as engine
 import history_discovery_inputs as inputs
 from history_inputs import SPAN, digest, encode
 
-START = archive._day('2024-01-01')
+START = archive._day('2018-07-01')
 TERMS = b'synthetic fixture terms'
 GRANT = b'synthetic fixture rights decision'
 

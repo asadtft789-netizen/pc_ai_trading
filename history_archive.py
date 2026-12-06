@@ -52,6 +52,8 @@ def proposed(start, registry, exclusions, reviewer, basis, rights_digest, terms_
 
 
 def validate_plan(plan, *, now=None):
+    from history_owner_recovery import reject_report_overlap
+
     if (not isinstance(plan, dict) or set(plan) != PLAN_FIELDS or plan['version'] != PLAN
             or plan['source'] != SOURCE or plan['scope'] != 'development_only'
             or plan['rights_basis'] not in ('personal_noncommercial_nonproduction', 'written_data_grant')
@@ -77,6 +79,7 @@ def validate_plan(plan, *, now=None):
     if any(start < right and stop > left
            for left, right in (*EXCLUDED, *((window['start'], window['stop']) for window in protected))):
         raise ValueError('archive window overlaps frozen or protected data')
+    reject_report_overlap(start, stop)
 
 
 def _bytes(path, limit=MAX_DOC):
@@ -186,6 +189,7 @@ def acquire(plan, signature, rights_evidence, destination):
 
 
 def download_authorized(plan, rights_evidence, destination, *, binding=None):
+    validate_plan(plan)
     if sha256(_bytes(rights_evidence, 1 << 20)).hexdigest() != plan['rights_evidence_sha256']:
         raise ValueError('retained rights evidence differs from the signed acquisition plan')
     with development.protection(plan, plan['stop'], binding):
@@ -296,6 +300,7 @@ def normalize(plan, signature, archives, destination, reviewer):
 
 
 def normalize_authorized(plan, archives, destination, reviewer, *, binding=None):
+    validate_plan(plan)
     if not development._name(reviewer):
         raise ValueError('identify the designated receipt signer')
     with development.protection(plan, plan['stop'], binding):

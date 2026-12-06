@@ -1,16 +1,57 @@
 """Read-only recovery of original exposure and holdout facts from retained records."""
 from contextlib import closing
+from collections import Counter
+import csv
 from datetime import date, datetime, timezone
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+from io import StringIO
 import json
 from pathlib import Path
 import sqlite3
 
 from history_inputs import digest
+from history_discovery_inputs import _regular
 from history_owner_integrity import Hold
 
-RECOVERY = 'phoenix-original-research-exposure-v1'
+RECOVERY = 'phoenix-original-research-exposure-v2'
 ORIGINAL_COUNT = 44
+REPORT_NAME = 'v1_3_4_zero_baseline_robustness.csv'
+REPORT_SHA256 = 'a886262218e4b315e8e9905997050b172fc324789ceb2674349114a35b577a71'
+DAY = 86400
+
+# Exact distinct (instrument, first day, last day, evaluations) from the pinned report.
+# The source file stays in private custody. No scores or strategy outcomes are copied.
+REPORT_RANGES = (
+    ('AGG', '2022-03-28', '2026-10-30', 2),
+    ('BTC_USD', '2024-06-11', '2026-11-06', 1),
+    ('ETH_USD', '2025-01-27', '2026-11-06', 3),
+    ('ETH_USD', '2025-01-27', '2026-11-11', 1),
+    ('HYG', '2022-12-08', '2026-10-30', 1),
+    ('IEF', '2021-12-31', '2026-10-30', 1),
+    ('INDEX_VIX', '2019-07-01', '2026-11-02', 9),
+    ('INDEX_VIX', '2019-07-01', '2026-11-09', 10),
+    ('INDEX_VIX', '2019-07-01', '2026-11-13', 2),
+    ('LQD', '2021-12-31', '2026-10-30', 1),
+    ('LTC_USD', '2024-06-11', '2026-11-06', 4),
+    ('LTC_USD', '2024-06-11', '2026-11-11', 1),
+    ('SHY', '2021-12-31', '2026-10-30', 10),
+    ('SHY', '2021-12-31', '2026-11-06', 8),
+    ('SHY', '2021-12-31', '2026-11-12', 3),
+    ('SOL_USD', '2025-07-22', '2026-11-06', 11),
+    ('SOL_USD', '2025-07-22', '2026-11-11', 7),
+    ('SOL_USD', '2025-07-22', '2026-11-15', 3),
+    ('USO', '2022-09-28', '2026-10-30', 3),
+    ('USO', '2022-09-28', '2026-11-06', 2),
+    ('UUP', '2022-12-01', '2026-10-30', 1),
+    ('VWO', '2022-07-12', '2026-11-12', 1),
+    ('XLB', '2021-04-15', '2026-10-30', 1),
+    ('XLK', '2021-04-15', '2026-10-30', 1),
+    ('XLRE', '2024-08-23', '2026-10-30', 3),
+    ('XLV', '2021-04-15', '2026-10-30', 4),
+    ('XRP_USD', '2025-01-27', '2026-11-06', 4),
+    ('XRP_USD', '2025-01-27', '2026-11-11', 2),
+)
+LEGACY_EXPOSURE_ROLES = ('reported_holdout', 'consumed_holdout', 'protected', 'development_inspected_or_reserved')
 
 
 def _session(value):
@@ -18,6 +59,29 @@ def _session(value):
     if day.isoformat() != value:
         raise Hold('invalid original research calendar date')
     return int(datetime.combine(day, datetime.min.time(), timezone.utc).timestamp())
+
+
+def _verify_report(path):
+    with _regular(path) as source:
+        raw = source.read(128 * 1024)
+    if sha256(raw).hexdigest() != REPORT_SHA256:
+        raise Hold('original holdout report does not match its pinned SHA-256')
+    rows = csv.DictReader(StringIO(raw.decode('utf-8-sig'), newline=''))
+    counts = Counter((row['instrument'], row['test_start'], row['test_end']) for row in rows)
+    if tuple((*key, count) for key, count in sorted(counts.items())) != REPORT_RANGES:
+        raise Hold('original holdout report differs from its retained exposure ranges')
+
+
+def report_exposures():
+    # Preserve the final recorded test day as protected within the half-open calendar.
+    return {(instrument, _session(first), _session(last) + DAY, 'reported_holdout', REPORT_SHA256)
+            for instrument, first, last, _ in REPORT_RANGES}
+
+
+def reject_report_overlap(start, stop):
+    conflicts = sorted({symbol for symbol, left, right, _, _ in report_exposures() if left < stop and start < right})
+    if conflicts:
+        raise Hold(f'calendar overlaps {REPORT_NAME} holdouts for {", ".join(conflicts)}')
 
 
 def _scope_day(identity):
@@ -55,10 +119,12 @@ def _read(path):
     return sha, old, rows
 
 
-def recover(paths):
+def recover(paths, *, holdout_report=None):
     """Extract facts only. A missing calendar is never interpreted as unused data."""
+    if holdout_report is not None:
+        _verify_report(holdout_report)
     sources, facts, unknown = {}, {}, set()
-    symbols, spans, protected = set(), set(), {}
+    symbols, spans, protected = set(), report_exposures(), {}
     dates, consumed, registered_calendar = {}, {}, set()
     for path in sorted(set(paths)):
         source, old, records = _read(path)
@@ -121,6 +187,11 @@ def recover(paths):
         unknown.add('original authoritative experiment ledger records were not recovered')
     return dict(version=RECOVERY, coverage='unknown' if unknown else 'reconstructed_pending_owner_seal',
                 unknown=sorted(unknown), instruments=sorted(symbols),
+                holdout_report=dict(name=REPORT_NAME, sha256=REPORT_SHA256, authority='partial_report_only',
+                    evaluations=sum(count for _, _, _, count in REPORT_RANGES),
+                    instruments=len({instrument for instrument, _, _, _ in REPORT_RANGES}),
+                    ranges=[dict(instrument=instrument, first=first, last_inclusive=last, evaluations=count)
+                            for instrument, first, last, count in REPORT_RANGES]),
                 sources={key: sources[key] for key in sorted(sources)},
                 records=[[kind, identity, record] for (kind, identity), (_, record) in sorted(facts.items())],
                 protected=[dict(scope=scope, day=day, evidence=record)

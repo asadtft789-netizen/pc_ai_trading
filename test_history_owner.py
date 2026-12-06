@@ -96,6 +96,61 @@ class WitnessCases(unittest.TestCase):
 
 
 class RecoveryAndBaselineCases(unittest.TestCase):
+    def test_recovered_report_blocks_binance_without_claiming_clearance(self):
+        inventory = recovery.recover([])
+        self.assertEqual(inventory['coverage'], 'unknown')
+        self.assertEqual(inventory['instruments'], [])
+        self.assertEqual(inventory['holdout_report']['evaluations'], 100)
+        self.assertEqual(inventory['holdout_report']['instruments'], 18)
+        self.assertEqual(len(inventory['exposures']), 28)
+        rejected = owner.screen_calendar('2024-01-01', [], None)
+        self.assertEqual(rejected['state'], 'REJECTED')
+        self.assertIn(dict(instrument='BTC_USD', start='2024-06-11', stop_exclusive='2026-11-07',
+                           role='reported_holdout', source=recovery.REPORT_SHA256), rejected['conflicts'])
+        self.assertIn('INDEX_VIX', {row['instrument'] for row in owner.screen_calendar('2023-01-01', [], None)['conflicts']})
+        possible = owner.screen_calendar('2018-07-01', [], None)
+        self.assertEqual((possible['state'], possible['conflicts'], possible['authority']), ('HOLD', [], 'none'))
+
+    def test_report_end_day_and_half_open_calendar_boundaries(self):
+        start = archive._day('2019-07-01')
+        recovery.reject_report_overlap(start - DAY, start)
+        with self.assertRaisesRegex(integrity.Hold, 'INDEX_VIX'):
+            recovery.reject_report_overlap(start, start + DAY)
+        end = archive._day('2026-11-15')
+        with self.assertRaisesRegex(integrity.Hold, 'SOL_USD'):
+            recovery.reject_report_overlap(end, end + DAY)
+        recovery.reject_report_overlap(end + DAY, end + 2 * DAY)
+
+    def test_new_canonical_exposure_rejects_a_previously_screened_calendar(self):
+        with TemporaryDirectory() as temp:
+            registry, prospective = Path(temp)/'owner.sqlite', Path(temp)/'prospective.sqlite'
+            owner_store(registry)
+            plan = archive.proposed(START, prospective, [], 'fixture-owner', 'written_data_grant', 'a'*64, 'b'*64)
+            site = dict(prospective_registry=str(prospective), owner='fixture-owner')
+            with engine.store(registry) as connection, connection:
+                owner._plan(site, plan, connection)
+                connection.execute('INSERT INTO exposures VALUES(?,?,?,?,?)',
+                                   ('equity/*', plan['stop'], plan['stop']+DAY, 'protected', 'outside_fixture'))
+                owner._plan(site, plan, connection)
+                connection.execute('INSERT INTO exposures VALUES(?,?,?,?,?)',
+                                   ('equity/*', plan['start'], plan['start']+DAY, 'protected', 'inside_fixture'))
+                with self.assertRaisesRegex(integrity.Hold, 'canonical original research exposure'):
+                    owner._plan(site, plan, connection)
+
+    def test_attachment_verification_checks_bytes_and_projection(self):
+        with TemporaryDirectory() as temp:
+            report = Path(temp) / 'report.csv'
+            raw = b'instrument,test_start,test_end,excluded_metric\nBTC_USD,2024-06-11,2026-11-06,0.1\n'
+            report.write_bytes(raw)
+            with patch.object(recovery, 'REPORT_SHA256', sha256(raw).hexdigest()):
+                with self.assertRaisesRegex(integrity.Hold, 'retained exposure ranges'):
+                    recovery.recover([], holdout_report=report)
+                with patch.object(recovery, 'REPORT_RANGES', (('BTC_USD', '2024-06-11', '2026-11-06', 1),)):
+                    self.assertEqual(recovery.recover([], holdout_report=report), recovery.recover([]))
+                    report.write_bytes(raw.replace(b'0.1', b'0.2'))
+                    with self.assertRaisesRegex(integrity.Hold, 'pinned SHA-256'):
+                        recovery.recover([], holdout_report=report)
+
     def test_legacy_source_recovers_scope_days_without_inventing_the_original_44(self):
         with TemporaryDirectory() as temp:
             database = Path(temp)/'legacy.sqlite'
@@ -207,6 +262,10 @@ class AuthenticatedOwnerCases(unittest.TestCase):
             with patch.multiple(owner, STATE=root, REGISTRY=registry, LAB=lab), patch(
                     'history_archive.download_authorized') as transfer:
                 owner.provision(site, witness)
+                rejected = auth('acquire', plan=archive.proposed(archive._day('2024-01-01'), prospective_db, [], 'fixture-owner',
+                    'written_data_grant', sha256(GRANT).hexdigest(), sha256(TERMS).hexdigest()))
+                with self.assertRaisesRegex(integrity.Hold, 'holdouts for .*BTC_USD'):
+                    owner.acquire(site, signers, witness, rejected, sign(rejected, 'acquire'), root/'grant')
                 with self.assertRaisesRegex(integrity.Hold, 'audit.*unknown'):
                     owner.acquire(site, signers, witness, doc, sig, root/'grant')
                 transfer.assert_not_called()
@@ -262,7 +321,8 @@ class AuthenticatedOwnerCases(unittest.TestCase):
                     self.assertEqual(c.execute('SELECT count(*) FROM learning').fetchone()[0], 1)
                     self.assertEqual(dict(c.execute('SELECT role,count(*) FROM exposures GROUP BY role')), {
                         'authorized_acquisition_spent': 2, 'development_fit': 2, 'development_screen': 2,
-                        'development_assessment_reserved': 2, 'development_assessment_consumed': 2})
+                        'development_assessment_reserved': 2, 'development_assessment_consumed': 2,
+                        'reported_holdout': 28})
                     self.assertGreater(c.execute('SELECT count(*) FROM comparisons').fetchone()[0], 0)
                     result = json.loads(c.execute('SELECT authorization FROM receipts').fetchone()[0])
                     self.assertEqual(result['approval'], 'owner_authorized')
