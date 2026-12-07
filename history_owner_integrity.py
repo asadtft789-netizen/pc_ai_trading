@@ -43,6 +43,7 @@ PREPARED_RESEARCH_OPERATIONS = {
     'adaptive_screen_learning', 'adaptive_assessment_reserve', 'adaptive_assessment_finalize',
     'adaptive_assessment_exhausted', 'acquisition_reserved_before_network',
     'authenticated_receipt_and_campaign', 'original_exposure_recovery',
+    'forward_register', 'forward_forecast', 'forward_seal', 'forward_outcome', 'forward_gap',
 }
 TEMP_RECORD = re.compile(r'\.publish-[A-Za-z0-9_\-]+')
 
@@ -78,6 +79,10 @@ def install(connection, registry):
 
 def projection(connection, *, check=False):
     """Hash schema and every row in deterministic order without loading a panel."""
+    return project_tables(connection, set(engine.SCHEMA) | set(EXTRA), engine.APP_ID, check=check)
+
+
+def project_tables(connection, expected, app_id, *, check=False):
     if check:
         if connection.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
             raise Hold('research registry integrity check failed')
@@ -87,8 +92,7 @@ def projection(connection, *, check=False):
     schema = connection.execute("""SELECT type,name,tbl_name,sql FROM sqlite_master
         WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name""").fetchall()
     existing = {row[1] for row in schema if row[0] == 'table'}
-    expected = set(engine.SCHEMA) | set(EXTRA)
-    if existing != expected or connection.execute('PRAGMA application_id').fetchone()[0] != engine.APP_ID:
+    if existing != expected or connection.execute('PRAGMA application_id').fetchone()[0] != app_id:
         raise Hold('owner registry has an unexpected schema')
     hasher.update(encode(schema).encode() + b'\n')
     for table in sorted(expected):
@@ -133,7 +137,7 @@ def _mac(key, body):
 class Witness:
     """Append-only intent and committed projection, on external retained storage."""
 
-    def __init__(self, directory, registry, key, *, retained=None):
+    def __init__(self, directory, registry, key, *, retained=None, project=projection, capacity=100_000):
         self.directory, self.registry, self.key = directory, registry, key
         if directory.is_symlink() or not directory.is_dir() or len(key) != 32:
             raise Hold('external checkpoint witness is unavailable')
@@ -142,6 +146,8 @@ class Witness:
             if independent.is_relative_to(primary) or primary.is_relative_to(independent):
                 raise Hold('independently retained checkpoints must be outside the local witness tree')
         self.retained = retained
+        self.project = project
+        self.capacity = capacity
         self.journal = retained if retained is not None else directory
         if self.journal.is_symlink() or not self.journal.is_dir():
             raise Hold('independently retained checkpoint journal is unavailable')
@@ -177,25 +183,29 @@ class Witness:
         for path in self.journal.iterdir():
             if path.name == '.lock' or TEMP_RECORD.fullmatch(path.name):
                 continue
+            if (self.project is projection and path.name == 'forward-development-v1'
+                    and not path.is_symlink() and path.is_dir()):
+                continue
             match = RECORD.fullmatch(path.name)
             if not match:
                 raise Hold('unknown file in external checkpoint witness')
             seq, kind = int(match[1]), match[2]
-            records.setdefault(seq, set()).add(kind)
+            records[seq] = records.get(seq, 0) | (1 if kind == 'head' else 2)
         if not records:
             return (None, None) if inspect_prepared else None
-        if max(records) >= 100_000 or sorted(records) != list(range(len(records))):
+        last = max(records)
+        if last >= self.capacity or len(records) != last + 1:
             raise Hold('external checkpoint sequence is incomplete')
         previous = None
-        for seq in range(len(records)):
+        for seq in range(last + 1):
             kinds = records[seq]
-            if inspect_prepared and seq and seq == len(records) - 1 and kinds == {'intent'}:
+            if inspect_prepared and seq and seq == last and kinds == 2:
                 intent = self._record(seq, 'intent')
                 if (intent.get('operation') in PREPARED_RESEARCH_OPERATIONS and intent.get('previous') == digest(previous)
                         and re.fullmatch('[a-f0-9]{64}', str(intent.get('expected_state', '')))
                         and intent['expected_state'] != previous['state']):
                     return previous, intent
-            if kinds != ({'head'} if seq == 0 else {'head', 'intent'}):
+            if kinds != (1 if seq == 0 else 3):
                 raise Hold('external checkpoint has an unresolved transaction intent')
             body = self._record(seq, 'head')
             if body.get('previous') != (digest(previous) if previous is not None else None):
@@ -244,13 +254,13 @@ class Witness:
         if retained_head is not None and digest(prior) != retained_head:
             raise Hold('checkpoint differs from the independently retained latest head')
         if pending is None:
-            if prior['state'] != projection(connection):
+            if prior['state'] != self.project(connection):
                 raise Hold('registry differs from externally retained authenticated checkpoint')
             return
         connection.execute('PRAGMA locking_mode=EXCLUSIVE')
         with connection:
             connection.execute('BEGIN EXCLUSIVE')
-            state = projection(connection, check=True)
+            state = self.project(connection, check=True)
             if state == prior['state']:
                 # Replay still has to reproduce the exact authenticated prepared projection.
                 return pending
@@ -259,7 +269,7 @@ class Witness:
             self._append(pending['sequence'], 'head', previous=digest(prior), intent=digest(pending),
                          state=pending['expected_state'])
 
-    def atomic_research(self, connection, operation, identity, callback):
+    def atomic_research(self, connection, operation, identity, callback, *, context=None):
         """Publish the exact prospective projection before committing one research transaction."""
         if operation not in PREPARED_RESEARCH_OPERATIONS:
             raise Hold('unsupported prepared research operation')
@@ -267,25 +277,28 @@ class Witness:
         with connection:
             connection.execute('BEGIN EXCLUSIVE')
             current, pending = self.head(inspect_prepared=True)
-            if not current or projection(connection) != current['state']:
+            if not current or self.project(connection) != current['state']:
                 raise Hold('prepared research transaction does not start at the retained state')
             sequence = current['sequence'] + 1
-            if sequence >= 100_000:
+            if sequence >= self.capacity:
                 raise Hold('external witness capacity needs owner maintenance')
             result = callback()
             if not connection.in_transaction:
                 raise Hold('prepared research callback unexpectedly closed its transaction')
-            expected = projection(connection)
+            expected = self.project(connection)
             if expected == current['state']:
                 raise Hold('research callback did not produce a distinct checkpoint')
             previous = digest(current)
             if pending is not None:
                 if (pending['operation'], pending['identity'], pending['expected_state']) != (operation, identity, expected):
                     raise Hold('replayed transaction differs from the prepared research checkpoint')
+                if pending.get('context') != context:
+                    raise Hold('replayed transaction differs from the prepared research context')
                 intent = pending
             else:
+                extra = {} if context is None else {'context': context}
                 intent = self._append(sequence, 'intent', previous=previous, operation=operation, identity=identity,
-                                      expected_state=expected)
+                                      expected_state=expected, **extra)
         self._append(sequence, 'head', previous=previous, intent=digest(intent), state=expected)
         return result
 
@@ -295,14 +308,14 @@ class Witness:
         connection.execute('PRAGMA locking_mode=EXCLUSIVE')
         connection.execute('BEGIN EXCLUSIVE')
         connection.commit()
-        current = self.verify(projection(connection))
+        current = self.verify(self.project(connection))
         sequence = current['sequence'] + 1
-        if sequence >= 100_000:
+        if sequence >= self.capacity:
             raise Hold('external witness capacity needs owner maintenance')
         previous = digest(current)
         intent = self._append(sequence, 'intent', previous=previous, operation=operation, identity=identity)
         # A crash or any exception leaves a real, externally visible unresolved intent.
         # Never invent a successful or a rolled-back terminal state on restart.
         result = callback()
-        self._append(sequence, 'head', previous=previous, intent=digest(intent), state=projection(connection))
+        self._append(sequence, 'head', previous=previous, intent=digest(intent), state=self.project(connection))
         return result

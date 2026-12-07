@@ -635,6 +635,8 @@ def screen_calendar(first, sources, holdout_report):
                  for symbol, left, right, role, source in inventory['exposures'] if left < stop and start < right]
     frozen = [dict(start=iso(left), stop_exclusive=iso(right), role='frozen_release_partition')
               for left, right in archive.EXCLUDED if left < stop and start < right]
+    if recovery.inventory_overlap(start, stop):
+        frozen.append(dict(role='recovered_original_inventory_overlap', **recovery.recovered_inventory()))
     outside = start < archive._day('2018-01-01') or stop > inputs.EARLIEST or stop + archive.DAY > time.time()
     return dict(state='REJECTED' if conflicts or frozen or outside else 'HOLD', start=first, stop_exclusive=iso(stop),
                 phases={phase: [iso(left), iso(right)] for phase, (left, right) in windows.items()},

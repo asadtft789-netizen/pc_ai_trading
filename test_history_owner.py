@@ -107,9 +107,10 @@ class RecoveryAndBaselineCases(unittest.TestCase):
         self.assertEqual(rejected['state'], 'REJECTED')
         self.assertIn(dict(instrument='BTC_USD', start='2024-06-11', stop_exclusive='2026-11-07',
                            role='reported_holdout', source=recovery.REPORT_SHA256), rejected['conflicts'])
-        self.assertIn('INDEX_VIX', {row['instrument'] for row in owner.screen_calendar('2023-01-01', [], None)['conflicts']})
-        possible = owner.screen_calendar('2018-07-01', [], None)
-        self.assertEqual((possible['state'], possible['conflicts'], possible['authority']), ('HOLD', [], 'none'))
+        self.assertIn('INDEX_VIX', {row.get('instrument') for row in owner.screen_calendar('2023-01-01', [], None)['conflicts']})
+        rejected_inventory = owner.screen_calendar('2018-07-01', [], None)
+        self.assertEqual((rejected_inventory['state'], rejected_inventory['authority']), ('REJECTED', 'none'))
+        self.assertIn('recovered_original_inventory_overlap', {row['role'] for row in rejected_inventory['conflicts']})
 
     def test_report_end_day_and_half_open_calendar_boundaries(self):
         start = archive._day('2019-07-01')

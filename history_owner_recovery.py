@@ -15,6 +15,20 @@ from history_owner_integrity import Hold
 
 RECOVERY = 'phoenix-original-research-exposure-v2'
 ORIGINAL_COUNT = 44
+INVENTORY_METADATA_SHA256 = '6d6bf0f751bf586070c557706d4dce8763c2697866b179e4240d1931def33552'
+INVENTORY_BOUNDS = ('1990-01-02', '2026-11-16')
+
+
+def recovered_inventory():
+    return dict(sha256=INVENTORY_METADATA_SHA256, authority='operator_inventory_bounds_only', instruments=44,
+                reported_observations=299081, first=INVENTORY_BOUNDS[0], last_inclusive=INVENTORY_BOUNDS[1])
+
+
+def inventory_overlap(start, stop):
+    first, last = map(_session, INVENTORY_BOUNDS)
+    return first < stop and start < last + 86400
+
+
 REPORT_NAME = 'v1_3_4_zero_baseline_robustness.csv'
 REPORT_SHA256 = 'a886262218e4b315e8e9905997050b172fc324789ceb2674349114a35b577a71'
 DAY = 86400
@@ -176,7 +190,7 @@ def recover(paths, *, holdout_report=None):
             else:
                 raise Hold('unknown original partition role')
     if len(symbols) != ORIGINAL_COUNT:
-        unknown.add(f'only {len(symbols)} of the original {ORIGINAL_COUNT} instrument identities are established')
+        unknown.add(f'only {len(symbols)} of the original {ORIGINAL_COUNT} instruments have authoritative registry identities')
     if not protected or not consumed:
         unknown.add('protected partitions and consumed holdouts are not both evidenced')
     if set(dates) - registered_calendar:
@@ -187,6 +201,7 @@ def recover(paths, *, holdout_report=None):
         unknown.add('original authoritative experiment ledger records were not recovered')
     return dict(version=RECOVERY, coverage='unknown' if unknown else 'reconstructed_pending_owner_seal',
                 unknown=sorted(unknown), instruments=sorted(symbols),
+                recovered_inventory_metadata=recovered_inventory(),
                 holdout_report=dict(name=REPORT_NAME, sha256=REPORT_SHA256, authority='partial_report_only',
                     evaluations=sum(count for _, _, _, count in REPORT_RANGES),
                     instruments=len({instrument for instrument, _, _, _ in REPORT_RANGES}),

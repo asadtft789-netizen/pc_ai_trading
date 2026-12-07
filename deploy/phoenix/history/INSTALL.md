@@ -5,6 +5,8 @@ This service uses the completed V1, V2 and V3 lab directories on Server 2. It ru
 
 V2.5 failed staging review. The V2.5.1 correction is review-only. [V2.5.1 audit handoff](V251_AUDIT_HANDOFF.md)
 
+The V2.5.1 forward extension supports daily exploratory learning on separately authorized fresh cohorts. Review its source, receipt and checkpoint requirements before authorizing intake. [Forward research operator workflow](FORWARD_RESEARCH.md)
+
 ## Termux
 
 Use the existing verified Server 2 SSH host key and operator login. The Termux driver reuses the interpreter in the installed sandbox unit and keeps the `/usr/bin/env` launcher. A fresh installation uses the pinned interpreter under `/opt/phoenix-v22`. The optional `PHOENIX_HISTORY_PYTHON` override takes the absolute path of an existing verified interpreter under `/opt`.
