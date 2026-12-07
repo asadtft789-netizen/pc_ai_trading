@@ -20,6 +20,7 @@ from history_inputs import SPAN, SYMBOLS, digest, encode
 SOURCE = 'binance-spot-klines-forward-v1'
 ENDPOINT = 'https://api.binance.com/api/v3/klines'
 PURPOSE = 'forward-capture'
+APPLICATION_ID = 0x50484331
 MAX_RESPONSE = 64 * 1024
 MAX_INTERVALS = 36
 
@@ -64,6 +65,11 @@ def _store(root, cohort):
         c.execute('PRAGMA foreign_keys=ON')
         with c:
             c.execute('BEGIN IMMEDIATE')
+            application_id, = c.execute('PRAGMA application_id').fetchone()
+            if application_id != APPLICATION_ID:
+                if application_id or c.execute('SELECT 1 FROM sqlite_master').fetchone() is not None:
+                    raise ValueError('capture requires its own SQLite journal')
+                c.execute(f'PRAGMA application_id={APPLICATION_ID}')
             c.execute('CREATE TABLE IF NOT EXISTS capture_scope(cohort TEXT PRIMARY KEY)')
             bound = c.execute('SELECT cohort FROM capture_scope').fetchall()
             if not bound:

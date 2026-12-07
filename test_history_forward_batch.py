@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 from hashlib import sha256
 from math import sin
+import sqlite3
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -53,6 +54,17 @@ class IntegratedBatchTests(TestCase):
     bar = fixtures.ForwardResearchTests.bar
     observation = fixtures.ForwardResearchTests.observation
     outcome = fixtures.ForwardResearchTests.outcome
+
+    def test_capture_rejects_an_existing_unbound_journal(self):
+        journal = self.root/'journal'
+        journal.mkdir(mode=0o700)
+        with sqlite3.connect(journal/'capture.sqlite') as existing:
+            existing.execute('CREATE TABLE protected_data(id INTEGER)')
+        with self.assertRaisesRegex(ValueError, 'own SQLite journal'):
+            with capture._store(journal, 'fixture'):
+                self.fail('foreign journal was admitted')
+        with sqlite3.connect(journal/'capture.sqlite') as existing:
+            self.assertEqual(existing.execute('SELECT name FROM sqlite_master').fetchall(), [('protected_data',)])
 
     def test_batch_uses_settled_labels_and_locks_multiple_forecasts_before_one_outcome(self):
         cohort = self.enroll(31)

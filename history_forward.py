@@ -297,15 +297,19 @@ def _batch_positions(c, m, requests, entry, now):
     if not requests:
         return {}
     histories = {key: [] for key in requests}
-    for key, past, submitted, symbol, observed, gross in c.execute("""SELECT r.key,f.entry,f.submitted,
-        json_extract(r.value,'$.shadow_symbol'),o.observed,json_extract(o.body,'$.gross_bps')
-        FROM forecasts f JOIN seals s USING(entry) JOIN cohorts h ON h.id=f.cohort
-        JOIN json_each(f.body,'$.candidates') r
-        LEFT JOIN outcomes o ON o.entry=f.entry AND o.symbol=json_extract(r.value,'$.shadow_symbol')
-        WHERE r.key IN (SELECT value FROM json_each(?)) AND f.entry<?
-        AND json_extract(r.value,'$.shadow_symbol') IS NOT NULL
+    for key, past, submitted, symbol, observed, gross in c.execute("""WITH requested AS (
+        SELECT value FROM json_each(?)), choices AS (
+            SELECT f.entry,f.cohort,f.submitted,r.key AS hypothesis,json_extract(r.value,'$.shadow_symbol') AS symbol
+            FROM forecasts f JOIN json_each(f.body,'$.candidates') r WHERE r.key IN (SELECT value FROM requested)
+            UNION ALL
+            SELECT f.entry,f.cohort,f.submitted,f.hypothesis,json_extract(f.body,'$.shadow_symbol')
+            FROM forecasts f WHERE f.hypothesis IN (SELECT value FROM requested))
+        SELECT d.hypothesis,d.entry,d.submitted,d.symbol,o.observed,json_extract(o.body,'$.gross_bps')
+        FROM choices d JOIN seals s USING(entry) JOIN cohorts h ON h.id=d.cohort
+        LEFT JOIN outcomes o ON o.entry=d.entry AND o.symbol=d.symbol
+        WHERE d.entry<? AND d.symbol IS NOT NULL
         AND json_extract(h.body,'$.document.manifest.source')=? AND json_extract(h.body,'$.document.manifest.origin')=?
-        ORDER BY f.entry""", (encode(list(requests)), entry, m['source'], m['origin'])):
+        ORDER BY d.entry""", (encode(list(requests)), entry, m['source'], m['origin'])):
         deadline = past + alpha.HORIZON + GRACE
         available = observed if gross is not None else min(observed if observed is not None else deadline, deadline)
         histories[key].append((submitted, symbol, past, available, gross))

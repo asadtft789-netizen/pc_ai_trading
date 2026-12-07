@@ -220,3 +220,19 @@ class ForwardResearchTests(unittest.TestCase):
             self.assertEqual(after['pre_decision'], 'halted')
             self.assertEqual(after['shadow_count_before_decision'], 1)
             self.assertFalse(after['adaptive_taken'])
+
+    def test_legacy_same_hypothesis_drawdown_cannot_reset_when_batched(self):
+        cohort = self.enroll()
+        first = self.start + alpha.HORIZON + forward.OFFSET
+        current = first + 2*alpha.HORIZON
+        key, symbol = 'legacy-shock', SYMBOLS[0]
+        with forward._store() as c, c:
+            c.execute('INSERT INTO hypotheses VALUES(?,?,?,?)', (key, 1, '[]', 'frozen V1'))
+            c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)', (first,cohort,key,first-SPAN,
+                                                                 encode(dict(shadow_symbol=symbol))))
+            c.execute('INSERT INTO seals VALUES(?,?,?)', (first,first-SPAN,'legacy fixture'))
+            c.execute('INSERT INTO outcomes VALUES(?,?,?,?,?)', (first,symbol,first+alpha.HORIZON,-8800.,
+                                                                  encode(dict(gross_bps='-8800'))))
+            decision = forward._batch_positions(c,self.manifest(self.start,9),{key:symbol},current,current-SPAN)[key]
+            self.assertEqual(decision['pre_decision'], 'halted')
+            self.assertFalse(decision['adaptive_taken'])
