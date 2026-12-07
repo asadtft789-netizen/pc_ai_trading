@@ -39,7 +39,8 @@ class StagingAuditCases(unittest.TestCase):
                 '0:0:755', f'{os.getuid()}:{os.getgid()}:755').replace('0:0:644:1', f'{os.getuid()}:{os.getgid()}:644:1')
             files = {f'history_{name}.py': b'# stub\n' for name in names}
             files.update({f'deploy/phoenix/history/{name}': b'# fixture\n' for name in
-                          ('phoenix-history-sandbox.service', 'phoenix-history-sandbox.timer')})
+                          ('phoenix-history-sandbox.service', 'phoenix-history-sandbox.timer', 'phoenix-history-forward.service',
+                           'phoenix-history-forward.timer', 'phoenix-history-forward.path')})
             files['deploy/phoenix/history/server-install.sh'] = f'printf trusted > {shlex.quote(str(marker))}\n'.encode()
             packet = root/'release.tgz'
             with tarfile.open(packet, 'w:gz') as packaged:

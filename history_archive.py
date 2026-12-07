@@ -358,10 +358,14 @@ def main():
     os.umask(0o077)
     try:
         if args.action == 'draft':
+            import history_owner_recovery as recovered
+
             plan = proposed(_day(args.start), args.validation_registry, read(args.exclusions), args.rights_reviewer,
                             args.rights_basis, sha256(_bytes(args.rights_evidence, 1 << 20)).hexdigest(),
                             sha256(_bytes(args.terms_snapshot)).hexdigest())
             validate_plan(plan)
+            if recovered.inventory_overlap(plan['start'], plan['stop']):
+                raise ValueError('archive proposal overlaps the recovered original inventory')
             print(encode(plan))
         else:
             raise ValueError('legacy historical acquisition and normalization are on HOLD; use the owner profile status')
