@@ -157,6 +157,43 @@ class ActivationCases(TestCase):
         with self.assertRaisesRegex(ValueError,'restore approval differs'):
             forward.resume_restored(self.site,self.signers,self.witness,*admission)
 
+    def test_restore_requires_complete_authenticated_checkpoint_prefix(self):
+        cohort = self.enroll()
+        entry = self.start+forward.alpha.HORIZON+forward.OFFSET
+        self.now = entry-60
+        self.packet(f'observe-{entry}',self.observation(cohort,entry))
+        self.assertEqual(self.tick()['state'],'forecast_sealed')
+        current = forward._path()
+        witness = forward._witness(self.site,self.witness)
+        latest = digest(witness.head())
+        replacement = self.root/'restore-prefix.sqlite'
+        replacement.write_bytes(current.read_bytes())
+        os.replace(replacement,current)
+        verified = forward.verify_restore(self.site,self.witness,current,latest)
+        approval = self.signed('forward-resume-restored',freshness=verified['freshness'],
+                               file_identity=verified['file_identity'])
+        anchor = witness.path.read_bytes()
+        missing = witness._path(1,'intent')
+        original = missing.read_bytes()
+        missing.unlink()
+        with self.assertRaisesRegex(ValueError,'checkpoint history is incomplete'):
+            forward.verify_restore(self.site,self.witness,current,latest)
+        with self.assertRaisesRegex(ValueError,'checkpoint history is incomplete'):
+            forward.resume_restored(self.site,self.signers,self.witness,*approval)
+        self.assertEqual(witness.path.read_bytes(),anchor)
+        with self.assertRaisesRegex(ValueError,'explicit restore admission'):
+            self.tick()
+        missing.write_bytes(original.replace(b'"mac":"',b'"mac":"0',1))
+        with self.assertRaisesRegex(ValueError,'checkpoint authentication failed'):
+            forward.resume_restored(self.site,self.signers,self.witness,*approval)
+        self.assertEqual(witness.path.read_bytes(),anchor)
+        missing.write_bytes(original)
+        self.now += 1
+        self.assertEqual(forward.resume_restored(self.site,self.signers,self.witness,*approval)['state'],
+                         'forward_restore_admitted')
+        self.assertEqual(self.tick()['state'],'awaiting_approved_receipts')
+        self.assertEqual(witness.audit(),latest)
+
     def test_malformed_atomic_pairs_do_not_block_the_same_or_next_outcome(self):
         cohort = self.enroll()
         entry = self.start+forward.alpha.HORIZON+forward.OFFSET

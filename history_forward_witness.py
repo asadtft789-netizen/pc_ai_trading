@@ -206,6 +206,8 @@ class FreshWitness(Witness):
         anchor, head, pending, _ = self._records(restore=True)
         if pending or (retained_head is not None and retained_head != digest(head)):
             raise Hold('restore requires the independently retained latest committed head')
+        # Both restore verification and signed admission must authenticate the full prefix.
+        self._audit_prefix(head)
         if self.project(c,check=True) != head['state']:
             raise Hold('registry differs from externally retained authenticated checkpoint')
         return anchor,head
@@ -221,16 +223,22 @@ class FreshWitness(Witness):
         _, anchored, pending, _ = self._records()
         if pending:
             raise Hold('settle the pending forward checkpoint before a full audit')
-        previous = self._record(0,'head')
-        if previous.get('previous') is not None:
-            raise Hold('invalid forward genesis checkpoint')
-        for seq in range(1,anchored['sequence']+1):
-            intent = self._record(seq,'intent')
-            head = self._record(seq,'head')
-            if intent.get('previous') != digest(previous) or intent.get('operation') not in OPERATIONS:
-                raise Hold('forward checkpoint prefix has changed')
-            self._validate_successor(previous,intent,head)
-            previous = head
+        return self._audit_prefix(anchored)
+
+    def _audit_prefix(self, anchored):
+        try:
+            previous = self._record(0,'head')
+            if previous.get('previous') is not None:
+                raise Hold('invalid forward genesis checkpoint')
+            for seq in range(1,anchored['sequence']+1):
+                intent = self._record(seq,'intent')
+                head = self._record(seq,'head')
+                if intent.get('previous') != digest(previous) or intent.get('operation') not in OPERATIONS:
+                    raise Hold('forward checkpoint prefix has changed')
+                self._validate_successor(previous,intent,head)
+                previous = head
+        except FileNotFoundError as error:
+            raise Hold('forward checkpoint history is incomplete') from error
         if previous != anchored:
             raise Hold('forward witness prefix disagrees with its independent head')
         return digest(anchored)
