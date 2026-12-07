@@ -51,7 +51,7 @@ class ForwardResearchTests(unittest.TestCase):
         forward.provision(self.site, self.witness)
 
     def signed(self, purpose, **fields):
-        if purpose == 'forward-register':
+        if purpose in ('forward-register','forward-capture'):
             body = dict(profile=owner.PROFILE, registry_id=self.site['registry_id'], owner='capturer',
                         decision='authorize', purpose=purpose, **fields)
             namespace = owner.NAMESPACE+'-'+purpose
@@ -95,7 +95,7 @@ class ForwardResearchTests(unittest.TestCase):
         return self.signed('outcome', cohort=cohort, source=self.source, entry=entry, symbol=symbol,
                            receipt=digest(target), target=target)
 
-    def test_daily_learning_and_simulation_start_without_full_historical_window(self):
+    def test_cold_start_retains_market_labels_before_screening_support(self):
         cohort = self.enroll()
         first_entry = self.start + alpha.HORIZON + forward.OFFSET
         for tick in range(43):
@@ -123,12 +123,10 @@ class ForwardResearchTests(unittest.TestCase):
         report = forward.report(self.site,self.witness)
         self.assertEqual(report['counts']['forecasts'], 43)
         self.assertEqual(report['counts']['outcomes'], 84)
-        self.assertGreater(report['counts']['hypotheses'], 1)
+        self.assertEqual(report['counts']['hypotheses'], 0)
         self.assertTrue(any(row['training_rows'] >= 24 for row in report['recent']))
-        self.assertEqual(report['evidence'][0]['origin'], 'synthetic')
-        self.assertEqual(report['accuracy'][0]['settled_labels'], 84)
-        self.assertGreater(report['accuracy'][0]['zero_forecast_rmse_bps'], 0)
-        self.assertGreater(float(report['evidence'][0]['sum_independent_shadow_pnl_usd']['40']), 0)
+        self.assertEqual(report['outcomes'], {'settled': 84})
+        self.assertEqual(report['batch']['result_rows'], 0)  # Market observations are learning before a screen has support.
         self.assertEqual(report['authority'], 'none')
         with self.assertRaisesRegex(ValueError, 'externally retained'):
             forward.verify_restore(self.site,self.witness,snapshot,report['checkpoint'])
@@ -208,17 +206,17 @@ class ForwardResearchTests(unittest.TestCase):
         with forward._store() as c, c:
             c.execute('INSERT INTO hypotheses VALUES(?,?,?,?)', (key, 1, '[]', 'synthetic shock'))
             c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)', (first, cohort, key, first-SPAN,
-                                                                 encode(dict(shadow_symbol=symbol))))
+                                                                 encode(dict(candidates={key: dict(shadow_symbol=symbol)}))))
             c.execute('INSERT INTO seals VALUES(?,?,?)', (first, first-SPAN, 'fixture'))
             c.execute('INSERT INTO outcomes VALUES(?,?,?,?,?)', (first, symbol, current, -8800.,
                                                                   encode(dict(gross_bps='-8800'))))
-            before = forward._position(c, self.manifest(self.start, 9), key, current, symbol, current-SPAN)
+            before = forward._batch_positions(c, self.manifest(self.start, 9), {key: symbol}, current, current-SPAN)[key]
             self.assertEqual(before['pre_decision'], 'active')
             self.assertEqual(before['reason'], 'previous_outcome_not_available')
             self.assertFalse(before['adaptive_taken'])
         with forward._store(read_only=True) as c:
             later = current + alpha.HORIZON
-            after = forward._position(c, self.manifest(self.start, 9), key, later, symbol, later-SPAN)
+            after = forward._batch_positions(c, self.manifest(self.start, 9), {key: symbol}, later, later-SPAN)[key]
             self.assertEqual(after['pre_decision'], 'halted')
             self.assertEqual(after['shadow_count_before_decision'], 1)
             self.assertFalse(after['adaptive_taken'])

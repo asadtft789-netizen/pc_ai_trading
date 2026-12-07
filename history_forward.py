@@ -3,7 +3,6 @@ import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 from hashlib import sha256
-from itertools import combinations
 from math import sqrt
 from pathlib import Path
 import sqlite3
@@ -11,15 +10,13 @@ import time
 
 import history_alpha as alpha
 import history_archive as archive
-import history_archive_campaign as frontier
 import history_discovery as discovery
 import history_discovery_inputs as inputs
-import history_discovery_search as search
-import history_forecast as statistics
+import history_forward_batch as batch
 import history_owner_integrity as integrity
 import history_owner_research as owner
 import history_owner_risk as risk
-from history_features import DAY, np
+from history_features import DAY
 from history_inputs import SPAN, SYMBOLS, digest, encode
 from history_quality import BPS, SCENARIOS, amount, render
 
@@ -29,7 +26,6 @@ OFFSET = 2 * SPAN
 LEAD = 3 * SPAN
 GRACE = DAY
 MAX_COHORT_DAYS = 31
-TRAINING_ROWS = 504
 WITNESS_CAPACITY = 250_000  # A forecast uses two commits, and its two labels use up to two more.
 METADATA_SHA = owner.recovery.INVENTORY_METADATA_SHA256
 SCHEMA = {
@@ -109,7 +105,8 @@ def provision(site, original):
 def _implementation():
     root = Path(__file__).resolve().parent
     return digest([sha256((root / name).read_bytes()).hexdigest() for name in (
-        'history_forward.py', 'history_owner_risk.py', 'history_discovery_search.py',
+        'history_forward.py', 'history_forward_batch.py', 'history_forward_capture.py',
+        'history_owner_risk.py', 'history_discovery_search.py',
         'history_discovery_inputs.py', 'history_archive_campaign.py', 'history_alpha.py',
         'history_features.py', 'history_forecast.py', 'history_inputs.py', 'history_quality.py')])
 
@@ -123,7 +120,7 @@ def manifest(start, days, source, rights_sha, receipt_signer, receipt_trust_sha,
     return dict(version=VERSION, start=start, stop=start + days * DAY, source=source, rights_sha256=rights_sha,
                 research_use=['simulate', 'retain', 'reuse_for_forward_training'], origin=origin,
                 receipt_signer=receipt_signer, receipt_trust_sha256=receipt_trust_sha,
-                evidence='exploratory_only', recovered_calendar_sha256=METADATA_SHA, implementation=_implementation())
+                evidence='exploratory_only', evaluator=batch.VERSION, recovered_calendar_sha256=METADATA_SHA, implementation=_implementation())
 
 
 def _calendar_binding(site):
@@ -160,7 +157,7 @@ def _calendar(site, identity, m, *, reserve_at=None):
             calendar.execute('INSERT INTO registrations VALUES(?,?,?,?,?)',
                              (identity, m['start'], m['stop'], reserve_at, expected[2]))
         _calendar_binding(site)
-        yield
+        yield stored[3] if stored is not None else reserve_at
 
 
 def _check_owner_calendar(site, original, m):
@@ -283,63 +280,10 @@ def _own_rows(c, m, cut):
         FROM outcomes o JOIN forecasts f ON f.entry=o.entry JOIN cohorts h ON h.id=f.cohort
         WHERE o.gross IS NOT NULL AND o.observed<=? AND
         json_extract(h.body,'$.document.manifest.source')=? AND json_extract(h.body,'$.document.manifest.origin')=?
-        ORDER BY f.entry DESC,o.symbol LIMIT ?""", (cut, m['source'], m['origin'], TRAINING_ROWS)).fetchall()
+        ORDER BY f.entry DESC,o.symbol LIMIT ?""", (cut, m['source'], m['origin'], batch.TRAINING_ROWS)).fetchall()
 
 
-def _hypothesis(c, m, entry):
-    previous = c.execute("""SELECT r.id,r.terms FROM hypotheses r WHERE EXISTS(
-        SELECT 1 FROM forecasts f JOIN cohorts h ON h.id=f.cohort WHERE f.hypothesis=r.id AND
-        json_extract(h.body,'$.document.manifest.source')=? AND json_extract(h.body,'$.document.manifest.origin')=?)
-        ORDER BY r.slot DESC""", (m['source'], m['origin'])).fetchall()
-    # Only typed settled outcomes can influence this search. Assessment data is in a different registry.
-    scores = dict(c.execute("""SELECT hypothesis,sum(gross-40*(1+gross/20000))/(count(*)+24.0) FROM
-        (SELECT f.hypothesis,o.gross
-        FROM outcomes o JOIN forecasts f ON o.entry=f.entry JOIN cohorts h ON h.id=f.cohort
-        WHERE o.observed<=? AND o.gross IS NOT NULL AND f.hypothesis IS NOT NULL
-        AND o.symbol=json_extract(f.body,'$.shadow_symbol') AND json_extract(h.body,'$.document.manifest.source')=?
-        AND json_extract(h.body,'$.document.manifest.origin')=? ORDER BY o.entry DESC LIMIT ?) GROUP BY hypothesis""",
-                            (entry - LEAD, m['source'], m['origin'], TRAINING_ROWS)))
-    total, = c.execute('SELECT count(*) FROM hypotheses').fetchone()
-    explore = not previous or (entry // alpha.HORIZON) % 4 == 0
-    if explore:
-        seen = {tuple(map(tuple, inputs.parse(raw))) for _, raw in previous}
-        leaders = [dict(id=key, terms=tuple(map(tuple, inputs.parse(raw)))) for key, raw in previous[:24]
-                   if scores.get(key, 0) > 0]
-        options = frontier._plans(seen, leaders, [], 1)
-        if not options:
-            roots = ((name, side, q) for name in frontier.NAMES for side in ('high', 'low') for q in search.Q)
-            pair = next((tuple(sorted((left, right))) for left, right in combinations(roots, 2)
-                         if inputs.MECHANISMS[left[0]] != inputs.MECHANISMS[right[0]]
-                         and tuple(sorted((left, right))) not in seen), None)
-            if pair:
-                options = [(pair, 'bar_pair_exploration', None)]
-        if options:
-            terms, reason, _ = options[0]
-            key = digest([VERSION, terms])
-            if c.execute('SELECT 1 FROM hypotheses WHERE id=?', (key,)).fetchone():
-                return key, terms, None
-            if total < discovery.MAX_HYPOTHESES:
-                return key, terms, (total + 1, reason)
-    if previous:
-        rank = sorted(previous, key=lambda item: (-scores.get(item[0], .5), item[0]))
-        chosen = rank[(entry // alpha.HORIZON) % min(4,len(rank))]
-        return chosen[0], inputs.parse(chosen[1]), None
-    return None, (), None
-
-
-def _position(c, m, identity, entry, symbol, now):
-    # Reconstruct the named shadow account using only already retained outcome clocks.
-    rows = []
-    for past, submitted, sym, observed, gross in c.execute("""SELECT f.entry,f.submitted,
-        json_extract(f.body,'$.shadow_symbol'),o.observed,json_extract(o.body,'$.gross_bps')
-        FROM forecasts f JOIN seals s ON f.entry=s.entry JOIN cohorts h ON h.id=f.cohort
-        LEFT JOIN outcomes o ON o.entry=f.entry AND o.symbol=json_extract(f.body,'$.shadow_symbol')
-        WHERE f.hypothesis=? AND f.entry<? AND json_extract(f.body,'$.shadow_symbol') IS NOT NULL
-        AND json_extract(h.body,'$.document.manifest.source')=? AND json_extract(h.body,'$.document.manifest.origin')=?
-        ORDER BY f.entry""", (identity, entry, m['source'], m['origin'])):
-        deadline = past + alpha.HORIZON + GRACE
-        available = observed if gross is not None else min(observed if observed is not None else deadline, deadline)
-        rows.append((submitted, sym, past, available, gross))
+def _replay_position(rows, symbol, entry, now):
     rows.append((now, symbol, entry, entry+alpha.HORIZON, None))
     stop = max(row[3] for row in rows) + 1
     _, receipts = risk.replay(rows, set(range(len(rows))), stop)
@@ -349,29 +293,23 @@ def _position(c, m, identity, entry, symbol, now):
             if key in receipt}
 
 
-def _calculate(c, m, entry, current, now):
-    fit = _own_rows(c, m, entry-LEAD)
-    key, terms, new = _hypothesis(c, m, entry)
-    forecasts = {symbol: dict(gross_bps=0., probability_20=None, probability_40=None, condition=False)
-                 for symbol in SYMBOLS}
-    if len(fit) >= search.MIN_SCREEN and key:
-        fitting = search.Panel(np.asarray([r[0] for r in fit]), tuple(r[1] for r in fit),
-                               np.asarray([r[2] for r in fit]), np.asarray([inputs.parse(r[3]) for r in fit], dtype=float))
-        future = search.Panel(np.asarray([now]*len(SYMBOLS)), tuple(SYMBOLS), np.full(len(SYMBOLS), np.nan),
-                              np.asarray([current[symbol] for symbol in SYMBOLS], dtype=float))
-        thresholds = search.thresholds(fitting)
-        trained = search.select(terms, fitting, thresholds)
-        for index, signal in enumerate(search.select(terms, future, thresholds)):
-            if signal and int(trained.sum()) >= search.MIN_SCREEN:
-                gross, p20, p40 = search._fit_signal(fitting, trained)
-                forecasts[SYMBOLS[index]] = dict(gross_bps=gross, probability_20=p20, probability_40=p40, condition=True)
-    candidates = [s for s, q in forecasts.items() if q['condition'] and q['probability_40'] >= .60
-                  and statistics.net(q['gross_bps'], 40) > 0]
-    shadow = max(candidates, key=lambda s: forecasts[s]['gross_bps'], default=None)
-    position = _position(c, m, key, entry, shadow, now) if shadow else None
-    return key, new, dict(terms=terms, training_rows=len(fit), features=current, predictions=forecasts,
-                          shadow_symbol=shadow, simulation=position, verdict='exploratory_only',
-                          validation='requires_separate_independent_study')
+def _batch_positions(c, m, requests, entry, now):
+    if not requests:
+        return {}
+    histories = {key: [] for key in requests}
+    for key, past, submitted, symbol, observed, gross in c.execute("""SELECT r.key,f.entry,f.submitted,
+        json_extract(r.value,'$.shadow_symbol'),o.observed,json_extract(o.body,'$.gross_bps')
+        FROM forecasts f JOIN seals s USING(entry) JOIN cohorts h ON h.id=f.cohort
+        JOIN json_each(f.body,'$.candidates') r
+        LEFT JOIN outcomes o ON o.entry=f.entry AND o.symbol=json_extract(r.value,'$.shadow_symbol')
+        WHERE r.key IN (SELECT value FROM json_each(?)) AND f.entry<?
+        AND json_extract(r.value,'$.shadow_symbol') IS NOT NULL
+        AND json_extract(h.body,'$.document.manifest.source')=? AND json_extract(h.body,'$.document.manifest.origin')=?
+        ORDER BY f.entry""", (encode(list(requests)), entry, m['source'], m['origin'])):
+        deadline = past + alpha.HORIZON + GRACE
+        available = observed if gross is not None else min(observed if observed is not None else deadline, deadline)
+        histories[key].append((submitted, symbol, past, available, gross))
+    return {key: _replay_position(histories[key], symbol, entry, now) for key, symbol in requests.items()}
 
 
 def predict(site, signers, original, doc, sig):
@@ -408,11 +346,12 @@ def predict(site, signers, original, doc, sig):
                         observed = next(row['warmup'] for row in doc['observations'] if row['symbol'] == symbol)
                         if not _consistent(observed, previous['document']['target']):
                             raise integrity.Hold('forward warm-up conflicts with a retained source observation')
-                key, new, report = _calculate(c, m, entry, features, original_time)
+                rows = _own_rows(c, m, entry-LEAD)
+                new, report = batch.calculate(c, m, entry, features, original_time, entry-LEAD, rows,
+                    lambda requests: _batch_positions(c, m, requests, entry, original_time))
                 def save():
-                    if new:
-                        c.execute('INSERT INTO hypotheses VALUES(?,?,?,?)', (key, new[0], encode(report['terms']), new[1]))
-                    c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)', (entry, cohort, key, original_time,
+                    c.executemany('INSERT INTO hypotheses VALUES(?,?,?,?)', new)
+                    c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)', (entry, cohort, None, original_time,
                                                                         encode(dict(report, receipt=auth))))
                 witness.atomic_research(c, operation, identity, save, context={'clock': original_time, 'entry': entry})
             seal = c.execute('SELECT observed FROM seals WHERE entry=?', (entry,)).fetchone()
@@ -424,7 +363,9 @@ def predict(site, signers, original, doc, sig):
             head = digest(witness.head(inspect_prepared=True)[0])
             witness.atomic_research(c, 'forward_seal', identity, lambda: c.execute('INSERT INTO seals VALUES(?,?,?)',
                                       (entry, proven_at, head)), context={'clock': proven_at, 'entry': entry})
-            return dict(entry=entry, state='forecast_sealed', witnessed_at=proven_at, authority='none')
+            record = inputs.parse(c.execute('SELECT body FROM forecasts WHERE entry=?', (entry,)).fetchone()[0])
+            return dict(entry=entry, state='forecast_sealed', witnessed_at=proven_at, authority='none',
+                        new_hypotheses=len(record.get('screens', [])), sealed_candidates=len(record.get('candidates', {})))
 
 
 def settle(site, signers, original, doc, sig):
@@ -470,14 +411,16 @@ def settle(site, signers, original, doc, sig):
                     complete, reason = False, 'conflicting_source_observation'
             gross = BPS * (amount(target[-1][5]) / amount(target[0][2]) - 1) if complete else None
             forecast = inputs.parse(row[0])
-            position = forecast['simulation'] if forecast['shadow_symbol'] == symbol else None
+            position = forecast.get('simulation') if forecast.get('shadow_symbol') == symbol else None
             pnl = None
             if gross is not None and position and position['adaptive_taken']:
                 pnl = {str(cost): render(amount(position['adaptive_notional_usd'][str(cost)]) *
                                          risk._net(gross, cost) / BPS) for cost in SCENARIOS}
+            prediction = forecast.get('predictions', {}).get(symbol)
             report = dict(receipt=auth, state='settled' if complete else 'unresolved', simulated_pnl_usd=pnl,
                           gross_bps=None if gross is None else render(gross),
-                          prediction_error_bps=None if gross is None else render(gross-amount(forecast['predictions'][symbol]['gross_bps'])),
+                          prediction_error_bps=None if gross is None or prediction is None else render(gross-amount(prediction['gross_bps'])),
+                          candidate_results=batch.settle(forecast, symbol, gross),
                           reason=reason, authority='none')
             witness.atomic_research(c, 'forward_outcome', identity, lambda: c.execute(
                 'INSERT INTO outcomes VALUES(?,?,?,?,?)', (entry, symbol, now, None if gross is None else float(gross), encode(report))),
@@ -488,10 +431,10 @@ def settle(site, signers, original, doc, sig):
 def _expire(site, original, entry, symbol):
     with owner._locks(original), _store() as c:
         witness = _witness(site, original)
-        row = c.execute('SELECT cohort FROM forecasts JOIN seals USING(entry) WHERE entry=?', (entry,)).fetchone()
+        row = c.execute('SELECT cohort,body FROM forecasts JOIN seals USING(entry) WHERE entry=?', (entry,)).fetchone()
         if row is None or symbol not in SYMBOLS:
             raise integrity.Hold('no sealed forward opportunity to expire')
-        cohort, = row
+        cohort, forecast = row
         m = _cohort(c, cohort)
         _check_owner_calendar(site, original, m)
         identity = digest([cohort, entry, symbol, 'missing'])
@@ -501,14 +444,15 @@ def _expire(site, original, entry, symbol):
                 return dict(entry=entry, symbol=symbol, state='outcome_already_recorded')
             if now <= entry + alpha.HORIZON + GRACE:
                 raise integrity.Hold('settlement window is still open')
-            body = encode(dict(state='unresolved', reason='approved_outcome_not_admitted_by_deadline', authority='none'))
+            body = encode(dict(state='unresolved', reason='approved_outcome_not_admitted_by_deadline', authority='none',
+                               candidate_results=batch.settle(inputs.parse(forecast), symbol, None)))
             witness.atomic_research(c, 'forward_gap', identity, lambda: c.execute(
                 'INSERT INTO outcomes VALUES(?,?,?,?,?)', (entry, symbol, now, None, body)),
                 context={'clock': now, 'entry': entry, 'symbol': symbol})
         return dict(entry=entry, symbol=symbol, state='unresolved', authority='none')
 
 
-def report(site, original):
+def report(site, original, candidate=None):
     with owner._locks(original), _store(read_only=True) as c:
         witness = _witness(site, original)
         head = witness.verify(_project(c, check=True))
@@ -527,7 +471,7 @@ def report(site, original):
                     json_extract(h.body,'$.document.manifest.source') AS source, gross,
                     CAST(json_extract(o.body,'$.prediction_error_bps') AS REAL) AS error
                 FROM outcomes o JOIN forecasts f ON f.entry=o.entry JOIN cohorts h ON h.id=f.cohort
-                WHERE o.gross IS NOT NULL) GROUP BY 1,2 ORDER BY 1,2""")]
+                WHERE o.gross IS NOT NULL AND json_type(f.body,'$.predictions')='object') GROUP BY 1,2 ORDER BY 1,2""")]
         groups = {}
         for origin, source, raw in c.execute("""SELECT json_extract(h.body,'$.document.manifest.origin'),
             json_extract(h.body,'$.document.manifest.source'),json_extract(o.body,'$.simulated_pnl_usd')
@@ -543,7 +487,7 @@ def report(site, original):
                          observed_simulated_positions=dict(decisions)) for (origin, source), (pnl, decisions) in sorted(groups.items())]
         return dict(state='exploratory_only', authority='none', checkpoint=digest(head),
                     ceiling=discovery.MAX_HYPOTHESES, counts=counts, outcomes=dict(disposition),
-                    accuracy=accuracy, evidence=evidence, recent=latest)
+                    accuracy=accuracy, evidence=evidence, recent=latest, batch=batch.summary(c, candidate))
 
 
 def verify_restore(site, original, candidate, retained_head):
@@ -553,6 +497,20 @@ def verify_restore(site, original, candidate, retained_head):
         if not inputs._pin(retained_head) or digest(head) != retained_head:
             raise integrity.Hold('forward restore differs from the independently retained latest head')
         return dict(state='verified_forward_snapshot', checkpoint=digest(head), authority='none')
+
+
+def capture_release(site, original, identity):
+    """Export the exact proof the owner may authorize at the capture site."""
+    with owner._locks(original), _store(read_only=True) as c:
+        head = _witness(site, original).verify(_project(c, check=True))
+        m = _cohort(c, identity)
+        _check_owner_calendar(site, original, m)
+        if m['origin'] != 'observed_market' or _clock() >= m['start']:
+            raise integrity.Hold('capture release requires a live-source reservation before observations')
+        with _calendar(site, identity, m) as reserved_at:
+            return dict(profile=owner.PROFILE, purpose='forward-capture', registry_id=site['registry_id'],
+                        owner=site['owner'], decision='authorize', cohort=identity, manifest=m,
+                        registered_at=reserved_at, checkpoint=digest(head))
 
 
 def _signed(path):
@@ -614,8 +572,12 @@ def timer_status():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    for name in ('provision', 'tick', 'report'):
+    for name in ('provision', 'tick'):
         commands.add_parser(name)
+    summary = commands.add_parser('report')
+    summary.add_argument('--candidate')
+    capture = commands.add_parser('capture-release')
+    capture.add_argument('cohort')
     restore = commands.add_parser('verify-restore')
     restore.add_argument('candidate', type=Path)
     restore.add_argument('retained_head')
@@ -643,7 +605,9 @@ def main():
             elif args.action == 'tick':
                 result = tick(site, signers, witness)
             elif args.action == 'report':
-                result = report(site, witness)
+                result = report(site, witness, args.candidate)
+            elif args.action == 'capture-release':
+                result = capture_release(site, witness, args.cohort)
             elif args.action == 'verify-restore':
                 result = verify_restore(site, witness, args.candidate, args.retained_head)
             else:

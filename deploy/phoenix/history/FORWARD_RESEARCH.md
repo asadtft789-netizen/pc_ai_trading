@@ -1,12 +1,12 @@
 # Forward-only exploratory research
 
-This is the operator-authorized development path for fresh BTCUSDT and ETHUSDT five-minute spot bars. It uses a separate ledger and the existing sandbox timer and settled capital policy. After approval, the first pre-entry receipt can register a hypothesis immediately and the first settled four-hour path can enter development memory. Statistical validation still uses the separate independent prospective protocol, including its original calendar, sample and comparison requirements. The sandbox holds no broker authority.
+This is the operator-authorized development path for fresh BTCUSDT and ETHUSDT five-minute spot bars. It uses the existing forward ledger, sandbox timer and settled capital policy. The first settled four-hour path can enter development memory immediately. New candidates can be screened once sufficient earlier market clocks are available. Statistical validation still uses the separate independent prospective protocol, including its original calendar, sample and comparison requirements. The sandbox holds no broker authority.
 
 ## Calendar and custody
 
 - The operator's recovered inventory reports 44 instruments and 299,081 cleaned rows. Inventory SHA-256 `6d6bf0f751bf586070c557706d4dce8763c2697866b179e4240d1931def33552`. The 2018–2019 proposals overlap BTC_USD, ETH_USD and other recorded instrument spans. Inventory bounds alone do not establish the original partitions or resolve the historical HOLD.
 - A forward cohort spans 1–31 whole UTC days and starts no earlier than January 1, 2027 UTC (05:00 PKT). Register it before its start. Reserve each subsequent disjoint cohort ahead of time. The existing canonical prospective registry atomically excludes overlap in both directions. A forward reservation cannot run as a validation manifest. December 14–16 is outside this path.
-- Use a licensed capture with original ingestion clocks for both symbols. Review the grant for automated collection, simulation, retention and reuse for subsequent development. Keep the actual grant, original provider artifacts and their hashes in source custody. No source is approved by this release. There is no historical or live provider downloader in the forward worker.
+- Use a licensed capture with original ingestion clocks for both symbols. Review the grant for automated collection, simulation, retention and reuse for subsequent development. Keep the actual grant, original provider artifacts and their hashes in source custody. No source is approved by this release. The research worker has no network access. The separate capture program has a review-gated HTTPS GET adapter.
 - Use the signed V2.5.1 site profile and its mounted independent journal. The forecaster publishes its first completed head there and then records a pre-entry verification of that head. The independently retained journal must remain outside the database's rollback domain. This proves ordering under the trusted host clock and delegated capture contract. It is not a third-party timestamp attestation.
 
 ## Shortest operator path after review
@@ -57,6 +57,29 @@ Use the reviewed release tree and existing pinned interpreter. The commands belo
    forward verify-restore "$CANDIDATE_ABSOLUTE_PATH" "$LATEST_OFFSITE_HEAD"
    ```
 
+### Automated capture and delivery after review
+
+The supported adapter source identifier is `binance-spot-klines-forward-v1`. Obtain applicable written permission for that endpoint and workflow before selecting it. The existing equity collector has a different source identity and needs no changes. This optional capture process runs under a separate account with access to the dedicated forward receipt key. Keep its private 0700 journal and outbox in a new directory per approved cohort. Its only provider boundary is the fixed HTTPS candle GET endpoint. It refuses redirects, proxy settings and requests outside the approved calendar.
+
+1. Use `SOURCE=binance-spot-klines-forward-v1` for the registered cohort. Before its first observation, obtain the exact witnessed canonical export. The owner reviews the export against the grant and signs it as a second, capture-side authorization.
+
+   ```sh
+   forward capture-release "$COHORT" > capture-release.json
+   ssh-keygen -Y sign -f "$OWNER_KEY" -n phoenix-owner-historical-research-v242-forward-capture capture-release.json
+   ```
+
+2. Provide the release, its `.sig` and the exact rights file to the capture account. Provision the root-controlled owner and receipt **public** allowlists on the capture host under `/etc/phoenix-history-owner/owner-signers` and `/etc/phoenix-history-owner/forward-receipt-signers`. Use the same pinned release bytes on both hosts. On the capture host, schedule this command sequence once a minute as the capture account. Use an absolute, private `CAPTURE_LOCK` path. The capture CLI gates each provider request by the signed release and exact rights bytes. Loss of scope or trust stops authorization. Remove the capture release from the account to withdraw permission.
+
+   ```sh
+   /usr/bin/flock -n "$CAPTURE_LOCK" /usr/bin/env "$PINNED_PYTHON" -B "$RELEASE_DIR/history_forward_capture.py" \
+     "$CAPTURE_RELEASE_JSON" "$CAPTURE_RIGHTS_FILE" "$CAPTURE_JOURNAL_DIR" "$CAPTURE_OUTBOX" "$CAPTURE_KEY"
+   bash "$RELEASE_DIR/deploy/phoenix/history/forward-capture-transfer.sh" "$CAPTURE_OUTBOX" "$RESEARCH_INBOX_ALIAS"
+   ```
+
+   For the transfer helper, configure a verified SSH alias and a receiving account restricted to the existing private research inbox. The helper uses `rsync` on both ends and publishes signatures before their JSON files. Its retries preserve bytes already in the inbox. An existing authenticated transfer worker can deliver the same two files in that order. Keep the minute job and sandbox timer within the documented forecast intake window. The receipt key stays on the capture side.
+
+3. Audit a receipt by reading its `catalogs` row in the capture database using the envelope's `receipt` hash. The catalog lists provider-response identities and raw SHA-256 hashes. `raw` holds the original URL, response bytes and acquisition clock for each identity. A revision visible at the applicable cutoff leaves the bar missing. Each emitted packet and its catalog commit before publication and a restart resumes the same bytes.
+
 ## Capture handoff
 
 Use canonical compact sorted-key ASCII JSON followed by one newline for the signed bytes. Use the original provider-response SHA-256 (`receipt`) and stable first acquisition times for each bar. The capture signer is responsible for linking the normalized bars to those artifacts and excluding disputed revisions. The sandbox verifies the signed envelope, scope and consistency with already retained overlapping bars. It does not independently retrieve provider artifacts. No credential should be included in these files. Bar arrays have this order.
@@ -76,8 +99,19 @@ Sign using `ssh-keygen -Y sign -f "$CAPTURE_KEY" -n "$NAMESPACE" "$RECEIPT_JSON"
 
 ## What the report measures
 
-The worker stores immutable hypotheses, forecasts, checkpoint seals and individual settlements. It derives prediction error and compares aggregate pre-entry forecast RMSE to a zero forecast on the same settled labels. It keeps separate evidence for synthetic and observed inputs. The P&L summary adds results across separate per-hypothesis simulations. It does not represent one shared live portfolio. Simulation uses the same 0/20/40 bps scenarios and the existing adaptive policy with its 4% cap, 16-settlement monitor, robust recovery and 2% settled loss trigger. An extreme move or price gap can overshoot that trigger.
+The worker stores immutable hypotheses, forecasts, checkpoint seals and individual settlements. It derives prediction error and compares aggregate pre-entry forecast RMSE to a zero forecast on the same settled labels. Use `forward report --candidate "$HYPOTHESIS_ID"` for one strategy. Reports separate synthetic and observed inputs. The P&L summary adds results across separate per-hypothesis simulation accounts. Simulation uses the same 0/20/40 bps scenarios and the existing adaptive policy with its 4% cap, 16-settlement monitor, robust recovery and 2% settled loss trigger. An extreme move or price gap can overshoot that trigger.
 
-Training and prioritization draw on previously arrived labels for the same authorized source and evidence origin. Cold-start forecasts have no fitted edge and stay in cash. The planner tries a new registered bar mechanism at bounded intervals and allocates other decisions to testing or refining older ones. The lifetime ledger admits at most 10,000 distinct forward hypothesis identities across all cohorts, with no per-cohort reset. The single existing worker handles at most one inbox item per tick under the existing CPU and memory restrictions. The full SQLite projection is streamed for each witnessed mutation. Throughput and RSS on Server 2 remain unmeasured.
+The versioned batch evaluator spends at most 32 new slots per market decision, 100 per UTC day and 10,000 across the lifetime of the same ledger. It uses up to 504 settled symbol labels available before the feature cutoff. Screening first requires 48 distinct prior clocks. Each screen requires at least 24 matching fit clocks and 12 matched clocks in each later chronological segment. A rule must show positive results after 40 bps and an incremental gain over a same-clock equal-weight market basket in both segments. Duplicate behavior on the same screen is recorded and excluded from the shortlist. The planner reserves roughly 30% of new slots for alternatives when it has measured leaders and favors refinements only with positive settled net results and positive matched returns.
+
+The worker seals up to 24 candidate forecasts with one retained pre-entry checkpoint. Each candidate chooses at most one shadow position per horizon and shares the market labels with all other candidates on that clock. The report exposes forecast counts and shared market-clock counts separately. Serial dependence can remain across clocks as well. Screen scores, error summaries and shadow results carry no statistical inference or promotion authority. Existing risk and unit limits still govern the single worker. Forward cohorts signed for an older evaluator remain frozen to that evaluator and their evidence is retained.
+
+Run the resource and signed-path probes locally using the pinned Python environment. The limit caps the process address space at 192 MiB. This is an offline reproduction of the memory limit. Oracle filesystem and CPU throughput require a separate post-review measurement.
+
+```sh
+prlimit --as=201326592 -- python -m handoffs.forward_batch_benchmark
+prlimit --as=201326592 -- python offline_suite.py test_history_forward_batch test_history_forward
+```
+
+The 192 MiB-limited Cloud fixture screened and saved 10,000 distinct hypotheses over 600 simulated entry clocks and 100 eligible UTC days in 24.75 seconds. Peak RSS was 50.9 MiB, with 75.6 ms at the 95th percentile per planning and SQLite-write cycle. The planner assembled 3,980 candidate forecast records in this fixture. This benchmark excludes network latency and checkpoint I/O. The separately capped signed-path fixture includes mocked capture, signature verification, retained checkpoint publication, per-candidate settlement and replay.
 
 Forward results are adaptive development evidence. Positive shadow P&L, favorable RMSE or a long learning history cannot authorize promotion. Any prospective validation must freeze the candidate and comparisons before collecting disjoint independent evidence.
