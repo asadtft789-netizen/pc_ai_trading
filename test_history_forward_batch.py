@@ -82,7 +82,8 @@ class IntegratedBatchTests(TestCase):
                     for _, symbol, gross, _ in rows[i:i+2]:
                         c.execute('INSERT INTO outcomes VALUES(?,?,?,?,?)', (entry,symbol,entry+forward.alpha.HORIZON,
                            gross,encode(dict(state='settled',gross_bps=str(gross)))))
-            journal.atomic_research(c, 'forward_outcome', 'already-settled-fixture', seed)
+            journal.recover(c,self.now)
+            journal.atomic(c,'forward_outcome','already-settled-fixture',seed,self.now)
         self.now = target-SPAN
         prepared = self.observation(cohort,target)
         current = {symbol: [1.2 if i==0 else .87 for _ in FEATURES] for i,symbol in enumerate(SYMBOLS)}
@@ -142,16 +143,16 @@ class IntegratedBatchTests(TestCase):
             for stamp in range(cutoff-25*SPAN,cutoff+1,SPAN):
                 self.now = stamp
                 cycle()
-            observe = outbox/f'observe-{entry}.json'
+            observe = next(outbox.glob(f'observe-{entry}.*.receipt'))
             self.assertTrue(observe.exists())
             self.assertEqual(cycle()['published_receipts'],0)
-            document, signed = forward._signed(observe)
+            document, signed = forward.receipts.read(observe)
             self.assertTrue(all(bar is not None for row in document['observations'] for bar in row['warmup']))
             self.assertEqual(forward.predict(self.site,self.signers,self.witness,document,signed)['state'],'forecast_sealed')
             for stamp in range(entry,entry+forward.alpha.HORIZON+1,SPAN):
                 self.now = stamp
                 cycle()
             for symbol in SYMBOLS:
-                packet = outbox/f'outcome-{entry}-{symbol}.json'
-                self.assertEqual(forward.settle(self.site,self.signers,self.witness,*forward._signed(packet))['state'],'settled')
+                packet = next(outbox.glob(f'outcome-{entry}-{symbol}.*.receipt'))
+                self.assertEqual(forward.settle(self.site,self.signers,self.witness,*forward.receipts.read(packet))['state'],'settled')
             self.assertEqual(cycle()['published_receipts'],0)

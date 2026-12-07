@@ -128,12 +128,12 @@ def calculate(c, manifest, entry, current, now, cutoff_clock, rows, positions):
     rows = sorted(rows, key=lambda row: (row[0], row[1]))
     clocks = sorted({row[0] for row in rows})
     history = _historical(c, manifest, cutoff_clock)
-    day = entry // DAY * DAY
+    day = now // DAY * DAY
     spent, = c.execute('''SELECT coalesce(sum(coalesce(json_array_length(body,'$.screens'),0)),0)
-                           FROM forecasts WHERE entry>=? AND entry<?''', (day, day+DAY)).fetchone()
+                           FROM forecasts WHERE submitted>=? AND submitted<?''', (day, day+DAY)).fetchone()
     common = dict(batch=VERSION, training_rows=len(rows), training_clocks=len(clocks), features=current,
                   screens=[], candidates={}, verdict='exploratory_only', validation='requires_separate_independent_study',
-                  dependence_group=digest([manifest['source'], manifest['origin'], entry]), daily_new_before=spent)
+                  dependence_group=digest([manifest['source'], manifest['origin'], entry]), processing_day=day, daily_new_before=spent)
     # One fit clock, twelve earlier check clocks and twelve later check clocks
     # cannot be manufactured by sharing one market cycle across many strategies.
     if len(clocks) < search.MIN_SCREEN * 2:

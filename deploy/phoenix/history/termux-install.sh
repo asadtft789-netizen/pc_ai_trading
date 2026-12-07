@@ -36,8 +36,8 @@ cat > "$work/release.tar.gz"
 printf '%s  %s\n' "$pin" "$work/release.tar.gz" | sha256sum -c -
 mkdir "$work/tree" "$work/stage"
 tar -xzf "$work/release.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$work/tree"
-install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines,owner_risk,owner_verdict,forward,forward_batch,forward_capture}.py "$work/stage/"
-install -m 0644 "$work/tree"/deploy/phoenix/history/{server-install.sh,phoenix-history-sandbox.service,phoenix-history-sandbox.timer} \
+install -m 0644 "$work/tree"/history_{sandbox,inputs,evaluation,quality,features,forecast,opportunity,diagnosis,alpha,discovery,discovery_inputs,discovery_search,archive,archive_campaign,owner_integrity,owner_recovery,owner_research,owner_baselines,owner_risk,owner_verdict,forward,forward_batch,forward_capture,forward_receipts,forward_witness}.py "$work/stage/"
+install -m 0644 "$work/tree"/deploy/phoenix/history/{server-install.sh,phoenix-history-sandbox.service,phoenix-history-sandbox.timer,phoenix-history-forward.service,phoenix-history-forward.timer,phoenix-history-forward.path} \
     "$work/stage/"
 printf '%s\n' "$pin" > "$work/stage/archive.sha256"
 expected=("$work/stage/"*)

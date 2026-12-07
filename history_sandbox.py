@@ -516,10 +516,6 @@ def main():
 
             result['owner_research'] = (owner_research.timer_status() if args.ledger == owner_research.LAB
                                         else dict(state='HOLD', reason='owner research requires the canonical sandbox'))
-            if args.ledger == owner_research.LAB:
-                import history_forward
-
-                result['forward_research'] = history_forward.timer_status()
         elif args.operation == 'backup':
             if args.destination is None:
                 parser.error('backup needs --destination')

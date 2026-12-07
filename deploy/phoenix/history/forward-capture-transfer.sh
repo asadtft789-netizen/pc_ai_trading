@@ -6,5 +6,5 @@ outbox=$1
 alias=$2
 remote="$alias:/var/lib/phoenix-history-sandbox/forward-inbox/"
 ssh_cmd='ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ConnectTimeout=5'
-rsync -rt --ignore-existing --chmod=F600 -e "$ssh_cmd" --include='/*.json.sig' --exclude='*' "$outbox/" "$remote"
-rsync -rt --ignore-existing --chmod=F600 -e "$ssh_cmd" --include='/*.json' --exclude='*' "$outbox/" "$remote"
+# A packet contains both signed components. Default rsync temp+rename publishes it atomically.
+rsync -rt --ignore-existing --chmod=F600 -e "$ssh_cmd" --include='/*.receipt' --exclude='*' "$outbox/" "$remote"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Wake forward research when an atomic receipt arrives
+
+[Path]
+PathChanged=/var/lib/phoenix-history-sandbox/forward-inbox
+Unit=phoenix-history-forward.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

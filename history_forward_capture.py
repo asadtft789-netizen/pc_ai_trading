@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from urllib import parse as urlparse, request
 from urllib.error import URLError
 
 import history_alpha as alpha
 import history_archive as archive
 import history_forward as forward
+import history_forward_receipts as receipts
 import history_owner_research as owner
 from history_discovery_inputs import _pin, parse
 from history_inputs import SPAN, SYMBOLS, digest, encode
@@ -177,39 +178,18 @@ def _slice(c, symbol, clocks, maximum):
     return identity, bars
 
 
-def _publish(outbox, name, data):
-    path = owner._canonical(outbox)
-    if not path.is_dir() or path.stat().st_mode & 0o077:
-        raise ValueError('receipt outbox requires a private directory')
-    destination = path/name
-    if destination.exists():
-        if archive._bytes(destination, MAX_RESPONSE) != data:
-            raise ValueError('published receipt conflicts with its original bytes')
-        return
-    with NamedTemporaryFile(dir=path, prefix='.receipt-') as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
-        os.link(stream.name, destination, follow_symlinks=False)
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-
-
 def _sign(outbox, key, name, body, trust, principal):
     raw = (encode(body)+'\n').encode('ascii')
-    signature = outbox/(name+'.sig')
-    if signature.exists():
-        archive.verify_with_signers(body, archive._bytes(signature, 8192), principal,
-                                    forward.VERSION+'-'+body['purpose'], trust)
-        if (outbox/name).exists():
-            if archive._bytes(outbox/name, MAX_RESPONSE) != raw:
-                raise ValueError('published receipt conflicts with committed capture packet')
-            return False
-        _publish(outbox, name, raw)
-        return True
+    stem = name.removesuffix('.json')
+    prior = tuple(outbox.glob(f'{stem}.*.receipt'))
+    if prior:
+        if len(prior) != 1:
+            raise ValueError('capture outbox contains conflicting signed packets')
+        document, signature = receipts.read(prior[0])
+        if document != body:
+            raise ValueError('published receipt conflicts with committed capture packet')
+        archive.verify_with_signers(document, signature, principal, forward.VERSION+'-'+body['purpose'], trust)
+        return False
     with TemporaryDirectory() as temporary:
         packet = Path(temporary)/'packet'
         packet.write_bytes(raw)
@@ -217,10 +197,8 @@ def _sign(outbox, key, name, body, trust, principal):
                        timeout=5, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         signed = packet.with_suffix('.sig').read_bytes()
         archive.verify_with_signers(body, signed, principal, forward.VERSION+'-'+body['purpose'], trust)
-        _publish(outbox, name+'.sig', signed)
-        _publish(outbox, name, raw)
+        receipts.publish(outbox, stem, raw, signed)
     return True
-
 
 def tick(release, signature, trust, rights, journal, outbox, key, receipt_trust):
     m = _authorized(release, signature, trust, rights)
@@ -256,7 +234,7 @@ def tick(release, signature, trust, rights, journal, outbox, key, receipt_trust)
         oldest = max(m['start'], now-alpha.HORIZON-forward.GRACE)
         first = (oldest//alpha.HORIZON)*alpha.HORIZON+forward.OFFSET
         for entry in range(first, min(now-alpha.HORIZON,m['stop']-alpha.HORIZON)+1, alpha.HORIZON):
-            if not m['start'] <= entry-forward.LEAD or not (outbox/f'observe-{entry}.json').is_file():
+            if not m['start'] <= entry-forward.LEAD or not any(outbox.glob(f'observe-{entry}.*.receipt')):
                 continue
             deadline = entry+alpha.HORIZON+forward.GRACE
             if now > deadline:

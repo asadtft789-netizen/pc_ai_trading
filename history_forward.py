@@ -3,7 +3,7 @@ import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 from hashlib import sha256
-from math import sqrt
+from math import isfinite, sqrt
 from pathlib import Path
 import sqlite3
 import time
@@ -13,6 +13,8 @@ import history_archive as archive
 import history_discovery as discovery
 import history_discovery_inputs as inputs
 import history_forward_batch as batch
+import history_forward_receipts as receipts
+from history_forward_witness import FreshWitness, binding, projection
 import history_owner_integrity as integrity
 import history_owner_research as owner
 import history_owner_risk as risk
@@ -21,7 +23,7 @@ from history_inputs import SPAN, SYMBOLS, digest, encode
 from history_quality import BPS, SCENARIOS, amount, render
 
 VERSION = 'forward-development-v1'
-APP_ID = 0x50484631
+APP_ID = 0x50484633
 OFFSET = 2 * SPAN
 LEAD = 3 * SPAN
 GRACE = DAY
@@ -35,17 +37,18 @@ SCHEMA = {
     'forecasts': '''entry INTEGER PRIMARY KEY, cohort TEXT NOT NULL REFERENCES cohorts(id),
         hypothesis TEXT REFERENCES hypotheses(id), submitted INTEGER NOT NULL, body TEXT NOT NULL''',
     'seals': 'entry INTEGER PRIMARY KEY REFERENCES forecasts(entry), observed INTEGER NOT NULL, checkpoint TEXT NOT NULL',
+    'misses': 'entry INTEGER PRIMARY KEY, cohort TEXT NOT NULL REFERENCES cohorts(id), observed INTEGER NOT NULL, reason TEXT NOT NULL',
     'outcomes': '''entry INTEGER REFERENCES seals(entry), symbol TEXT, observed INTEGER NOT NULL,
         gross REAL, body TEXT NOT NULL, PRIMARY KEY(entry,symbol)''',
 }
 
 
 def _project(c, *, check=False):
-    return integrity.project_tables(c, set(SCHEMA), APP_ID, check=check)
+    return projection(c, set(SCHEMA), APP_ID, check=check)
 
 
 def _path():
-    return owner.STATE / 'forward-v1.sqlite'
+    return owner.STATE / 'forward-v3.sqlite'
 
 
 def _clock():
@@ -67,7 +70,7 @@ def _store(*, create=False, read_only=False, candidate=None):
                 c.execute('BEGIN IMMEDIATE')
                 for table, fields in SCHEMA.items():
                     c.execute(f'CREATE TABLE {table}({fields})')
-                    keys = ('entry', 'symbol') if table == 'outcomes' else ('entry',) if table in ('forecasts', 'seals') else ('id',)
+                    keys = ('entry', 'symbol') if table == 'outcomes' else ('entry',) if table in ('forecasts', 'seals', 'misses') else ('id',)
                     key_match = ' AND '.join(f'{col}=NEW.{col}' for col in keys)
                     nulls = ' OR '.join(f'NEW.{col} IS NULL' for col in keys)
                     alternate = ' OR slot=NEW.slot OR terms=NEW.terms' if table == 'hypotheses' else ''
@@ -78,6 +81,9 @@ def _store(*, create=False, read_only=False, candidate=None):
                         c.execute(f"""CREATE TRIGGER no_{action.lower()}_{table} BEFORE {action} ON {table}
                             BEGIN SELECT RAISE(ABORT,'immutable forward evidence'); END""")
                 c.execute('CREATE INDEX forward_forecasts_by_hypothesis ON forecasts(hypothesis,entry)')
+                c.execute('CREATE INDEX forward_processing_day ON forecasts(submitted)')
+                c.execute('CREATE INDEX forward_cohort_calendar ON cohorts(start,stop)')
+                c.execute('CREATE INDEX forward_acquired_labels ON outcomes(observed,entry)')
                 c.execute(f'PRAGMA application_id={APP_ID}')
         elif app_id != APP_ID:
             raise integrity.Hold('expected the separate forward research registry')
@@ -86,17 +92,20 @@ def _store(*, create=False, read_only=False, candidate=None):
 
 def _witness(site, original):
     directory = owner._canonical(original.journal / VERSION)
-    if directory.stat().st_dev != original.journal.stat().st_dev:
-        raise integrity.Hold('forward journal escaped the independently retained mount')
-    return integrity.Witness(original.directory, digest([site['registry_id'], VERSION]), original.key,
-                             retained=directory, project=_project, capacity=WITNESS_CAPACITY)
+    freshness = owner._canonical(original.directory / VERSION)
+    if (directory.stat().st_dev != original.journal.stat().st_dev or
+            freshness.stat().st_dev != original.directory.stat().st_dev):
+        raise integrity.Hold('forward checkpoint custody escaped its separate mounts')
+    return FreshWitness(original,digest([site['registry_id'],VERSION,'v3']),directory,freshness,
+                        _path(),_project,WITNESS_CAPACITY)
 
 
 def provision(site, original):
     with owner._locks(original):
         witness = _witness(site, original)
-        if _path().exists() or witness.head() is not None:
-            raise integrity.Hold('forward state already exists; compare the independently retained head')
+        if (_path().exists() or (owner.STATE/'forward-v1.sqlite').exists() or witness.path.exists()
+                or any(witness.journal.iterdir())):
+            raise integrity.Hold('existing forward evidence requires explicit review and restore verification')
         with _store(create=True) as c:
             witness.genesis(_project(c, check=True))
     return {'state': 'awaiting_owner_cohort', 'authority': 'none'}
@@ -106,6 +115,7 @@ def _implementation():
     root = Path(__file__).resolve().parent
     return digest([sha256((root / name).read_bytes()).hexdigest() for name in (
         'history_forward.py', 'history_forward_batch.py', 'history_forward_capture.py',
+        'history_forward_witness.py', 'history_forward_receipts.py',
         'history_owner_risk.py', 'history_discovery_search.py',
         'history_discovery_inputs.py', 'history_archive_campaign.py', 'history_alpha.py',
         'history_features.py', 'history_forecast.py', 'history_inputs.py', 'history_quality.py')])
@@ -170,22 +180,6 @@ def _check_owner_calendar(site, original, m):
         owner._no_overlap(c, m)
 
 
-def _recover(witness, c, operation, identifier, now):
-    pending = witness.recover_committed(c)
-    if pending is not None:
-        if (pending['operation'], pending['identity']) != (operation, identifier):
-            raise integrity.Hold('retry the exact prepared forward input first')
-        prior = pending.get('context', {}).get('clock')
-        if type(prior) is not int or prior > now:
-            raise integrity.Hold('prepared forward clock is invalid')
-        return prior
-    recent, = c.execute('''SELECT max(clock) FROM (SELECT max(submitted) AS clock FROM forecasts
-        UNION ALL SELECT max(observed) FROM seals UNION ALL SELECT max(observed) FROM outcomes)''').fetchone()
-    if recent is not None and recent > now:
-        raise integrity.Hold('forward clock moved backward')
-    return now
-
-
 def register(site, signers, original, doc, sig, rights):
     approval = owner._authorization(site, signers, doc, sig, 'forward-register', {'manifest'})
     m = doc['manifest']
@@ -201,7 +195,8 @@ def register(site, signers, original, doc, sig, rights):
     identity = digest([VERSION, site['registry_id'], m])
     with owner._locks(original), _store() as c:
         witness = _witness(site, original)
-        now = _recover(witness, c, 'forward_register', identity, _clock())
+        now = _clock()
+        witness.recover(c, now)
         existing = c.execute('SELECT body FROM cohorts WHERE id=?', (identity,)).fetchone()
         if existing:
             with _calendar(site, identity, m):
@@ -211,9 +206,9 @@ def register(site, signers, original, doc, sig, rights):
             pass
         # A crash can leave the reservation spent. Only the exact signed manifest can resume it.
         with _calendar(site, identity, m):
-            witness.atomic_research(c, 'forward_register', identity, lambda: c.execute(
+            witness.atomic(c, 'forward_register', identity, lambda: c.execute(
                 'INSERT INTO cohorts VALUES(?,?,?,?)', (identity, m['start'], m['stop'], encode(approval))),
-                context={'clock': now})
+                now)
     return identity
 
 
@@ -237,11 +232,14 @@ def _receipt_authority(site, m, doc, signature, purpose, fields):
     expected = dict(profile=VERSION, registry_id=site['registry_id'], purpose=purpose)
     if (not isinstance(doc, dict) or set(doc) != set(expected) | fields
             or any(doc[key] != value for key, value in expected.items())):
-        raise integrity.Hold('forward receipt envelope differs from the approved contract')
+        raise receipts.Rejected('forward receipt envelope differs from the approved contract')
     trust = owner._controlled('forward-receipt-signers')
     if sha256(trust).hexdigest() != m['receipt_trust_sha256']:
         raise integrity.Hold('forward receipt signing authority differs from the registered source')
-    archive.verify_with_signers(doc, signature, m['receipt_signer'], VERSION + '-' + purpose, trust)
+    try:
+        archive.verify_with_signers(doc, signature, m['receipt_signer'], VERSION + '-' + purpose, trust)
+    except ValueError as error:
+        raise receipts.Rejected(str(error)) from error
     return dict(document=doc, signature=signature.decode('ascii'), signed_by=m['receipt_signer'],
                 approval='owner_delegated_source_receipt')
 
@@ -316,75 +314,103 @@ def _batch_positions(c, m, requests, entry, now):
     return {key: _replay_position(histories[key], symbol, entry, now) for key, symbol in requests.items()}
 
 
-def predict(site, signers, original, doc, sig):
-    if not isinstance(doc, dict) or not {'entry', 'cohort'} <= doc.keys():
-        raise integrity.Hold('missing forward observation identity')
-    entry, cohort = doc['entry'], doc['cohort']
+def _prediction_clock(processed, entry, *, daily=False):
+    now = _clock()
+    if now < processed:
+        raise integrity.Hold('trusted forward processing clock moved backwards')
+    if now >= entry:
+        raise receipts.Retry('prediction window closed before verification')
+    if daily and now//DAY != processed//DAY:
+        raise receipts.Retry('trusted processing date rolled over; replan before spending the new day')
+
+
+@contextmanager
+def _active(site, original, active=None):
+    if active is not None:
+        yield active
+        return
     with owner._locks(original), _store() as c:
         witness = _witness(site, original)
+        witness.recover(c, _clock())
+        yield c, witness
+
+
+def predict(site, signers, original, doc, sig, *, active=None):
+    if not isinstance(doc, dict) or type(doc.get('entry')) is not int or not inputs._pin(doc.get('cohort')):
+        raise receipts.Rejected('missing forward observation identity')
+    entry, cohort = doc['entry'], doc['cohort']
+    with _active(site, original, active) as (c, witness):
+        head = witness.verified[1]
         m = _cohort(c, cohort)
         auth = _receipt_authority(site, m, doc, sig, 'observe', {'cohort', 'source', 'entry', 'observations'})
         _entry(entry, m)
         if doc['source'] != m['source']:
-            raise integrity.Hold('observation source differs from its approved cohort')
-        wall = _clock()
-        existing = c.execute('SELECT body FROM forecasts WHERE entry=?', (entry,)).fetchone()
-        # An already prepared seal has authority only if it records the actual pre-entry verification of a prior head.
-        _, pending = witness.head(inspect_prepared=True)
-        sealing = existing is not None and pending and pending['operation'] == 'forward_seal'
-        operation = 'forward_seal' if sealing else 'forward_forecast'
+            raise receipts.Rejected('observation source differs from its approved cohort')
         identity = digest(doc)
-        original_time = _recover(witness, c, operation, identity, wall)
         _check_owner_calendar(site, original, m)
         with _calendar(site, cohort, m):
-            if existing:
-                if inputs.parse(existing[0])['receipt']['document'] != doc:
-                    raise integrity.Hold('conflicting observations for the same entry')
-            else:
-                if not entry - LEAD <= original_time < entry:
-                    raise integrity.Hold('forecast intake is outside the pre-entry window')
-                features = _features(doc['observations'], entry, m)
-                for symbol, raw in c.execute('SELECT symbol,body FROM outcomes WHERE entry=?', (entry-alpha.HORIZON,)):
+            existing = c.execute('SELECT body FROM forecasts WHERE entry=?',(entry,)).fetchone()
+            if existing and inputs.parse(existing[0])['receipt']['document'] != doc:
+                raise receipts.Rejected('conflicting observations for the same entry')
+            seal = c.execute('SELECT observed FROM seals WHERE entry=?',(entry,)).fetchone()
+            if seal:
+                return dict(entry=entry,state='forecast_already_sealed',witnessed_at=seal[0])
+            processed = _clock()
+            if processed >= entry:
+                return dict(entry=entry,state='unsealed_deadline_missed',authority='none')
+            if processed < entry-LEAD:
+                raise receipts.Retry('prediction window is not open')
+            if existing is None:
+                try:
+                    features = _features(doc['observations'],entry,m)
+                except ValueError as error:
+                    raise receipts.Rejected(str(error)) from error
+                for symbol, raw in c.execute('SELECT symbol,body FROM outcomes WHERE entry=?',(entry-alpha.HORIZON,)):
                     previous = inputs.parse(raw).get('receipt')
                     if previous and previous['document']['source'] == m['source']:
                         observed = next(row['warmup'] for row in doc['observations'] if row['symbol'] == symbol)
-                        if not _consistent(observed, previous['document']['target']):
-                            raise integrity.Hold('forward warm-up conflicts with a retained source observation')
-                rows = _own_rows(c, m, entry-LEAD)
-                new, report = batch.calculate(c, m, entry, features, original_time, entry-LEAD, rows,
-                    lambda requests: _batch_positions(c, m, requests, entry, original_time))
+                        if not _consistent(observed,previous['document']['target']):
+                            raise receipts.Rejected('forward warm-up conflicts with a retained source observation')
+                rows = _own_rows(c,m,entry-LEAD)
+                new, record = batch.calculate(c,m,entry,features,processed,entry-LEAD,rows,
+                    lambda requests: _batch_positions(c,m,requests,entry,processed))
                 def save():
-                    c.executemany('INSERT INTO hypotheses VALUES(?,?,?,?)', new)
-                    c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)', (entry, cohort, None, original_time,
-                                                                        encode(dict(report, receipt=auth))))
-                witness.atomic_research(c, operation, identity, save, context={'clock': original_time, 'entry': entry})
-            seal = c.execute('SELECT observed FROM seals WHERE entry=?', (entry,)).fetchone()
-            if seal:
-                return dict(entry=entry, state='forecast_already_sealed', witnessed_at=seal[0])
-            proven_at = original_time if sealing else _clock()
-            if proven_at >= entry or proven_at < original_time:
-                return dict(entry=entry, state='unsealed_deadline_missed', authority='none')
-            head = digest(witness.head(inspect_prepared=True)[0])
-            witness.atomic_research(c, 'forward_seal', identity, lambda: c.execute('INSERT INTO seals VALUES(?,?,?)',
-                                      (entry, proven_at, head)), context={'clock': proven_at, 'entry': entry})
-            record = inputs.parse(c.execute('SELECT body FROM forecasts WHERE entry=?', (entry,)).fetchone()[0])
-            return dict(entry=entry, state='forecast_sealed', witnessed_at=proven_at, authority='none',
-                        new_hypotheses=len(record.get('screens', [])), sealed_candidates=len(record.get('candidates', {})))
+                    c.executemany('INSERT INTO hypotheses VALUES(?,?,?,?)',new)
+                    c.execute('INSERT INTO forecasts VALUES(?,?,?,?,?)',(entry,cohort,None,processed,
+                                                                      encode(dict(record,receipt=auth))))
+                _prediction_clock(processed,entry,daily=True)
+                head = witness.atomic(c,'forward_forecast',identity,save,processed,
+                    before_commit=lambda: _prediction_clock(processed,entry,daily=True))
+            else:
+                record = inputs.parse(existing[0])
+            # Read the completed independently retained forecast head before taking
+            # the verification timestamp. An abandoned seal never reuses its clock.
+            if witness.head() != head:
+                raise integrity.Hold('forward forecast head changed before verification')
+            proven_at = _clock()
+            if proven_at >= entry:
+                return dict(entry=entry,state='unsealed_deadline_missed',authority='none')
+            if proven_at < processed:
+                raise integrity.Hold('trusted forward verification clock moved backwards')
+            witness.atomic(c,'forward_seal',identity,lambda: c.execute('INSERT INTO seals VALUES(?,?,?)',
+                           (entry,proven_at,digest(head))),proven_at,
+                           before_commit=lambda: _prediction_clock(proven_at,entry))
+            return dict(entry=entry,state='forecast_sealed',witnessed_at=proven_at,authority='none',
+                        new_hypotheses=len(record.get('screens',[])),sealed_candidates=len(record.get('candidates',{})))
 
-
-def settle(site, signers, original, doc, sig):
-    if not isinstance(doc, dict) or not {'entry', 'symbol', 'cohort'} <= doc.keys():
-        raise integrity.Hold('missing forward outcome identity')
+def settle(site, signers, original, doc, sig, *, active=None):
+    if (not isinstance(doc,dict) or type(doc.get('entry')) is not int or not inputs._pin(doc.get('cohort'))
+            or doc.get('symbol') not in SYMBOLS):
+        raise receipts.Rejected('missing forward outcome identity')
     entry, symbol, cohort = doc['entry'], doc['symbol'], doc['cohort']
-    with owner._locks(original), _store() as c:
-        witness = _witness(site, original)
+    with _active(site, original, active) as (c, witness):
         m = _cohort(c, cohort)
         auth = _receipt_authority(site, m, doc, sig, 'outcome', {'cohort', 'source', 'entry', 'symbol', 'receipt', 'target'})
         _entry(entry, m)
         if doc['source'] != m['source'] or symbol not in SYMBOLS or not inputs._pin(doc['receipt']):
-            raise integrity.Hold('outcome source or receipt differs from the registered contract')
+            raise receipts.Rejected('outcome source or receipt differs from the registered contract')
         identity = digest(doc)
-        now = _recover(witness, c, 'forward_outcome', identity, _clock())
+        now = _clock()
         _check_owner_calendar(site, original, m)
         with _calendar(site, cohort, m):
             row = c.execute('''SELECT f.body,s.observed FROM forecasts f JOIN seals s USING(entry)
@@ -394,16 +420,19 @@ def settle(site, signers, original, doc, sig):
             existing = c.execute('SELECT body FROM outcomes WHERE entry=? AND symbol=?', (entry, symbol)).fetchone()
             if existing:
                 if inputs.parse(existing[0]).get('receipt', {}).get('document') != doc:
-                    raise integrity.Hold('conflicting forward settlement')
+                    raise receipts.Rejected('conflicting forward settlement')
                 return dict(entry=entry, symbol=symbol, state='outcome_already_recorded')
             target = doc['target']
             if not isinstance(target, list) or len(target) != alpha.HORIZON // SPAN:
-                raise integrity.Hold('outcome requires the full declared price path including explicit gaps')
+                raise receipts.Rejected('outcome requires the full declared price path including explicit gaps')
             for i, bar in enumerate(target):
                 if bar is not None:
-                    alpha._bar(bar, entry + i * SPAN)
-                    if bar[1] > now:
-                        raise integrity.Hold('outcome came from the future')
+                    try:
+                        alpha._bar(bar,entry+i*SPAN)
+                    except ValueError as error:
+                        raise receipts.Rejected(str(error)) from error
+                    if bar[1]>now:
+                        raise receipts.Rejected('outcome came from the future')
             deadline = entry + alpha.HORIZON + GRACE
             complete = now <= deadline and all(bar is not None and bar[1] <= deadline for bar in target)
             reason = None if complete else 'late_or_missing_target_observation'
@@ -414,6 +443,8 @@ def settle(site, signers, original, doc, sig):
                 if not _consistent(next(row['warmup'] for row in observations if row['symbol'] == symbol), target):
                     complete, reason = False, 'conflicting_source_observation'
             gross = BPS * (amount(target[-1][5]) / amount(target[0][2]) - 1) if complete else None
+            if gross is not None and not isfinite(float(gross)):
+                raise receipts.Rejected('source prices produce an unrepresentable outcome')
             forecast = inputs.parse(row[0])
             position = forecast.get('simulation') if forecast.get('shadow_symbol') == symbol else None
             pnl = None
@@ -426,15 +457,14 @@ def settle(site, signers, original, doc, sig):
                           prediction_error_bps=None if gross is None or prediction is None else render(gross-amount(prediction['gross_bps'])),
                           candidate_results=batch.settle(forecast, symbol, gross),
                           reason=reason, authority='none')
-            witness.atomic_research(c, 'forward_outcome', identity, lambda: c.execute(
+            witness.atomic(c, 'forward_outcome', identity, lambda: c.execute(
                 'INSERT INTO outcomes VALUES(?,?,?,?,?)', (entry, symbol, now, None if gross is None else float(gross), encode(report))),
-                context={'clock': now, 'entry': entry, 'symbol': symbol})
+                now)
             return dict(entry=entry, symbol=symbol, state=report['state'], authority='none')
 
 
-def _expire(site, original, entry, symbol):
-    with owner._locks(original), _store() as c:
-        witness = _witness(site, original)
+def _expire(site, original, entry, symbol, *, active=None):
+    with _active(site, original, active) as (c, witness):
         row = c.execute('SELECT cohort,body FROM forecasts JOIN seals USING(entry) WHERE entry=?', (entry,)).fetchone()
         if row is None or symbol not in SYMBOLS:
             raise integrity.Hold('no sealed forward opportunity to expire')
@@ -442,7 +472,7 @@ def _expire(site, original, entry, symbol):
         m = _cohort(c, cohort)
         _check_owner_calendar(site, original, m)
         identity = digest([cohort, entry, symbol, 'missing'])
-        now = _recover(witness, c, 'forward_gap', identity, _clock())
+        now = _clock()
         with _calendar(site, cohort, m):
             if c.execute('SELECT 1 FROM outcomes WHERE entry=? AND symbol=?', (entry, symbol)).fetchone():
                 return dict(entry=entry, symbol=symbol, state='outcome_already_recorded')
@@ -450,9 +480,9 @@ def _expire(site, original, entry, symbol):
                 raise integrity.Hold('settlement window is still open')
             body = encode(dict(state='unresolved', reason='approved_outcome_not_admitted_by_deadline', authority='none',
                                candidate_results=batch.settle(inputs.parse(forecast), symbol, None)))
-            witness.atomic_research(c, 'forward_gap', identity, lambda: c.execute(
+            witness.atomic(c, 'forward_gap', identity, lambda: c.execute(
                 'INSERT INTO outcomes VALUES(?,?,?,?,?)', (entry, symbol, now, None, body)),
-                context={'clock': now, 'entry': entry, 'symbol': symbol})
+                now)
         return dict(entry=entry, symbol=symbol, state='unresolved', authority='none')
 
 
@@ -489,19 +519,29 @@ def report(site, original, candidate=None):
                 decisions['positive' if stressed > 0 else 'negative' if stressed < 0 else 'flat'] += 1
         evidence = [dict(origin=origin, source=source, sum_independent_shadow_pnl_usd={cost: render(value) for cost, value in pnl.items()},
                          observed_simulated_positions=dict(decisions)) for (origin, source), (pnl, decisions) in sorted(groups.items())]
-        return dict(state='exploratory_only', authority='none', checkpoint=digest(head),
+        missed = [dict(entry=e, observed=t, reason=r) for e,t,r in c.execute(
+            'SELECT entry,observed,reason FROM misses ORDER BY entry DESC LIMIT 8')]
+        return dict(state='exploratory_only', authority='none', checkpoint=digest(head), missed_opportunities=missed,
                     ceiling=discovery.MAX_HYPOTHESES, counts=counts, outcomes=dict(disposition),
                     accuracy=accuracy, evidence=evidence, recent=latest, batch=batch.summary(c, candidate))
 
 
 def verify_restore(site, original, candidate, retained_head):
-    with owner._locks(original), _store(read_only=True, candidate=candidate) as c, c:
+    with owner._locks(original), _store(read_only=True,candidate=candidate) as c, c:
         c.execute('BEGIN')
-        head = _witness(site, original).verify(_project(c, check=True))
-        if not inputs._pin(retained_head) or digest(head) != retained_head:
-            raise integrity.Hold('forward restore differs from the independently retained latest head')
-        return dict(state='verified_forward_snapshot', checkpoint=digest(head), authority='none')
+        anchor,head = _witness(site,original).snapshot(c,retained_head)
+        return dict(state='verified_forward_snapshot',checkpoint=digest(head),freshness=digest(anchor),
+                    file_identity=binding(candidate),authority='none')
 
+
+def resume_restored(site, signers, original, doc, sig):
+    owner._authorization(site,signers,doc,sig,'forward-resume-restored',{'freshness','file_identity'})
+    with owner._locks(original), _store() as c:
+        c.execute('PRAGMA locking_mode=EXCLUSIVE')
+        with c:
+            c.execute('BEGIN EXCLUSIVE')
+            head = _witness(site,original).admit(c,doc['freshness'],doc['file_identity'],_clock())
+    return dict(state='forward_restore_admitted',checkpoint=digest(head),authority='none')
 
 def capture_release(site, original, identity):
     """Export the exact proof the owner may authorize at the capture site."""
@@ -521,62 +561,93 @@ def _signed(path):
     return archive.read(path), archive._bytes(path.with_suffix(path.suffix + '.sig'), 8192)
 
 
+def _receipt_index(inbox):
+    index = {}
+    for path in inbox.iterdir():
+        match = receipts.PACKET.fullmatch(path.name)
+        if match:
+            index.setdefault(match[1], []).append(path)
+    return index
+
+
+def _work_receipt(paths, entry, cohort, purpose, symbol, rejected, handler):
+    for path in sorted(paths)[:8]:
+        try:
+            doc, sig = receipts.read(path)
+            if (doc.get('entry'), doc.get('cohort'), doc.get('purpose'), doc.get('symbol')) != (entry, cohort, purpose, symbol):
+                raise receipts.Rejected('atomic receipt does not belong to the expected forward opportunity')
+            return handler(doc, sig)
+        except FileNotFoundError:
+            continue
+        except receipts.Rejected as error:
+            rejected.append(receipts.quarantine(path, error))
+    return None
+
+
+def _missed(c, witness, index, now):
+    due = c.execute("""WITH RECURSIVE windows(cohort,entry,stop) AS (
+        SELECT id,start+?,stop FROM cohorts WHERE start+?<=? AND start+?+?<=stop
+        UNION ALL SELECT cohort,entry+?,stop FROM windows WHERE entry+?<=? AND entry+?+?<=stop)
+        SELECT w.cohort,w.entry,f.entry FROM windows w
+        LEFT JOIN forecasts f ON f.entry=w.entry LEFT JOIN seals s ON s.entry=w.entry
+        LEFT JOIN misses m ON m.entry=w.entry
+        WHERE s.entry IS NULL AND m.entry IS NULL ORDER BY w.entry LIMIT 32""",
+        (alpha.HORIZON+OFFSET,alpha.HORIZON+OFFSET,now,alpha.HORIZON+OFFSET,alpha.HORIZON,
+         alpha.HORIZON,alpha.HORIZON,now,alpha.HORIZON,alpha.HORIZON)).fetchall()
+    if due:
+        rows = [(entry, cohort, now, 'verification_not_completed_before_entry' if forecast is not None else
+                 'receipt_not_admitted_before_entry' if index.get(f'observe-{entry}') else
+                 'observation_missing_before_entry') for cohort, entry, forecast in due]
+        witness.atomic(c, 'forward_missed', digest(rows), lambda: c.executemany('INSERT INTO misses VALUES(?,?,?,?)', rows), now)
+    return len(due)
+
+
 def tick(site, signers, original):
-    now = _clock()
     inbox = owner._canonical(owner.STATE/'forward-inbox')
-    with owner._locks(original), _store() as c:
-        interrupted = _witness(site, original).recover_committed(c)
-    if interrupted:
-        fields = interrupted.get('context', {})
-        stamp, symbol = fields.get('entry'), fields.get('symbol')
-        operation = interrupted['operation']
-        if operation in ('forward_forecast', 'forward_seal'):
-            return predict(site, signers, original, *_signed(inbox/f'observe-{stamp}.json'))
-        if operation == 'forward_outcome':
-            return settle(site, signers, original, *_signed(inbox/f'outcome-{stamp}-{symbol}.json'))
-        if operation == 'forward_gap':
-            return _expire(site, original, stamp, symbol)
-        raise integrity.Hold('retry the exact owner-approved cohort registration')
-    entry = (now // alpha.HORIZON) * alpha.HORIZON + OFFSET
-    observation = inbox/f'observe-{entry}.json'
-    if entry-LEAD <= now < entry and observation.is_file():
-        with _store(read_only=True) as c:
-            done = c.execute('SELECT 1 FROM seals WHERE entry=?', (entry,)).fetchone()
-        if not done:
-            return predict(site, signers, original, *_signed(observation))
-    with _store(read_only=True) as c:
-        pending = c.execute('''SELECT f.entry FROM forecasts f JOIN seals s USING(entry)
-            WHERE f.entry<=? AND (SELECT count(*) FROM outcomes o WHERE o.entry=f.entry) < ?
-            ORDER BY f.entry LIMIT 32''', (now-alpha.HORIZON, len(SYMBOLS))).fetchall()
-        for stamp, in pending:
+    index = _receipt_index(inbox)
+    processed, rejected = [], []
+    retry = None
+    with _active(site, original) as active:
+        c, witness = active
+        now = _clock()
+        # The 15-minute window opens five minutes before the four-hour UTC lattice.
+        entry = ((now-OFFSET)//alpha.HORIZON+1)*alpha.HORIZON+OFFSET
+        cohort = c.execute('SELECT id FROM cohorts WHERE start<=? AND stop>=?',
+                           (entry-LEAD, entry+alpha.HORIZON)).fetchone()
+        if (cohort and entry-LEAD<=now<entry and not c.execute('SELECT 1 FROM seals WHERE entry=?', (entry,)).fetchone()):
+            try:
+                result = _work_receipt(index.get(f'observe-{entry}', ()), entry, cohort[0], 'observe', None, rejected,
+                    lambda doc, sig: predict(site, signers, original, doc, sig, active=active))
+                if result:
+                    processed.append(result)
+            except receipts.Retry as error:
+                # A prepared transaction can be abandoned after a deadline or UTC rollover.
+                witness.recover(c, _clock())
+                retry = str(error)
+        due = c.execute('''SELECT f.entry,f.cohort FROM forecasts f JOIN seals s USING(entry)
+            WHERE f.entry<=? AND (SELECT count(*) FROM outcomes o WHERE o.entry=f.entry)<?
+            ORDER BY f.entry LIMIT 32''', (_clock()-alpha.HORIZON, len(SYMBOLS))).fetchall()
+        for stamp, cohort_id in due:
             for symbol in SYMBOLS:
-                outcome = inbox/f'outcome-{stamp}-{symbol}.json'
-                if not c.execute('SELECT 1 FROM outcomes WHERE entry=? AND symbol=?', (stamp, symbol)).fetchone():
-                    if outcome.is_file() or now > stamp + alpha.HORIZON + GRACE:
-                        break
-            else:
-                continue
-            break
-        else:
-            return dict(state='awaiting_approved_receipts', authority='none')
-    if now <= stamp + alpha.HORIZON + GRACE and outcome.is_file():
-        return settle(site, signers, original, *_signed(outcome))
-    return _expire(site, original, stamp, symbol)
-
-
-def timer_status():
-    if not _path().exists():
-        return dict(state='HOLD', reason='forward research has not been provisioned')
-    try:
-        return tick(*owner._site())
-    except (OSError, ValueError, sqlite3.Error, owner.subprocess.TimeoutExpired) as error:
-        return dict(state='HOLD', reason=str(error), authority='none')
+                if len(processed)>=8 or c.execute('SELECT 1 FROM outcomes WHERE entry=? AND symbol=?', (stamp, symbol)).fetchone():
+                    continue
+                if _clock()>stamp+alpha.HORIZON+GRACE:
+                    processed.append(_expire(site, original, stamp, symbol, active=active))
+                    continue
+                result = _work_receipt(index.get(f'outcome-{stamp}-{symbol}', ()), stamp, cohort_id, 'outcome', symbol, rejected,
+                    lambda doc, sig: settle(site, signers, original, doc, sig, active=active))
+                if result:
+                    processed.append(result)
+        missed = _missed(c, witness, index, _clock())
+    head = processed[0] if processed else dict(state='retry_pending' if retry else
+        'missed_opportunities' if missed else 'awaiting_approved_receipts', authority='none')
+    return dict(head, processed=processed, quarantined=rejected, missed=missed, retry=retry)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    for name in ('provision', 'tick'):
+    for name in ('provision', 'tick', 'audit-witness'):
         commands.add_parser(name)
     summary = commands.add_parser('report')
     summary.add_argument('--candidate')
@@ -592,7 +663,7 @@ def main():
     draft.add_argument('rights_sha')
     draft.add_argument('receipt_signer')
     draft.add_argument('receipt_trust_sha')
-    for name in ('register', 'predict', 'settle'):
+    for name in ('register', 'predict', 'settle', 'resume-restored'):
         action = commands.add_parser(name)
         action.add_argument('document', type=Path)
         if name == 'register':
@@ -608,6 +679,9 @@ def main():
                 result = provision(site, witness)
             elif args.action == 'tick':
                 result = tick(site, signers, witness)
+            elif args.action == 'audit-witness':
+                with owner._locks(witness):
+                    result = dict(checkpoint=_witness(site,witness).audit(), authority='none')
             elif args.action == 'report':
                 result = report(site, witness, args.candidate)
             elif args.action == 'capture-release':
@@ -615,7 +689,7 @@ def main():
             elif args.action == 'verify-restore':
                 result = verify_restore(site, witness, args.candidate, args.retained_head)
             else:
-                command = dict(register=register, predict=predict, settle=settle)[args.action]
+                command = {'register': register, 'predict': predict, 'settle': settle, 'resume-restored': resume_restored}[args.action]
                 extra = (args.rights,) if args.action == 'register' else ()
                 result = command(site, signers, witness, *_signed(args.document), *extra)
         print(encode(result))

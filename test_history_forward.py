@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import history_alpha as alpha
 import history_forward as forward
+import history_forward_receipts as receipts
 import history_owner_integrity as integrity
 import history_owner_research as owner
 import history_sandbox as sandbox
@@ -36,6 +37,9 @@ class ForwardResearchTests(unittest.TestCase):
         local.mkdir()
         retained.mkdir()
         (retained/forward.VERSION).mkdir()
+        (local/forward.VERSION).mkdir()
+        for name in ('forward-inbox','forward-quarantine'):
+            (root/name).mkdir(mode=0o700)
         self.witness = integrity.Witness(local, 'a'*64, b'k'*32, retained=retained)
         inode = self.calendar.stat()
         self.site = dict(registry_id='a'*64, owner='capturer', prospective_registry=str(self.calendar),
@@ -51,7 +55,7 @@ class ForwardResearchTests(unittest.TestCase):
         forward.provision(self.site, self.witness)
 
     def signed(self, purpose, **fields):
-        if purpose in ('forward-register','forward-capture'):
+        if purpose in ('forward-register','forward-capture','forward-resume-restored'):
             body = dict(profile=owner.PROFILE, registry_id=self.site['registry_id'], owner='capturer',
                         decision='authorize', purpose=purpose, **fields)
             namespace = owner.NAMESPACE+'-'+purpose
@@ -178,13 +182,9 @@ class ForwardResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'signature'):
             forward.predict(self.site,self.signers,self.witness,dict(doc, source='other'),sig)
         inbox = self.root/'forward-inbox'
-        inbox.mkdir()
-        packet = inbox/f'observe-{entry}.json'
-        packet.write_text(encode(doc)+'\n')
-        packet.with_suffix('.json.sig').write_bytes(sig)
+        receipts.publish(inbox,f'observe-{entry}',(encode(doc)+'\n').encode('ascii'),sig)
         self.assertEqual(forward.tick(self.site,self.signers,self.witness)['state'], 'forecast_sealed')
         self.now = entry + alpha.HORIZON + forward.GRACE + 1
-        (inbox/f'outcome-{entry}-{SYMBOLS[0]}.json').write_text('bad or unsigned packet')
         self.assertEqual(forward.tick(self.site,self.signers,self.witness)['state'], 'unresolved')
         with self.assertRaisesRegex(ValueError, 'conflicting forward settlement'):
             forward.settle(self.site,self.signers,self.witness,*self.outcome(cohort,entry,SYMBOLS[0]))
